@@ -1,0 +1,128 @@
+# Every default that can be written as a literal lives here, and this file is embedded
+# into the binary. Values are applied through viper's defaults layer, not merged as
+# config, so viper.InConfig() stays a reliable answer to "did an operator write this
+# down?" -- which is what config dump --effective reports as provenance.
+#
+# Defaults that depend on the host (XDG directories, the home directory, platform path
+# conventions) can't be literals. They're computed in computedDefaults() in config.go and
+# are noted below so this file still documents the full surface.
+#
+# This is not the file to copy as a starting point. See example.yaml for that.
+
+database:
+  # "sqlite" or "postgres". postgres parses but returns a not-implemented error at
+  # startup, because it's a future backend.
+  type: sqlite
+  # database.sqlite.path defaults to $XDG_CONFIG_HOME/stagehand/tv.db -- computed
+  postgres:
+    url: ""
+    schema: stagehand
+    max_connections: 10
+
+misc:
+  # tvdir: ~/tv -- computed
+  # logdir: $XDG_CACHE_HOME/stagehand/logs -- computed. Empty disables file logging.
+  language: en
+  loglevel: info
+  # How long an unwanted aired episode stays interesting before we stop looking for it.
+  obsolete_days: 14
+  # Source address for outbound connections. Ignored when a proxy is enabled.
+  bind_address: ""
+  proxy:
+    use: false
+    host: ""
+    port: ""
+    username: ""
+    password: ""
+
+web:
+  # Empty means all interfaces.
+  bind_address: ""
+  port: 8088
+  # Request logging.
+  logging: false
+  # URL prefix when behind a reverse proxy.
+  proxied_root: ""
+
+naming:
+  rename: true
+  # separator: "_" on Unix, " " on Windows -- computed
+  season_dir_format: s{season}
+  code_style: s{season:02}e{episode:02}
+  # strftime tokens, not Go layouts: %Y, %m, %d, %H, %M, %%.
+  date_style: "%Y.%m.%d"
+  episode_format: "{show}-{code}-{title}"
+
+scoring:
+  # Merged over the built-in modifier table, user values winning. The built-in table lives
+  # in Go, so there's nothing to default here.
+  modifiers: {}
+
+providers:
+  # Also defines the default preference order.
+  enabled: [thetvdb, tvmaze]
+  thetvdb:
+    # Subscriber PIN, for users on TheTVDB's user-supported licence model. Sent alongside
+    # the project API key at login, which is a constant in the provider rather than a
+    # setting, because it identifies this application and not the person running it.
+    pin: ""
+    # An alternate episode numbering scheme to request instead of the series default:
+    # default, official, dvd, absolute, alternate, or regional. Reserved, and we always
+    # request the default for now.
+    ordering: default
+  tvmaze:
+    # One of TVmaze's alternate episode lists, instead of the main one. Reserved on the
+    # same terms as the TheTVDB key above.
+    ordering: default
+
+searchers:
+  # Hours to search at. Minutes are randomized per run and not configurable.
+  hours: 4, 11, 16, 21
+  # Overrides misc.bind_address for search traffic only. "*" disables the global bind
+  # address rather than overriding it.
+  bind_address: ""
+  enabled: []
+  easynews:
+    username: ""
+    password: ""
+    # Empty means the built-in default endpoint.
+    url: ""
+    retries: 5
+
+retrievers:
+  parallel: 1
+  # Per candidate, not per episode.
+  max_attempts: 3
+  enabled: []
+
+notifiers:
+  enabled: []
+  email:
+    host: ""
+    port: 587
+    tls: true
+    username: ""
+    password: ""
+    from: ""
+    to: []
+  kodi:
+    hostname: localhost
+    http_port: 8080
+    # Unused: the implementation talks to Kodi's JSON-RPC HTTP endpoint. Kept so existing
+    # configs don't fail validation.
+    tcp_port: 9090
+    notify: true
+    individual: true
+    # Kodi's view of misc.tvdir, for path remapping when Kodi runs elsewhere.
+    tvdir: ""
+  webhook:
+    url: ""
+    method: POST
+    headers: {}
+
+httpcache:
+  # "off" for normal operation, "read" to read through the cache honouring ttl, "record"
+  # to also write responses into a testdata-shaped layout for use as fixtures.
+  mode: "off"
+  # dir: $XDG_CACHE_HOME/stagehand/httpcache -- computed
+  ttl: 24h
