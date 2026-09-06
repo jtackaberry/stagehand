@@ -50,7 +50,7 @@ func DefaultConfigGlobs() []string {
 // %LOCALAPPDATA%. Revisit if the tray support ever happens.
 func computedDefaults() map[string]any {
 	defaults := map[string]any{
-		"misc.logdir":          filepath.Join(xdg.CacheHome, "stagehand", "logs"),
+		"misc.logdir":          filepath.Join(xdg.CacheHome, "stagehand"),
 		"database.sqlite.path": filepath.Join(xdg.ConfigHome, "stagehand", "tv.db"),
 		"httpcache.dir":        filepath.Join(xdg.CacheHome, "stagehand", "httpcache"),
 		"naming.separator":     separator(),
@@ -77,7 +77,7 @@ func separator() string {
 // tells the operator nothing about which of eighty keys to go and look at.
 func validate(cfg *Root, last Root) error {
 	if log.GetLevelFromString(cfg.Misc.LogLevel) == log.LevelUnknown {
-		return fmt.Errorf("config: misc.loglevel: %q is not a valid log level (warn, info, debug, trace)",
+		return fmt.Errorf("config: misc.loglevel: %q is not a valid log level (warn, info, debug, trace, error, fatal, http)",
 			cfg.Misc.LogLevel)
 	}
 	if !slices.Contains([]string{"sqlite", "postgres"}, cfg.Database.Type) {

@@ -1,6 +1,9 @@
 package config
 
-import "time"
+import (
+	"path/filepath"
+	"time"
+)
 
 // Root is the whole configuration surface.
 //
@@ -56,6 +59,18 @@ type Misc struct {
 	ObsoleteDays int    `mapstructure:"obsolete_days"`
 	BindAddress  string `mapstructure:"bind_address"`
 	Proxy        Proxy  `mapstructure:"proxy"`
+}
+
+// logFileName is the file created inside misc.logdir. The directory is configurable and the
+// name isn't, because a fixed name is what makes the file findable without asking.
+const logFileName = "stagehand.log"
+
+// LogFile returns the path to log to, or empty when file logging is switched off.
+func (m Misc) LogFile() string {
+	if m.LogDir == "" {
+		return ""
+	}
+	return filepath.Join(m.LogDir, logFileName)
 }
 
 type Proxy struct {

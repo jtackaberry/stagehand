@@ -21,8 +21,11 @@ database:
 
 misc:
   # tvdir: ~/tv -- computed
-  # logdir: $XDG_CACHE_HOME/stagehand/logs -- computed. Empty disables file logging.
+  # logdir: $XDG_CACHE_HOME/stagehand -- computed. Empty disables file logging. The file
+  # inside it is always called stagehand.log, is appended to, and is never rotated.
   language: en
+  # warn, info, debug, and trace are the levels you'll want. error, fatal, and http are
+  # also accepted.
   loglevel: info
   # How long an unwanted aired episode stays interesting before we stop looking for it.
   obsolete_days: 14
