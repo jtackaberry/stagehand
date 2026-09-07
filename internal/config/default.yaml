@@ -39,13 +39,14 @@ misc:
     password: ""
 
 web:
-  # Empty means all interfaces.
-  bind_address: ""
+  # Loopback by default: there is no built-in authentication, so listening on every
+  # interface is something you opt into rather than inherit. Empty means all interfaces.
+  bind_address: 127.0.0.1
   port: 8088
   # Request logging.
   logging: false
-  # URL prefix when behind a reverse proxy.
-  proxied_root: ""
+  base_prefix: ""
+  shutdown_grace_period: 0s
 
 naming:
   rename: true

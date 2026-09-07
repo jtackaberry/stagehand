@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -17,10 +19,12 @@ import (
 )
 
 type Server struct {
-	port          int
-	basePrefix    string
-	shutdownGrace int
-	cacheBuster   string
+	bindAddress    string
+	port           int
+	basePrefix     string
+	requestLogging bool
+	shutdownGrace  time.Duration
+	cacheBuster    string
 }
 
 func NewServer() *Server {
@@ -36,8 +40,20 @@ func (s *Server) WithPort(port int) *Server {
 	return s
 }
 
-func (s *Server) WithShutdownGrace(seconds int) *Server {
-	s.shutdownGrace = seconds
+// WithBindAddress sets the address to listen on. Empty means every interface.
+func (s *Server) WithBindAddress(addr string) *Server {
+	s.bindAddress = addr
+	return s
+}
+
+// WithRequestLogging enables a log line per completed request.
+func (s *Server) WithRequestLogging(enabled bool) *Server {
+	s.requestLogging = enabled
+	return s
+}
+
+func (s *Server) WithShutdownGrace(grace time.Duration) *Server {
+	s.shutdownGrace = grace
 	return s
 }
 
@@ -81,28 +97,31 @@ func (s *Server) basePathMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) Run() {
-	log.SetLevel(log.LevelDebug)
-
+// Run starts the server and blocks until a signal shuts it down. It returns an error only
+// when the listener couldn't be established or the shutdown didn't complete.
+func (s *Server) Run() error {
 	router := http.NewServeMux()
 
-	// Wrap the router with logging middleware. Individul handlers can suppress logging if
-	// needed. Logging wraps compression so that compression time is included in the
-	// logged request duration.
-	handler := middleware.LoggingHandler(
-		GzipHandler(
-			s.basePathMiddleware(router),
-		),
-	)
+	// Compression is wrapped by logging, where there is logging, so that compression time
+	// is included in the logged request duration.
+	var handler http.Handler = GzipHandler(s.basePathMiddleware(router))
+	if s.requestLogging {
+		// Individual handlers can still suppress their own line.
+		handler = middleware.LoggingHandler(handler)
+	}
 	if s.basePrefix != "" {
 		handler = http.StripPrefix(s.basePrefix, handler)
 	}
 
+	addr := net.JoinHostPort(s.bindAddress, strconv.Itoa(s.port))
 	server := &http.Server{
-		Addr:    fmt.Sprintf(":%d", s.port),
+		Addr:    addr,
 		Handler: handler,
 	}
 
+	// Shutdown reports back through a channel so a failed or timed-out shutdown surfaces as
+	// an error from Run rather than a panic out of a goroutine.
+	shutdownErr := make(chan error, 1)
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGUSR1)
 	go func() {
@@ -114,16 +133,15 @@ func (s *Server) Run() {
 			log.Info("received signal", "signal", sig)
 			if sig == syscall.SIGUSR1 {
 				log.Info("USR1")
-			} else {
-				if s.shutdownGrace > 0 {
-					log.Info("waiting before shutdown", "seconds", s.shutdownGrace)
-					time.Sleep(time.Duration(s.shutdownGrace) * time.Second)
-				}
-				log.Info("shutting down now")
-				if err := server.Shutdown(context.TODO()); err != nil {
-					panic(err) // failure/timeout shutting down the server gracefully
-				}
+				continue
 			}
+			if s.shutdownGrace > 0 {
+				log.Info("waiting before shutdown", "grace", s.shutdownGrace)
+				time.Sleep(s.shutdownGrace)
+			}
+			log.Info("shutting down now")
+			shutdownErr <- server.Shutdown(context.Background())
+			return
 		}
 	}()
 	// Only handles for / exactly
@@ -132,9 +150,9 @@ func (s *Server) Run() {
 	// Suppress logging for health check endpoint
 	router.HandleFunc("GET /healthz", middleware.SilenceLoggingHandlerFunc(s.handleHealthZ))
 
-	log.Infof("starting server on port %d", s.port)
-	err := server.ListenAndServe()
-	if err != nil && err != http.ErrServerClosed {
-		log.Fatal("couldn't start https server", "err", err)
+	log.Info("starting server", "addr", addr, "request_logging", s.requestLogging)
+	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		return fmt.Errorf("cannot listen on %s: %w", addr, err)
 	}
+	return <-shutdownErr
 }

@@ -1,14 +1,16 @@
 // Package config loads layered YAML configuration into a typed struct.
+// Package loader layers YAML files, environment variables, command-line flags and
+// caller-supplied overrides into a typed configuration struct.
 //
-// This file is deliberately application-agnostic so it can be copied between projects
-// unchanged. Everything specific to a given program -- the Root struct, the embedded
-// defaults, the computed defaults, the decode hooks and the validators -- is registered
-// from config.go instead of being wired in here. The only application symbol referenced
-// below is the Root type.
-package config
+// It carries no knowledge of any particular program. The configuration struct arrives as a
+// type parameter, and everything program-specific -- the embedded defaults, host-dependent
+// defaults, extra decode hooks, validators, and dynamic override sources -- is registered
+// by the caller before the first Load.
+package loader
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -27,7 +29,7 @@ import (
 // Validator checks a freshly loaded configuration, and may compare it against the
 // previously loaded one. Returning an error fails the load, leaving the last good
 // configuration in place. Error messages should name the offending key.
-type Validator func(cfg *Root, last Root) error
+type Validator[T any] func(cfg *T, last T) error
 
 // Defaulter supplies defaults that can't be expressed as literals in the embedded
 // defaults file, because they depend on the host: XDG directories, the user's home
@@ -36,7 +38,7 @@ type Defaulter func() map[string]any
 
 // OverrideProvider supplies dynamic overrides discovered at load time, such as values
 // stored in a database. They outrank the config file and the environment, but yield to
-// keys the user named explicitly with a flag or --set. See [ConfigLoader.Overridden].
+// keys the user named explicitly with a flag or --set. See [Loader.Overridden].
 //
 // The callback runs while the loader holds its write lock, so it must not call back into
 // the loader.
@@ -53,20 +55,21 @@ type override struct {
 	value string
 }
 
-type ConfigLoader struct {
+type Loader[T any] struct {
 	mu sync.RWMutex
 
 	// Registered by the application, before the first Load.
 	rawDefaults []byte
+	envPrefix   string
 	bindings    []binding
 	defaulters  []Defaulter
-	validators  []Validator
+	validators  []Validator[T]
 	providers   []OverrideProvider
 	hooks       []mapstructure.DecodeHookFunc
 
 	// Current state, replaced wholesale by a successful load.
 	v          *viper.Viper
-	lastConfig Root
+	lastConfig T
 	overridden map[string]bool
 
 	// For Reload()
@@ -75,10 +78,10 @@ type ConfigLoader struct {
 	loadedOverrides []string
 }
 
-// newLoader returns a loader whose defaults layer is seeded from the given YAML document,
-// which is normally an embedded file. Application wiring lives in config.go -- see [New].
-func newLoader(rawDefaults []byte) *ConfigLoader {
-	return &ConfigLoader{
+// New returns a loader whose defaults layer is seeded from the given YAML document, which
+// is normally embedded in the calling package.
+func New[T any](rawDefaults []byte) *Loader[T] {
+	return &Loader[T]{
 		rawDefaults: rawDefaults,
 		overridden:  map[string]bool{},
 		v:           viper.New(),
@@ -87,34 +90,46 @@ func newLoader(rawDefaults []byte) *ConfigLoader {
 
 // BindPFlag binds a pflag.Flag to a configuration key. This is like viper.BindPFlag()
 // except that it registers the binding so that the application is deferred until Load().
-func (l *ConfigLoader) BindPFlag(key string, flag *pflag.Flag) {
+func (l *Loader[T]) BindPFlag(key string, flag *pflag.Flag) {
 	l.bindings = append(l.bindings, binding{key: key, flag: flag})
 }
 
-func (l *ConfigLoader) BindEnv(key, env string) {
+func (l *Loader[T]) BindEnv(key, env string) {
 	l.bindings = append(l.bindings, binding{key: key, env: env})
 }
 
-func (l *ConfigLoader) BindPFlagEnv(key string, flag *pflag.Flag, env string) {
+func (l *Loader[T]) BindPFlagEnv(key string, flag *pflag.Flag, env string) {
 	l.bindings = append(l.bindings, binding{key: key, env: env, flag: flag})
 }
 
-func (l *ConfigLoader) AddValidator(fn Validator) {
+func (l *Loader[T]) AddValidator(fn Validator[T]) {
 	l.validators = append(l.validators, fn)
 }
 
-func (l *ConfigLoader) AddDefaulter(fn Defaulter) {
+func (l *Loader[T]) AddDefaulter(fn Defaulter) {
 	l.defaulters = append(l.defaulters, fn)
 }
 
-func (l *ConfigLoader) AddOverrideProvider(fn OverrideProvider) {
+func (l *Loader[T]) AddOverrideProvider(fn OverrideProvider) {
 	l.providers = append(l.providers, fn)
 }
 
 // AddDecodeHook registers an additional mapstructure decode hook, for config fields whose
 // type viper can't populate on its own.
-func (l *ConfigLoader) AddDecodeHook(fn mapstructure.DecodeHookFunc) {
+func (l *Loader[T]) AddDecodeHook(fn mapstructure.DecodeHookFunc) {
 	l.hooks = append(l.hooks, fn)
+}
+
+// SetEnvPrefix makes every configuration key readable from an environment variable, named
+// by upper-casing the prefix and the key and replacing dots with underscores. With prefix
+// "MYAPP", logging.level comes from MYAPP_LOGGING_LEVEL.
+//
+// This works because every key in the surface has a default, which is what puts it in
+// viper's key list. Viper resolves environment variables lazily and cannot enumerate them,
+// so a key that existed only in the environment would be invisible when unmarshalling.
+// [Loader.BindEnv] remains for binding a single key to a name of its own choosing.
+func (l *Loader[T]) SetEnvPrefix(prefix string) {
+	l.envPrefix = prefix
 }
 
 // expandGlobs turns the given path patterns into a list of files to merge, in order.
@@ -123,7 +138,7 @@ func (l *ConfigLoader) AddDecodeHook(fn mapstructure.DecodeHookFunc) {
 // theory that the caller is pointing at a conventional location that need not exist. A
 // literal path is: the user named that file, so failing to find it is worth complaining
 // about. A directory expands to the *.yaml files directly inside it.
-func (l *ConfigLoader) expandGlobs(globs []string) ([]string, error) {
+func (l *Loader[T]) expandGlobs(globs []string) ([]string, error) {
 	var all []string
 	for _, glob := range globs {
 		if fi, err := os.Stat(glob); err == nil && fi.IsDir() {
@@ -167,7 +182,7 @@ func parseOverrides(overrides []string) ([]override, error) {
 // Sections are handed to SetDefault whole. Viper stores a nested map default in the same
 // tree a dotted key would reach, so layering still resolves per key -- a config file that
 // supplies part of a section does not wipe the defaults for the rest of it.
-func (l *ConfigLoader) applyDefaults(v *viper.Viper) error {
+func (l *Loader[T]) applyDefaults(v *viper.Viper) error {
 	if len(l.rawDefaults) > 0 {
 		var raw map[string]any
 		if err := yaml.Unmarshal(l.rawDefaults, &raw); err != nil {
@@ -185,15 +200,16 @@ func (l *ConfigLoader) applyDefaults(v *viper.Viper) error {
 	return nil
 }
 
-// decodeHook composes the hooks used to unmarshal into Root.
+// decodeHook composes the hooks used to unmarshal the configuration struct.
 //
 // viper.DecodeHook() replaces viper's built-in hook rather than adding to it, so the
 // duration and comma-separated-slice hooks have to be re-supplied here or values like
 // "24h" and "a,b" quietly stop working.
-func (l *ConfigLoader) decodeHook() mapstructure.DecodeHookFunc {
+func (l *Loader[T]) decodeHook() mapstructure.DecodeHookFunc {
 	hooks := []mapstructure.DecodeHookFunc{
 		mapstructure.StringToTimeDurationHookFunc(),
 		mapstructure.StringToSliceHookFunc(","),
+		stringToAddrPort,
 	}
 	return mapstructure.ComposeDecodeHookFunc(append(hooks, l.hooks...)...)
 }
@@ -206,7 +222,7 @@ func (l *ConfigLoader) decodeHook() mapstructure.DecodeHookFunc {
 // override that has gone away, keeps its old value forever.
 //
 // Callers must hold l.mu.
-func (l *ConfigLoader) load(globs []string, overrides []string) (*Root, bool, error) {
+func (l *Loader[T]) load(globs []string, overrides []string) (*T, bool, error) {
 	paths, err := l.expandGlobs(globs)
 	if err != nil {
 		return nil, false, err
@@ -217,6 +233,11 @@ func (l *ConfigLoader) load(globs []string, overrides []string) (*Root, bool, er
 	}
 
 	v := viper.New()
+	if l.envPrefix != "" {
+		v.SetEnvPrefix(l.envPrefix)
+		v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+		v.AutomaticEnv()
+	}
 	if err := l.applyDefaults(v); err != nil {
 		return nil, false, err
 	}
@@ -272,7 +293,7 @@ func (l *ConfigLoader) load(globs []string, overrides []string) (*Root, bool, er
 		v.Set(o.key, o.value)
 	}
 
-	cfg := &Root{}
+	cfg := new(T)
 	if err := v.Unmarshal(cfg, viper.DecodeHook(l.decodeHook())); err != nil {
 		return nil, false, fmt.Errorf("config: unable to parse: %w", err)
 	}
@@ -287,7 +308,7 @@ func (l *ConfigLoader) load(globs []string, overrides []string) (*Root, bool, er
 	return cfg, changed, nil
 }
 
-func (l *ConfigLoader) validate(cfg *Root, last Root) error {
+func (l *Loader[T]) validate(cfg *T, last T) error {
 	for _, validator := range l.validators {
 		if err := validator(cfg, last); err != nil {
 			return err
@@ -299,12 +320,13 @@ func (l *ConfigLoader) validate(cfg *Root, last Root) error {
 // Load reads the configuration from the given file patterns, applying the given
 // key=value overrides on top. Unlike the rest of the loader's errors, a failure here is
 // fatal to the caller: there is no previous configuration to fall back on.
-func (l *ConfigLoader) Load(globs []string, overrides []string) (Root, error) {
+func (l *Loader[T]) Load(globs []string, overrides []string) (T, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cfg, _, err := l.load(globs, overrides)
 	if err != nil {
-		return Root{}, err
+		var zero T
+		return zero, err
 	}
 	// Remember what we loaded so Reload() can repeat it.
 	l.loaded = true
@@ -316,11 +338,12 @@ func (l *ConfigLoader) Load(globs []string, overrides []string) (Root, error) {
 // Reload repeats the last Load, and reports whether the resolved configuration changed.
 // On failure the last good configuration is returned unchanged, so a caller that reloads
 // on a timer can log the error and carry on.
-func (l *ConfigLoader) Reload() (Root, bool, error) {
+func (l *Loader[T]) Reload() (T, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.loaded {
-		return Root{}, false, fmt.Errorf("config: nothing has been loaded yet, cannot reload")
+		var zero T
+		return zero, false, fmt.Errorf("config: nothing has been loaded yet, cannot reload")
 	}
 	cfg, changed, err := l.load(l.loadedGlobs, l.loadedOverrides)
 	if err != nil {
@@ -330,7 +353,7 @@ func (l *ConfigLoader) Reload() (Root, bool, error) {
 }
 
 // Get returns the most recently loaded configuration.
-func (l *ConfigLoader) Get() Root {
+func (l *Loader[T]) Get() T {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	return l.lastConfig
@@ -339,7 +362,7 @@ func (l *ConfigLoader) Get() Root {
 // Viper returns the viper instance backing the current configuration, for callers that
 // need to enumerate keys or report provenance. The instance is replaced on every load, so
 // call this each time rather than holding onto the result.
-func (l *ConfigLoader) Viper() *viper.Viper {
+func (l *Loader[T]) Viper() *viper.Viper {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	return l.v
@@ -347,7 +370,7 @@ func (l *ConfigLoader) Viper() *viper.Viper {
 
 // Overridden reports the keys supplied by --set or by a changed bound flag. Keys are
 // lowercased to match viper's normalization.
-func (l *ConfigLoader) Overridden() map[string]bool {
+func (l *Loader[T]) Overridden() map[string]bool {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	out := make(map[string]bool, len(l.overridden))
@@ -357,8 +380,18 @@ func (l *ConfigLoader) Overridden() map[string]bool {
 	return out
 }
 
-func (l *ConfigLoader) WriteAs(path string) error {
+func (l *Loader[T]) WriteAs(path string) error {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	return l.v.WriteConfigAs(path)
+}
+
+// stringToAddrPort lets a configuration field be a netip.AddrPort written as "host:port".
+// Built in rather than left to each caller, because the type is from the standard library
+// and costs nothing to support.
+func stringToAddrPort(f reflect.Type, t reflect.Type, data any) (any, error) {
+	if f.Kind() != reflect.String || t != reflect.TypeFor[netip.AddrPort]() {
+		return data, nil
+	}
+	return netip.ParseAddrPort(data.(string))
 }

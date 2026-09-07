@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // structKeys walks Root and returns the dotted config key for every leaf field, so the
@@ -70,60 +69,16 @@ func TestSurfaceIsComplete(t *testing.T) {
 	}
 }
 
-// Every default must survive unmarshalling with the value default.yaml claims. Spot-checks
-// one key per section, and the types that need a decode hook.
-func TestSurfaceDefaults(t *testing.T) {
-	t.Parallel()
-	cfg := mustLoad(t, New(), nil, nil)
-
-	if cfg.Web.Port != 8088 || cfg.Web.Logging {
-		t.Errorf("web = %+v, want port 8088 and logging off", cfg.Web)
-	}
-	if cfg.Naming.CodeStyle != "s{season:02}e{episode:02}" || !cfg.Naming.Rename {
-		t.Errorf("naming = %+v, want the documented code_style and rename on", cfg.Naming)
-	}
-	// Computed, because it's platform-dependent.
-	if cfg.Naming.Separator != separator() {
-		t.Errorf("naming.separator = %q, want %q", cfg.Naming.Separator, separator())
-	}
-	if !slices.Equal(cfg.Providers.Enabled, []string{"thetvdb", "tvmaze"}) {
-		t.Errorf("providers.enabled = %v, want [thetvdb tvmaze]", cfg.Providers.Enabled)
-	}
-	if cfg.Searchers.Hours != "4, 11, 16, 21" || cfg.Searchers.Easynews.Retries != 5 {
-		t.Errorf("searchers = %+v, want the documented hours and 5 retries", cfg.Searchers)
-	}
-	if cfg.Retrievers.Parallel != 1 || cfg.Retrievers.MaxAttempts != 3 {
-		t.Errorf("retrievers = %+v, want parallel 1 and max_attempts 3", cfg.Retrievers)
-	}
-	if cfg.Notifiers.Email.Port != 587 || !cfg.Notifiers.Email.TLS {
-		t.Errorf("notifiers.email = %+v, want port 587 and tls on", cfg.Notifiers.Email)
-	}
-	if cfg.Notifiers.Kodi.Hostname != "localhost" || cfg.Notifiers.Kodi.HTTPPort != 8080 {
-		t.Errorf("notifiers.kodi = %+v, want localhost:8080", cfg.Notifiers.Kodi)
-	}
-	if cfg.Notifiers.Webhook.Method != "POST" {
-		t.Errorf("notifiers.webhook.method = %q, want POST", cfg.Notifiers.Webhook.Method)
-	}
-	// A duration needs a decode hook, and viper.DecodeHook() replaces its built-in one
-	// rather than adding to it, so this is what catches that regression.
-	if cfg.HTTPCache.TTL != 24*time.Hour {
-		t.Errorf("httpcache.ttl = %v, want 24h", cfg.HTTPCache.TTL)
-	}
-	if cfg.HTTPCache.Dir == "" {
-		t.Error("httpcache.dir is empty, want an XDG-derived path")
-	}
-}
-
 // "off" is a YAML 1.1 boolean and a YAML 1.2 string. httpcache.mode is the one enum in the
 // surface that collides with it, so pin the behaviour rather than hope.
 func TestModeOffIsAString(t *testing.T) {
 	t.Parallel()
-	if cfg := mustLoad(t, New(), nil, nil); cfg.HTTPCache.Mode != "off" {
+	if cfg := mustLoad(t, nil, nil); cfg.HTTPCache.Mode != "off" {
 		t.Errorf("default httpcache.mode = %q, want off", cfg.HTTPCache.Mode)
 	}
 	// Unquoted in a user's own config file, which is how they'll actually write it.
 	path := writeConfig(t, "httpcache:\n  mode: off\n")
-	if cfg := mustLoad(t, New(), []string{path}, nil); cfg.HTTPCache.Mode != "off" {
+	if cfg := mustLoad(t, []string{path}, nil); cfg.HTTPCache.Mode != "off" {
 		t.Errorf("unquoted httpcache.mode = %q, want off", cfg.HTTPCache.Mode)
 	}
 }

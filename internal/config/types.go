@@ -1,9 +1,6 @@
 package config
 
-import (
-	"path/filepath"
-	"time"
-)
+import "time"
 
 // Root is the whole configuration surface.
 //
@@ -61,18 +58,6 @@ type Misc struct {
 	Proxy        Proxy  `mapstructure:"proxy"`
 }
 
-// logFileName is the file created inside misc.logdir. The directory is configurable and the
-// name isn't, because a fixed name is what makes the file findable without asking.
-const logFileName = "stagehand.log"
-
-// LogFile returns the path to log to, or empty when file logging is switched off.
-func (m Misc) LogFile() string {
-	if m.LogDir == "" {
-		return ""
-	}
-	return filepath.Join(m.LogDir, logFileName)
-}
-
 type Proxy struct {
 	Use      bool   `mapstructure:"use"`
 	Host     string `mapstructure:"host"`
@@ -84,13 +69,11 @@ type Proxy struct {
 // Web configures the HTTP server. There is no username or password: the rewrite has no
 // built-in authentication.
 type Web struct {
-	BindAddress string `mapstructure:"bind_address"`
-	Port        int    `mapstructure:"port"`
-	Logging     bool   `mapstructure:"logging"`
-	// ProxiedRoot is the URL prefix to serve under when behind a reverse proxy. It applies
-	// unconditionally whenever it's set, rather than switching on the presence of an
-	// X-Forwarded-Host header, which is both simpler and more predictable.
-	ProxiedRoot string `mapstructure:"proxied_root"`
+	BindAddress         string        `mapstructure:"bind_address"`
+	Port                int           `mapstructure:"port"`
+	Logging             bool          `mapstructure:"logging"`
+	BasePrefix          string        `mapstructure:"base_prefix"`
+	ShutdownGracePeriod time.Duration `mapstructure:"shutdown_grace_period"`
 }
 
 // Naming controls episode filename and directory formatting. The format strings use
