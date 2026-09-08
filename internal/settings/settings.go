@@ -1,0 +1,358 @@
+// Package settings reconciles configuration held in files, flags and the environment with
+// the overrides stored in the database.
+//
+// The division of labour is deliberate. The config loader owns everything a config file,
+// flag or environment variable can express, and this package owns the database layer on top
+// of it. Nothing else layers configuration, and the value this package returns is the only
+// one application code should treat as authoritative -- the loader's own view deliberately
+// excludes stored overrides, because it is what bootstrap code reads before a database is
+// even open.
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"go.urandom.ca/stagehand/internal/config"
+	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/store"
+)
+
+// DefaultTTL bounds how long a stored override can take to be noticed. Nothing polls it, so
+// this is simply how stale a value read on demand is allowed to be.
+const DefaultTTL = 30 * time.Second
+
+// nonOverridablePrefix names the keys that must never come from the database.
+//
+// These are the keys read in order to find the settings table in the first place, so a
+// stored value could only ever describe a database other than the one already open, and
+// every report of it would be a confident lie. Every other key is storable: it may not take
+// effect until a restart, but lagging is not the same as contradicting.
+const nonOverridablePrefix = "database."
+
+var (
+	// ErrNoStore reports that there is no database to read or write overrides in.
+	ErrNoStore = errors.New("settings: no database is open")
+
+	// ErrNotOverridable reports an attempt to store a key that must come from a file.
+	ErrNotOverridable = errors.New("settings: key cannot be stored in the database")
+
+	// ErrUnknownKey reports a key that is not part of the configuration surface.
+	ErrUnknownKey = errors.New("settings: not a configuration key")
+)
+
+// Settings resolves the configuration, layering database overrides over a snapshot of
+// everything else.
+type Settings struct {
+	loader *config.Loader
+	store  store.SettingsStore
+	ttl    time.Duration
+
+	// The mutex is held across the database read rather than just around the fields. Two
+	// callers arriving together on an expired cache would otherwise both query, which is
+	// the one thing the cache exists to prevent.
+	mu sync.Mutex
+
+	// frozen is the resolved configuration as it stood at startup, with no database layer.
+	// It is never written to after New returns: each refresh copies it.
+	frozen map[string]any
+
+	merged   map[string]any
+	resolved config.Root
+
+	// stored is every row read from the table and applied is the subset that survived the
+	// overridable check and was not masked by a flag. Both are kept: a row that lost to a
+	// flag still needs reporting, and it is not in applied precisely because it lost.
+	stored  map[string]any
+	applied map[string]any
+
+	// attempted records the last refresh attempt, successful or not. Recording failures too
+	// is what stops a database that has gone away from being queried, and warned about, on
+	// every single read.
+	attempted time.Time
+
+	// valid says whether resolved holds a configuration that was successfully resolved at
+	// some point, which is what makes serving it during an outage safe.
+	valid bool
+
+	// lastErr is what the last attempt produced, so a read inside the window gets the same
+	// answer the attempt gave rather than repeating the work.
+	lastErr error
+}
+
+// New captures the loaded configuration and returns a settings layer over it.
+//
+// The store may be nil, for commands that can usefully run without a database. Reads then
+// resolve to the file and flag values alone, and writes fail.
+//
+// Nothing is read from the database here: call Refresh to do that, so the caller decides
+// whether a failure is fatal.
+func New(loader *config.Loader, st store.SettingsStore, ttl time.Duration) *Settings {
+	if ttl <= 0 {
+		ttl = DefaultTTL
+	}
+	return &Settings{
+		loader: loader,
+		store:  st,
+		ttl:    ttl,
+		frozen: copyTree(loader.Viper().AllSettings()),
+	}
+}
+
+// Config returns the resolved configuration, refreshing the database layer if the cached
+// copy has expired.
+//
+// It never fails. When a refresh errors the last good configuration is served instead,
+// because a caller reading a setting mid-operation should not have to handle the database
+// having gone away.
+//
+// The returned struct shares its maps and slices with every other caller in the same cache
+// window, so treat them as read-only.
+func (s *Settings) Config(ctx context.Context) config.Root {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	switch err := s.ensure(ctx); {
+	case err == nil:
+		return s.resolved
+	case s.valid:
+		return s.resolved
+	default:
+		// Nothing has ever resolved, so there is no last-good to fall back to. The loader's
+		// view is missing only the database layer, which beats a zero struct.
+		return s.loader.Get()
+	}
+}
+
+// Refresh re-reads the stored overrides and re-resolves the configuration, returning any
+// error rather than falling back. Startup and the config subcommands use this, so a bad
+// stored value is reported rather than quietly tolerated.
+//
+// Unlike a read, this always goes to the database: a caller asking to refresh has said it
+// wants current values, not whatever the cache is holding.
+func (s *Settings) Refresh(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refresh(ctx)
+}
+
+// ensure re-resolves only when the cache has expired. Callers must hold s.mu.
+//
+// A failed attempt counts as an attempt, so a database that has gone away is retried once
+// per window rather than on every read. The failure is logged here rather than in refresh
+// because this is the path with no caller to report it to: Refresh hands its error back for
+// someone else to deal with.
+func (s *Settings) ensure(ctx context.Context) error {
+	if !s.attempted.IsZero() && time.Since(s.attempted) < s.ttl {
+		return s.lastErr
+	}
+	if err := s.refresh(ctx); err != nil {
+		if s.valid {
+			log.Warn("cannot refresh stored settings, keeping the last good configuration", "error", err)
+		} else {
+			log.Warn("cannot resolve stored settings, using config file values only", "error", err)
+		}
+		return err
+	}
+	return nil
+}
+
+// refresh reads the stored overrides and re-resolves. Callers must hold s.mu.
+func (s *Settings) refresh(ctx context.Context) error {
+	s.attempted = time.Now()
+	s.lastErr = s.resolve(ctx)
+	return s.lastErr
+}
+
+// resolve does the work. Callers must hold s.mu.
+func (s *Settings) resolve(ctx context.Context) error {
+	stored, err := s.fetch(ctx)
+	if err != nil {
+		return err
+	}
+	merged, applied := s.apply(stored)
+	cfg, err := s.loader.Decode(merged)
+	if err != nil {
+		return err
+	}
+	s.merged = merged
+	s.resolved = cfg
+	s.stored = stored
+	s.applied = applied
+	s.valid = true
+	return nil
+}
+
+// fetch reads the whole settings table and decodes each JSON value.
+//
+// The whole table rather than individual keys: it holds a handful of rows, so one query
+// costs less than the bookkeeping needed to fetch them one at a time.
+func (s *Settings) fetch(ctx context.Context) (map[string]any, error) {
+	if s.store == nil {
+		return nil, nil
+	}
+	rows, err := s.store.Settings(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("settings: cannot read overrides: %w", err)
+	}
+	out := make(map[string]any, len(rows))
+	for key, raw := range rows {
+		var val any
+		if err := json.Unmarshal(raw, &val); err != nil {
+			// One unreadable row should not cost the whole configuration.
+			log.Warn("ignoring unreadable stored setting", "key", key, "error", err)
+			continue
+		}
+		lower := strings.ToLower(key)
+		if _, dup := out[lower]; dup {
+			// Keys are case-insensitive here but the table's are not, so two spellings of
+			// one key can coexist. Which would win depends on map iteration order, so say
+			// so rather than picking one quietly.
+			log.Warn("duplicate stored setting differing only in case, one will be ignored", "key", lower)
+		}
+		out[lower] = val
+	}
+	return out, nil
+}
+
+// apply merges stored values over a copy of the frozen snapshot, returning the merged tree
+// and the subset of stored values that were actually used.
+func (s *Settings) apply(stored map[string]any) (map[string]any, map[string]any) {
+	merged := copyTree(s.frozen)
+	applied := make(map[string]any, len(stored))
+	overridden := s.loader.Overridden()
+
+	for key, val := range stored {
+		if !Overridable(key) {
+			// A row left behind by a downgrade, or inserted by hand. Ignoring it silently
+			// would mean a value that appears to be in effect but is not.
+			log.Debug("ignoring stored setting for a key that must come from a file", "key", key)
+			continue
+		}
+		if overridden[key] {
+			// An explicit instruction from the user outranks a stored value. The loader
+			// applies the same rule to its own override layer.
+			log.Debug("stored setting masked by a flag", "key", key)
+			continue
+		}
+		if !s.loader.IsKnownKey(key) {
+			// A row from a newer version, or a typo inserted by hand. Decoding ignores a
+			// key it doesn't recognise, so applying it would change nothing while still
+			// being reported as though it had.
+			log.Debug("ignoring stored setting for an unknown configuration key", "key", key)
+			continue
+		}
+		setPath(merged, key, val)
+		applied[key] = val
+	}
+	return merged, applied
+}
+
+// Set stores an override for a key, after checking the resulting configuration is valid.
+//
+// The value is stored as the string it arrived as, which is what makes a stored value
+// resolve through exactly the same conversions as a flag or an environment variable: "45s"
+// becomes a duration, "4,11,16,21" becomes a list of integers, "off" becomes false.
+func (s *Settings) Set(ctx context.Context, key, value string) error {
+	key = strings.ToLower(key)
+	if s.store == nil {
+		return ErrNoStore
+	}
+	if !Overridable(key) {
+		return fmt.Errorf("%w: %s", ErrNotOverridable, key)
+	}
+	if !s.loader.IsKnownKey(key) {
+		// Storing this would succeed, report success, and do nothing, because decoding
+		// ignores keys it doesn't recognise.
+		return fmt.Errorf("%w: %s", ErrUnknownKey, key)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// Validate before writing. A value that fails here would otherwise break the next
+	// startup, and the operator would have no obvious way to connect the two.
+	//
+	// The question asked is whether the value would be valid, not whether it takes effect
+	// right now. A flag masking this key in the current invocation is deliberately not
+	// considered: the value outlives the invocation, so accepting a broken one because
+	// something happens to be shadowing it today would just defer the failure.
+	candidate := copyTree(s.frozen)
+	setPath(candidate, key, value)
+	if _, err := s.loader.Decode(candidate); err != nil {
+		return err
+	}
+
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Errorf("settings: cannot encode value for %s: %w", key, err)
+	}
+	if err := s.store.SetSetting(ctx, key, raw); err != nil {
+		return fmt.Errorf("settings: cannot store %s: %w", key, err)
+	}
+	s.invalidate()
+	return nil
+}
+
+// Unset removes a stored override, leaving the file, environment or default value in effect.
+func (s *Settings) Unset(ctx context.Context, key string) error {
+	key = strings.ToLower(key)
+	if s.store == nil {
+		return ErrNoStore
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.store.DeleteSetting(ctx, key); err != nil {
+		return fmt.Errorf("settings: cannot remove %s: %w", key, err)
+	}
+	s.invalidate()
+	return nil
+}
+
+// invalidate forces the next read to re-resolve. Callers must hold s.mu.
+func (s *Settings) invalidate() {
+	s.attempted = time.Time{}
+	s.lastErr = nil
+}
+
+// Overridable reports whether a key may be stored in the database.
+func Overridable(key string) bool {
+	return !strings.HasPrefix(strings.ToLower(key), nonOverridablePrefix)
+}
+
+// copyTree duplicates the nested maps of a settings tree so a merge can write into the copy
+// without reaching through into the original.
+//
+// Only the maps are duplicated. Leaf values are replaced wholesale by a merge rather than
+// mutated in place, so sharing them costs nothing.
+func copyTree(src map[string]any) map[string]any {
+	out := make(map[string]any, len(src))
+	for key, val := range src {
+		if nested, ok := val.(map[string]any); ok {
+			out[key] = copyTree(nested)
+			continue
+		}
+		out[key] = val
+	}
+	return out
+}
+
+// setPath writes a value at a dotted path, creating intermediate maps as it goes.
+func setPath(tree map[string]any, key string, val any) {
+	parts := strings.Split(key, ".")
+	for _, part := range parts[:len(parts)-1] {
+		nested, ok := tree[part].(map[string]any)
+		if !ok {
+			nested = map[string]any{}
+			tree[part] = nested
+		}
+		tree = nested
+	}
+	tree[parts[len(parts)-1]] = val
+}

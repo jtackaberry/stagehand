@@ -12,9 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.urandom.ca/stagehand/internal/app"
 	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/store"
-	"go.urandom.ca/stagehand/internal/store/sqlite"
 )
 
 var (
@@ -61,22 +61,6 @@ func init() {
 	rootCmd.AddCommand(dbCmd)
 }
 
-// openStore opens the configured backend.
-//
-// TODO: this is the only place outside internal/app that should ever import a concrete
-// backend, and once app exists this moves there so backend selection happens in one place.
-func openStore(opts store.OpenOptions) (store.Store, error) {
-	cfg := config.Global.Get().Database
-	switch cfg.Type {
-	case "sqlite":
-		return sqlite.Open(sqlite.Options{Path: cfg.SQLite.Path, OpenOptions: opts})
-	case "postgres":
-		return nil, fmt.Errorf("%w: postgres is not implemented yet", store.ErrUnsupportedBackend)
-	default:
-		return nil, fmt.Errorf("%w: %q", store.ErrUnsupportedBackend, cfg.Type)
-	}
-}
-
 // storeError maps store failures onto the exit codes a script can branch on.
 func storeError(err error) error {
 	switch {
@@ -94,7 +78,7 @@ func storeError(err error) error {
 func runDBStatus(cmd *cobra.Command, args []string) error {
 	// No Migrate: status reports on what's there rather than bringing it into being, so a
 	// mistyped --db can't leave a stray database behind.
-	st, err := openStore(store.OpenOptions{})
+	st, err := app.OpenStore(config.Global.Get().Database, store.OpenOptions{})
 	if err != nil {
 		return storeError(err)
 	}
@@ -113,7 +97,7 @@ func runDBStatus(cmd *cobra.Command, args []string) error {
 
 func runDBMigrate(cmd *cobra.Command, args []string) error {
 	// Exclusive: a schema change must not race the daemon.
-	st, err := openStore(store.OpenOptions{Migrate: true, Exclusive: true})
+	st, err := app.OpenStore(config.Global.Get().Database, store.OpenOptions{Migrate: true, Exclusive: true})
 	if err != nil {
 		return storeError(err)
 	}
@@ -131,7 +115,7 @@ func runDBMigrate(cmd *cobra.Command, args []string) error {
 }
 
 func runDBBackup(cmd *cobra.Command, args []string) error {
-	st, err := openStore(store.OpenOptions{})
+	st, err := app.OpenStore(config.Global.Get().Database, store.OpenOptions{})
 	if err != nil {
 		return storeError(err)
 	}

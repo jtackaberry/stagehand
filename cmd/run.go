@@ -1,11 +1,14 @@
 package cmd
 
 import (
+	"context"
+
 	"github.com/spf13/cobra"
 
+	"go.urandom.ca/stagehand/internal/app"
 	"go.urandom.ca/stagehand/internal/config"
+	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/server"
-	"go.urandom.ca/stagehand/internal/store"
 )
 
 var runCmd = &cobra.Command{
@@ -36,20 +39,27 @@ func init() {
 }
 
 func runRun(cmd *cobra.Command, args []string) error {
+	ctx := context.Background()
+
 	// Exclusive: the scheduler and the retrieval workers must be singular, so a second
-	// instance has to fail rather than quietly compete with the first.
-	st, err := openStore(store.OpenOptions{Migrate: true, Exclusive: true})
+	// instance has to fail rather than quietly compete with the first. Migrate: starting up
+	// is the ordinary moment for a schema change, and db migrate exists for when it isn't.
+	stagehand, err := app.Open(ctx, config.Global, app.Options{Migrate: true, Exclusive: true})
 	if err != nil {
 		return storeError(err)
 	}
-	defer st.Close()
+	defer stagehand.Close()
 
-	web := config.Global.Get().Web
+	cfg := stagehand.Settings.Config(ctx)
+	log.Info("starting stagehand", "database", cfg.Database.SQLite.Path, "port", cfg.Web.Port)
+
+	// Run blocks until a signal arrives and shuts the listener down, so the deferred Close
+	// above is what releases the process lock on the way out.
 	return server.NewServer().
-		WithBindAddress(web.BindAddress).
-		WithPort(web.Port).
-		WithBasePrefix(web.BasePrefix).
-		WithRequestLogging(web.Logging).
-		WithShutdownGrace(web.ShutdownGracePeriod).
+		WithBindAddress(cfg.Web.BindAddress).
+		WithPort(cfg.Web.Port).
+		WithBasePrefix(cfg.Web.BasePrefix).
+		WithRequestLogging(cfg.Web.Logging).
+		WithShutdownGrace(cfg.Web.ShutdownGracePeriod).
 		Run()
 }
