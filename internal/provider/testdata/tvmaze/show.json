@@ -1,0 +1,62 @@
+{
+  "id": 82,
+  "name": "Game of Thrones",
+  "summary": "<p>Based on the bestselling book series <i>A Song of Ice and Fire</i> by George R.R. Martin, this sprawling new HBO drama is set in a world where summers span decades and winters can last a lifetime. From the scheming south and the savage eastern lands, to the frozen north and ancient Wall that protects the realm from the mysterious darkness beyond, the powerful families of the Seven Kingdoms are locked in a battle for the Iron Throne. This is a story of duplicity and treachery, nobility and honor, conquest and triumph. In the <b>Game of Thrones</b>, you either win or you die.</p>",
+  "premiered": "2011-04-17",
+  "runtime": 60,
+  "status": "Ended",
+  "genres": [
+    "Drama",
+    "Adventure",
+    "Fantasy"
+  ],
+  "schedule": {
+    "time": "21:00",
+    "days": [
+      "Sunday"
+    ]
+  },
+  "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/498/1245274.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/498/1245274.jpg"
+  },
+  "externals": {
+    "tvrage": 24493,
+    "thetvdb": 121361,
+    "imdb": "tt0944947"
+  },
+  "_embedded": {
+    "episodes": [
+      {
+        "id": 4952,
+        "name": "Winter is Coming",
+        "season": 1,
+        "number": 1,
+        "airdate": "2011-04-17",
+        "airstamp": "2011-04-18T01:00:00+00:00",
+        "summary": "<p>Lord Eddard Stark, ruler of the North, is summoned to court by his old friend, King Robert Baratheon, to serve as the King's Hand. Eddard reluctantly agrees after learning of a possible threat to the King's life. Eddard's bastard son Jon Snow must make a painful decision about his own future, while in the distant east Viserys Targaryen plots to reclaim his father's throne, usurped by Robert, by selling his sister in marriage.</p>",
+        "type": "regular"
+      },
+      {
+        "id": 4953,
+        "name": "The Kingsroad",
+        "season": 1,
+        "number": 2,
+        "airdate": "2011-04-24",
+        "airstamp": "2011-04-25T01:00:00+00:00",
+        "summary": "<p>An incident on the Kingsroad threatens Eddard and Robert's friendship. Jon and Tyrion travel to the Wall, where they discover that the reality of the Night's Watch may not match the heroic image of it.</p>",
+        "type": "regular"
+      },
+      {
+        "id": 1623968,
+        "name": "The Iron Throne",
+        "season": 8,
+        "number": 6,
+        "airdate": "2019-05-19",
+        "airstamp": "2019-05-20T01:00:00+00:00",
+        "summary": "<p>In the aftermath of the devastating attack on King's Landing, Daenerys must face the survivors.</p>",
+        "type": "regular"
+      }
+    ]
+  }
+}

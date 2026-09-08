@@ -1,0 +1,32 @@
+{
+  "status": "success",
+  "data": [
+    {
+      "tvdb_id": "121361",
+      "id": "series-121361",
+      "name": "Game of Thrones",
+      "aliases": [
+        "GoT",
+        "Le Trône de fer",
+        "GAME OF THRONES",
+        "Taht Oyunları",
+        "权力的游戏",
+        "قيم اوف ثرونز",
+        "الثرونز"
+      ],
+      "overview": "Seven noble families fight for control of the mythical land of Westeros. Friction between the houses leads to full-scale war. All while a very ancient evil awakens in the farthest north. Amidst the war, a neglected military order of misfits, the Night's Watch, is all that stands between the realms of men and the icy horrors beyond.",
+      "first_air_time": "2011-04-17",
+      "year": "2011",
+      "image_url": "https://artworks.thetvdb.com/banners/posters/121361-4.jpg"
+    },
+    {
+      "tvdb_id": "293887",
+      "id": "series-293887",
+      "name": "Game of Thrones Talk",
+      "overview": "Im ersten Serientalk im deutschen Fernsehen sprechen \"Game of Thrones\"-Stars, prominente Fans und ein Superfan über die erste Staffel des spektakulären, preisgekrönten Fantasy-Epos. Der Serien-Talk zur TV-Premiere der fünften Staffel von \"Game of Thrones\".",
+      "first_air_time": "2015-04-13",
+      "year": "2015",
+      "image_url": "https://artworks.thetvdb.com/banners/images/missing/series.jpg"
+    }
+  ]
+}

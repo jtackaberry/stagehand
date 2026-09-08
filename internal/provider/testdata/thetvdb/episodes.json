@@ -1,0 +1,37 @@
+{
+  "status": "success",
+  "links": {
+    "next": null
+  },
+  "data": {
+    "episodes": [
+      {
+        "id": 3226241,
+        "name": "Inside Game of Thrones",
+        "overview": "A short look into the film-making process for the production Game of Thrones",
+        "seasonNumber": 0,
+        "number": 1,
+        "absoluteNumber": 0,
+        "aired": "2010-12-05"
+      },
+      {
+        "id": 3254641,
+        "name": "Winter Is Coming",
+        "overview": "Lord Ned Stark is troubled by disturbing reports form a Night's Watch deserter; King Robert arrives at Winterfell.",
+        "seasonNumber": 1,
+        "number": 1,
+        "absoluteNumber": 1,
+        "aired": "2011-04-17"
+      },
+      {
+        "id": 3436411,
+        "name": "The Kingsroad",
+        "overview": "The Lannisters plot to ensure Bran's silence; Jon and Tyrion head to the Wall; Ned faces a family crisis en route to King's Landing.",
+        "seasonNumber": 1,
+        "number": 2,
+        "absoluteNumber": 2,
+        "aired": "2011-04-24"
+      }
+    ]
+  }
+}

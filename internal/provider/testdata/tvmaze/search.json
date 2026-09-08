@@ -1,0 +1,57 @@
+[
+  {
+    "score": 1.4110123,
+    "show": {
+      "id": 82,
+      "name": "Game of Thrones",
+      "summary": "<p>Based on the bestselling book series <i>A Song of Ice and Fire</i> by George R.R. Martin, this sprawling new HBO drama is set in a world where summers span decades and winters can last a lifetime. From the scheming south and the savage eastern lands, to the frozen north and ancient Wall that protects the realm from the mysterious darkness beyond, the powerful families of the Seven Kingdoms are locked in a battle for the Iron Throne. This is a story of duplicity and treachery, nobility and honor, conquest and triumph. In the <b>Game of Thrones</b>, you either win or you die.</p>",
+      "premiered": "2011-04-17",
+      "runtime": 60,
+      "status": "Ended",
+      "genres": [
+        "Drama",
+        "Adventure",
+        "Fantasy"
+      ],
+      "schedule": {
+        "time": "21:00",
+        "days": [
+          "Sunday"
+        ]
+      },
+      "image": {
+        "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/498/1245274.jpg",
+        "original": "https://static.tvmaze.com/uploads/images/original_untouched/498/1245274.jpg"
+      },
+      "externals": {
+        "tvrage": 24493,
+        "thetvdb": 121361,
+        "imdb": "tt0944947"
+      }
+    }
+  },
+  {
+    "score": 1.0398245,
+    "show": {
+      "id": 42281,
+      "name": "Game of Thrones: Inside the Episode",
+      "summary": "<p>Behind the scenes of Game of Thrones.</p>",
+      "premiered": "2019-04-14",
+      "runtime": 8,
+      "status": "Ended",
+      "genres": [],
+      "schedule": {
+        "time": "18:00",
+        "days": [
+          "Sunday"
+        ]
+      },
+      "image": null,
+      "externals": {
+        "tvrage": null,
+        "thetvdb": null,
+        "imdb": null
+      }
+    }
+  }
+]

@@ -1,0 +1,20 @@
+{
+  "status": "success",
+  "links": {
+    "next": null
+  },
+  "data": [
+    {
+      "recordId": 401977,
+      "timeStamp": 1788810857
+    },
+    {
+      "recordId": 482104,
+      "timeStamp": 1788810928
+    },
+    {
+      "recordId": 478913,
+      "timeStamp": 1788810934
+    }
+  ]
+}

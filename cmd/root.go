@@ -44,6 +44,7 @@ var (
 		noColor   bool
 		json      bool
 		dbPath    string
+		httpCache bool
 	}
 )
 
@@ -83,6 +84,10 @@ func init() {
 	flags.BoolVar(&rootFlags.json, "json", false, `machine-readable output on stdout`)
 	flags.StringVar(&rootFlags.dbPath, "db", "",
 		`SQLite database path, shorthand for --set database.sqlite.path`)
+	// Not a configuration key on purpose. It is a development aid with one sensible location
+	// and nothing to tune, and invalidating it means deleting the directory.
+	flags.BoolVar(&rootFlags.httpCache, "http-cache", false,
+		`cache HTTP responses on disk, to avoid re-asking a provider the same question`)
 }
 
 // loadConfig runs before every command and brings up configuration and logging, in that

@@ -1,0 +1,36 @@
+[
+  {
+    "id": 91,
+    "language": null,
+    "network": {
+      "id": 20,
+      "name": "AMC",
+      "country": {
+        "name": "United States",
+        "code": "US",
+        "timezone": "America/New_York"
+      },
+      "officialSite": null
+    },
+    "dvd_release": false,
+    "verbatim_order": false,
+    "country_premiere": false
+  },
+  {
+    "id": 958,
+    "language": null,
+    "network": {
+      "id": 1054,
+      "name": "RTÉ2",
+      "country": {
+        "name": "Ireland",
+        "code": "IE",
+        "timezone": "Europe/Dublin"
+      },
+      "officialSite": "https://www.rte.ie/tv/"
+    },
+    "dvd_release": false,
+    "verbatim_order": false,
+    "country_premiere": true
+  }
+]

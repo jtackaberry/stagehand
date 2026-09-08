@@ -1,0 +1,68 @@
+{
+  "status": "success",
+  "data": {
+    "id": 121361,
+    "name": "Game of Thrones",
+    "overview": "Seven noble families fight for control of the mythical land of Westeros. Friction between the houses leads to full-scale war. All while a very ancient evil awakens in the farthest north. Amidst the war, a neglected military order of misfits, the Night's Watch, is all that stands between the realms of men and the icy horrors beyond.",
+    "firstAired": "2011-04-17",
+    "averageRuntime": 57,
+    "airsTime": "21:00",
+    "image": "https://artworks.thetvdb.com/banners/posters/121361-4.jpg",
+    "defaultSeasonType": 1,
+    "status": {
+      "name": "Ended"
+    },
+    "genres": [
+      {
+        "name": "Fantasy"
+      },
+      {
+        "name": "Drama"
+      },
+      {
+        "name": "Adventure"
+      },
+      {
+        "name": "Action"
+      }
+    ],
+    "remoteIds": [
+      {
+        "id": "10.5240/C1B5-3BA1-8991-A571-8472-W",
+        "sourceName": "EIDR"
+      },
+      {
+        "id": "tt0944947",
+        "sourceName": "IMDB"
+      },
+      {
+        "id": "1399",
+        "sourceName": "TheMovieDB.com"
+      },
+      {
+        "id": "82",
+        "sourceName": "TV Maze"
+      }
+    ],
+    "seasonTypes": [
+      {
+        "id": 1,
+        "name": "Aired Order",
+        "type": "official",
+        "alternateName": null
+      },
+      {
+        "id": 2,
+        "name": "DVD Order",
+        "type": "dvd",
+        "alternateName": null
+      },
+      {
+        "id": 3,
+        "name": "Absolute Order",
+        "type": "absolute",
+        "alternateName": null
+      }
+    ]
+  }
+}
