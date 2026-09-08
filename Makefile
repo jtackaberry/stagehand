@@ -7,7 +7,7 @@ TAG := $(or $(shell git describe --tags --match 'v*' 2>/dev/null), $(shell echo 
 VERSION := $(shell echo $(TAG) | sed 's/^v//' | sed 's/\(.\+\)-\([[:digit:]]\+\)-\(g.*\)/\1.\2+\3/g')
 OUT ?= $(PROJECT)
 
-$(OUT): cmd/*.go internal/*/*.go # internal/*/*.templ assets/*
+$(OUT): cmd/*.go internal/*/*.go internal/*/*/*.go internal/*/*.yaml
 	#go tool templ generate
 	#tailwindcss -i ./assets/css/input.css -o ./assets/css/output.css
 	CGO_ENABLED=0 go build -ldflags="-s -w -X 'go.urandom.ca/$(PROJECT)/cmd.versionString=$(VERSION)' -X 'go.urandom.ca/$(PROJECT)/cmd.versionBuildDate=$(shell date -Iseconds -u)'" -o $(OUT) main.go
