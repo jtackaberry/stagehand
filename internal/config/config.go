@@ -8,8 +8,11 @@ package config
 
 import (
 	_ "embed"
+	"os"
+	"path/filepath"
 	"sync"
 
+	"github.com/adrg/xdg"
 	"go.urandom.ca/stagehand/internal/config/loader"
 )
 
@@ -55,3 +58,21 @@ var Defaults = sync.OnceValue(func() Root {
 	}
 	return cfg
 })
+
+// computedDefaults supplies the defaults that can't be literals in default.yaml because
+// they depend on the host: XDG directories, the user's home directory, and the platform's
+// path conventions.
+//
+// TODO: on Windows these belong under %AppData%\Stagehand, but adrg/xdg maps ConfigHome to
+// %LOCALAPPDATA%. Revisit if the tray support ever happens.
+func computedDefaults() map[string]any {
+	defaults := map[string]any{
+		"misc.logdir":          filepath.Join(xdg.CacheHome, "stagehand"),
+		"database.sqlite.path": filepath.Join(xdg.DataHome, "stagehand", "db.sqlite"),
+		"naming.separator":     separator(),
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		defaults["misc.tvdir"] = filepath.Join(home, "tv")
+	}
+	return defaults
+}

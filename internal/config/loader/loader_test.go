@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 type testRoot struct {
 	Service testService       `mapstructure:"service"`
 	Tags    []string          `mapstructure:"tags"`
+	Ports   []int             `mapstructure:"ports"`
 	Labels  map[string]string `mapstructure:"labels"`
 	Listen  netip.AddrPort    `mapstructure:"listen"`
 }
@@ -34,6 +36,7 @@ service:
   timeout: 30s
   verbose: false
 tags: []
+ports: []
 labels: {}
 listen: 0.0.0.0:0
 `)
@@ -344,3 +347,58 @@ var errRejected = errTest("rejected by validator")
 type errTest string
 
 func (e errTest) Error() string { return string(e) }
+
+// YAML 1.1 treated on/off/yes/no as booleans and YAML 1.2 doesn't, so a modern parser hands
+// them over as strings that strconv.ParseBool rejects. People write them in config files
+// regardless, and the resulting type error reads like a bug in the program.
+func TestBoolSpellings(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		literal string
+		want    bool
+	}{
+		{"true", true}, {"false", false},
+		{"on", true}, {"off", false},
+		{"yes", true}, {"no", false},
+		{`"on"`, true}, {`"off"`, false},
+		{"1", true}, {"0", false},
+	} {
+		path := writeConfig(t, "service:\n  verbose: "+tc.literal+"\n")
+		cfg := mustLoad(t, newTestLoader(), []string{path}, nil)
+		if cfg.Service.Verbose != tc.want {
+			t.Errorf("verbose: %s -> %v, want %v", tc.literal, cfg.Service.Verbose, tc.want)
+		}
+	}
+	// Genuine nonsense must still fail rather than being coerced to false.
+	if _, err := newTestLoader().Load([]string{writeConfig(t, "service:\n  verbose: perhaps\n")}, nil); err == nil {
+		t.Error("Load accepted a non-boolean value for a bool field")
+	}
+}
+
+// A comma-separated value has to reach a slice of any element type, not just []string.
+// mapstructure's own hook requires the target to be exactly reflect.SliceOf(source), so
+// []int silently arrives as one unparseable element.
+func TestStringToSlice(t *testing.T) {
+	t.Parallel()
+	l := newTestLoader()
+
+	cfg := mustLoad(t, l, nil, []string{"ports=80,443", "tags=a,b"})
+	if !slices.Equal(cfg.Ports, []int{80, 443}) {
+		t.Errorf("ports = %v, want [80 443]", cfg.Ports)
+	}
+	if !slices.Equal(cfg.Tags, []string{"a", "b"}) {
+		t.Errorf("tags = %v, want [a b]", cfg.Tags)
+	}
+
+	// Spaces after the separator are how people actually write these.
+	cfg = mustLoad(t, l, nil, []string{"ports=8080, 8443 , 9000"})
+	if !slices.Equal(cfg.Ports, []int{8080, 8443, 9000}) {
+		t.Errorf("ports = %v, want [8080 8443 9000]", cfg.Ports)
+	}
+
+	// A YAML list still works and is unaffected by the hook.
+	cfg = mustLoad(t, l, []string{writeConfig(t, "ports: [1, 2, 3]\n")}, nil)
+	if !slices.Equal(cfg.Ports, []int{1, 2, 3}) {
+		t.Errorf("ports = %v, want [1 2 3]", cfg.Ports)
+	}
+}

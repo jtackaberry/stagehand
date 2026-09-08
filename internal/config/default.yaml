@@ -51,11 +51,12 @@ web:
 naming:
   rename: true
   # separator: "_" on Unix, " " on Windows -- computed
-  season_dir_format: s{season}
-  code_style: s{season:02}e{episode:02}
-  # strftime tokens, not Go layouts: %Y, %m, %d, %H, %M, %%.
-  date_style: "%Y.%m.%d"
-  episode_format: "{show}-{code}-{title}"
+  # text/template over the fields in config.NamingVars.
+  season_dir_format: "s{{.Season}}"
+  code_style: 's{{printf "%02d" .Season}}e{{printf "%02d" .Episode}}'
+  # A Go reference-time layout, not strftime.
+  date_style: "2006.01.02"
+  episode_format: "{{.Show}}-{{.Code}}-{{.Title}}"
 
 scoring:
   # Merged over the built-in modifier table, user values winning. The built-in table lives
@@ -80,8 +81,8 @@ providers:
     ordering: default
 
 searchers:
-  # Hours to search at. Minutes are randomized per run and not configurable.
-  hours: 4, 11, 16, 21
+  # Hours of the day to search at. Minutes are randomized per run and not configurable.
+  hours: [4, 11, 16, 21]
   # Overrides misc.bind_address for search traffic only. "*" disables the global bind
   # address rather than overriding it.
   bind_address: ""
@@ -123,10 +124,3 @@ notifiers:
     url: ""
     method: POST
     headers: {}
-
-httpcache:
-  # "off" for normal operation, "read" to read through the cache honouring ttl, "record"
-  # to also write responses into a testdata-shaped layout for use as fixtures.
-  mode: "off"
-  # dir: $XDG_CACHE_HOME/stagehand/httpcache -- computed
-  ttl: 24h

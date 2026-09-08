@@ -68,17 +68,3 @@ func TestSurfaceIsComplete(t *testing.T) {
 		t.Errorf("%s has a default but no struct field; check its mapstructure tag", key)
 	}
 }
-
-// "off" is a YAML 1.1 boolean and a YAML 1.2 string. httpcache.mode is the one enum in the
-// surface that collides with it, so pin the behaviour rather than hope.
-func TestModeOffIsAString(t *testing.T) {
-	t.Parallel()
-	if cfg := mustLoad(t, nil, nil); cfg.HTTPCache.Mode != "off" {
-		t.Errorf("default httpcache.mode = %q, want off", cfg.HTTPCache.Mode)
-	}
-	// Unquoted in a user's own config file, which is how they'll actually write it.
-	path := writeConfig(t, "httpcache:\n  mode: off\n")
-	if cfg := mustLoad(t, []string{path}, nil); cfg.HTTPCache.Mode != "off" {
-		t.Errorf("unquoted httpcache.mode = %q, want off", cfg.HTTPCache.Mode)
-	}
-}

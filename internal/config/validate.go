@@ -2,16 +2,19 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"slices"
+	"text/template"
+	"time"
 
 	"go.urandom.ca/stagehand/internal/log"
 )
 
 // validate checks the values viper can't check for us. Type errors are caught by
-// unmarshalling; this covers enums and, later, format strings.
+// unmarshalling; this covers enums, ranges, and format strings.
 //
-// Every message names the offending key, because "invalid value" in a startup failure
-// tells the operator nothing about which of eighty keys to go and look at.
+// Every message names the offending key, because "invalid value" in a startup failure tells
+// the operator nothing about which of eighty keys to go and look at.
 func validate(cfg *Root, last Root) error {
 	if log.GetLevelFromString(cfg.Misc.LogLevel) == log.LevelUnknown {
 		return fmt.Errorf("config: misc.loglevel: %q is not a valid log level (warn, info, debug, trace, error, fatal, http)",
@@ -21,17 +24,47 @@ func validate(cfg *Root, last Root) error {
 		return fmt.Errorf("config: database.type: %q is not a supported backend (sqlite, postgres)",
 			cfg.Database.Type)
 	}
-	if !slices.Contains([]string{"off", "read", "record"}, cfg.HTTPCache.Mode) {
-		return fmt.Errorf("config: httpcache.mode: %q is not a valid mode (off, read, record)",
-			cfg.HTTPCache.Mode)
+	for _, hour := range cfg.Searchers.Hours {
+		if hour < 0 || hour > 23 {
+			return fmt.Errorf("config: searchers.hours: %d is not an hour of the day (0-23)", hour)
+		}
 	}
-	// TODO: naming.{season_dir_format,code_style,date_style,episode_format} must be
-	// validated here rather than at first use, so a typo fails startup instead of
-	// producing a badly named file hours later. Needs the placeholder expander and the
-	// strftime subset from internal/naming, which doesn't exist yet.
-	//
-	// TODO: searchers.hours needs the same treatment once internal/settings owns the
-	// parse, and the *.enabled lists want checking against the known plugin names once
-	// those packages exist.
+	for key, format := range map[string]string{
+		"naming.season_dir_format": cfg.Naming.SeasonDirFormat,
+		"naming.code_style":        cfg.Naming.CodeStyle,
+		"naming.episode_format":    cfg.Naming.EpisodeFormat,
+	} {
+		if err := validateNamingTemplate(format); err != nil {
+			return fmt.Errorf("config: %s: %w", key, err)
+		}
+	}
+	// naming.date_style is deliberately unchecked. Any string is a syntactically valid Go
+	// time layout, so there is nothing to reject: a layout that doesn't do what the user
+	// meant still formats without error.
+	return nil
+}
+
+// validateNamingTemplate checks a naming format at load time rather than at first use, so a
+// typo fails startup instead of producing a badly named file three hours later.
+//
+// Parsing catches malformed syntax and executing against a sample catches a field that
+// doesn't exist, which parsing alone would let through: {{.Bogus}} is valid template syntax
+// and only fails when something tries to evaluate it.
+func validateNamingTemplate(format string) error {
+	tmpl, err := template.New("naming").Option("missingkey=error").Parse(format)
+	if err != nil {
+		return err
+	}
+	sample := NamingVars{
+		Show:    "Example Show",
+		Code:    "s01e01",
+		Title:   "Pilot",
+		Season:  1,
+		Episode: 1,
+		Date:    time.Now().UTC().Format("2006.01.02"),
+	}
+	if err := tmpl.Execute(io.Discard, sample); err != nil {
+		return err
+	}
 	return nil
 }

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 
@@ -25,25 +24,6 @@ func (m Misc) LogFile() string {
 		return ""
 	}
 	return filepath.Join(m.LogDir, logFileName)
-}
-
-// computedDefaults supplies the defaults that can't be literals in default.yaml because
-// they depend on the host: XDG directories, the user's home directory, and the platform's
-// path conventions.
-//
-// TODO: on Windows these belong under %AppData%\Stagehand, but adrg/xdg maps ConfigHome to
-// %LOCALAPPDATA%. Revisit if the tray support ever happens.
-func computedDefaults() map[string]any {
-	defaults := map[string]any{
-		"misc.logdir":          filepath.Join(xdg.CacheHome, "stagehand"),
-		"database.sqlite.path": filepath.Join(xdg.ConfigHome, "stagehand", "tv.db"),
-		"httpcache.dir":        filepath.Join(xdg.CacheHome, "stagehand", "httpcache"),
-		"naming.separator":     separator(),
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		defaults["misc.tvdir"] = filepath.Join(home, "tv")
-	}
-	return defaults
 }
 
 // separator is the character spaces are replaced with in path components. Windows users

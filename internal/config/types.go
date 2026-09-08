@@ -26,7 +26,6 @@ type Root struct {
 	Searchers  Searchers  `mapstructure:"searchers"`
 	Retrievers Retrievers `mapstructure:"retrievers"`
 	Notifiers  Notifiers  `mapstructure:"notifiers"`
-	HTTPCache  HTTPCache  `mapstructure:"httpcache"`
 }
 
 // Database selects and locates the store. Every database.* key is a bootstrap setting: it
@@ -43,7 +42,8 @@ type SQLiteDatabase struct {
 }
 
 type PostgresDatabase struct {
-	URL            string `mapstructure:"url"`
+	// URL carries credentials inline, so the whole value is sensitive.
+	URL            string `mapstructure:"url" sensitive:"true"`
 	Schema         string `mapstructure:"schema"`
 	MaxConnections int    `mapstructure:"max_connections"`
 }
@@ -63,7 +63,7 @@ type Proxy struct {
 	Host     string `mapstructure:"host"`
 	Port     string `mapstructure:"port"`
 	Username string `mapstructure:"username"`
-	Password string `mapstructure:"password"`
+	Password string `mapstructure:"password" sensitive:"true"`
 }
 
 // Web configures the HTTP server. There is no username or password: the rewrite has no
@@ -76,20 +76,36 @@ type Web struct {
 	ShutdownGracePeriod time.Duration `mapstructure:"shutdown_grace_period"`
 }
 
-// Naming controls episode filename and directory formatting. The format strings use
-// {name} and {name:NN} placeholders, except DateStyle which uses strftime tokens.
+// Naming controls episode filename and directory formatting.
 //
-// TODO: all four format strings must be validated at load time by internal/naming, which
-// doesn't exist yet. See validate() in config.go.
+// The formats are text/template rather than a bespoke placeholder syntax. That costs some
+// verbosity where zero padding is wanted, and buys a syntax users may already know, no parser
+// of our own, and validation at load time from parsing and executing the template against a
+// sample. DateStyle is a Go time layout for the same reason: translating strftime tokens
+// would be a translation layer over something a user writes once.
 type Naming struct {
 	Rename    bool   `mapstructure:"rename"`
 	Separator string `mapstructure:"separator"`
-	// TODO: these four are format strings, not opaque values. Placeholders are {show},
-	// {code}, {title}, {season}, {episode}, {date}.
+	// Templates over NamingVars. Executed once per path component.
 	SeasonDirFormat string `mapstructure:"season_dir_format"`
 	CodeStyle       string `mapstructure:"code_style"`
-	DateStyle       string `mapstructure:"date_style"`
-	EpisodeFormat   string `mapstructure:"episode_format"`
+	// A Go reference-time layout, e.g. 2006.01.02.
+	DateStyle     string `mapstructure:"date_style"`
+	EpisodeFormat string `mapstructure:"episode_format"`
+}
+
+// NamingVars are the values a naming template can reference.
+//
+// TODO: this belongs to internal/naming once that package exists, and should move there so
+// there is one definition rather than this and the expander's own idea of the fields. It
+// lives here for now because validation needs it and runs before that package will exist.
+type NamingVars struct {
+	Show    string
+	Code    string
+	Title   string
+	Season  int
+	Episode int
+	Date    string
 }
 
 type Scoring struct {
@@ -114,7 +130,7 @@ type Providers struct {
 type TheTVDBProvider struct {
 	// PIN is the subscriber PIN for users on TheTVDB's user-supported licence model, sent
 	// alongside the project API key at login.
-	PIN string `mapstructure:"pin"`
+	PIN string `mapstructure:"pin" sensitive:"true"`
 	// Ordering names an alternate episode numbering scheme to request instead of the
 	// series default: TheTVDB offers default, official, dvd, absolute, alternate, and
 	// regional. Reserved, and we always request the default for now. Which orderings exist
@@ -130,10 +146,10 @@ type TVmazeProvider struct {
 }
 
 type Searchers struct {
-	// Hours is a comma-separated list of hours to search at. Minutes are randomized per
-	// run and deliberately not configurable: staggering requests across users is polite,
-	// and a configurable minute invites everyone to pick zero.
-	Hours string `mapstructure:"hours"`
+	// Hours are the hours of the day to search at. Minutes are randomized per run and
+	// deliberately not configurable: staggering requests across users is polite, and a
+	// configurable minute invites everyone to pick zero.
+	Hours []int `mapstructure:"hours"`
 	// BindAddress overrides misc.bind_address for search traffic only. The special value
 	// "*" disables the global bind address rather than overriding it, so search traffic
 	// uses the OS default route.
@@ -144,7 +160,7 @@ type Searchers struct {
 
 type EasynewsSearcher struct {
 	Username string `mapstructure:"username"`
-	Password string `mapstructure:"password"`
+	Password string `mapstructure:"password" sensitive:"true"`
 	// URL empty means the built-in default endpoint.
 	URL     string `mapstructure:"url"`
 	Retries int    `mapstructure:"retries"`
@@ -170,7 +186,7 @@ type EmailNotifier struct {
 	Port     int      `mapstructure:"port"`
 	TLS      bool     `mapstructure:"tls"`
 	Username string   `mapstructure:"username"`
-	Password string   `mapstructure:"password"`
+	Password string   `mapstructure:"password" sensitive:"true"`
 	From     string   `mapstructure:"from"`
 	To       []string `mapstructure:"to"`
 }
@@ -193,13 +209,8 @@ type WebhookNotifier struct {
 	// Headers keys arrive lowercased: viper case-insensitivises map values it reads from a
 	// config file, and there's no way to opt out. Harmless for HTTP headers, which are
 	// case-insensitive on the wire.
-	Headers map[string]string `mapstructure:"headers"`
-}
-
-// HTTPCache is development-focused: it lets provider and searcher work be iterated on
-// without hammering the upstream APIs, and records fixtures for tests.
-type HTTPCache struct {
-	Mode string        `mapstructure:"mode"`
-	Dir  string        `mapstructure:"dir"`
-	TTL  time.Duration `mapstructure:"ttl"`
+	//
+	// Marked sensitive as a whole, because an Authorization header is the obvious thing to
+	// put here and the secret is a value rather than a key name.
+	Headers map[string]string `mapstructure:"headers" sensitive:"true"`
 }

@@ -208,8 +208,9 @@ func (l *Loader[T]) applyDefaults(v *viper.Viper) error {
 func (l *Loader[T]) decodeHook() mapstructure.DecodeHookFunc {
 	hooks := []mapstructure.DecodeHookFunc{
 		mapstructure.StringToTimeDurationHookFunc(),
-		mapstructure.StringToSliceHookFunc(","),
+		stringToSlice,
 		stringToAddrPort,
+		stringToBool,
 	}
 	return mapstructure.ComposeDecodeHookFunc(append(hooks, l.hooks...)...)
 }
@@ -394,4 +395,52 @@ func stringToAddrPort(f reflect.Type, t reflect.Type, data any) (any, error) {
 		return data, nil
 	}
 	return netip.ParseAddrPort(data.(string))
+}
+
+// stringToSlice splits a comma-separated string when the target is a slice of anything.
+//
+// mapstructure's own StringToSliceHookFunc only fires when the target is exactly []string: it
+// requires the destination to be reflect.SliceOf(source). So a value arriving from a flag or
+// an environment variable and destined for, say, []int is handed over whole and then fails to
+// parse as a single element. Viper carries an unexported hook of its own for the same reason.
+//
+// Elements are trimmed, so "4, 11, 16" works as well as "4,11,16".
+func stringToSlice(f reflect.Type, t reflect.Type, data any) (any, error) {
+	if f.Kind() != reflect.String || t.Kind() != reflect.Slice {
+		return data, nil
+	}
+	// A string converts to []byte directly and must not be split on commas.
+	if t.Elem().Kind() == reflect.Uint8 {
+		return data, nil
+	}
+	raw := data.(string)
+	if raw == "" {
+		return []string{}, nil
+	}
+	parts := strings.Split(raw, ",")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return parts, nil
+}
+
+// stringToBool accepts the on/off/yes/no spellings people write in config files.
+//
+// YAML 1.1 treated them as booleans and YAML 1.2 doesn't, so a modern parser hands them over
+// as plain strings, and strconv.ParseBool rejects them. Without this, "enabled: off" fails
+// with a type error that reads like a bug in the program rather than a spelling the parser
+// doesn't accept.
+func stringToBool(f reflect.Type, t reflect.Type, data any) (any, error) {
+	if f.Kind() != reflect.String || t.Kind() != reflect.Bool {
+		return data, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(data.(string))) {
+	case "on", "yes", "y":
+		return true, nil
+	case "off", "no", "n":
+		return false, nil
+	}
+	// Anything else is left to the ordinary conversion, so "true", "1" and genuine
+	// nonsense all behave as they did.
+	return data, nil
 }
