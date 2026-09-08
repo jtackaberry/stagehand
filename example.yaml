@@ -1,0 +1,191 @@
+# Stagehand example configuration.
+#
+# Copy this file to $XDG_CONFIG_HOME/stagehand/config.yaml and edit what you need. Every key
+# is shown with its default, so anything you leave commented out behaves exactly as written
+# here. Delete the parts you don't care about -- a config file that only sets three keys is
+# perfectly normal.
+#
+# Three other ways to set any of these, in increasing order of precedence:
+#
+#   * An environment variable, named by upper-casing the key and replacing dots with
+#     underscores: STAGEHAND_MISC_LOGLEVEL=debug
+#   * A second config file. --config may be repeated and later files win, which is what makes
+#     "one ConfigMap plus one Secret" work in Kubernetes without either knowing about the
+#     other. A directory may be given instead, and its *.yaml files are merged in order.
+#   * --set misc.loglevel=debug on the command line, which beats all of the above.
+#
+# Anything marked overridable can also be changed at runtime with `stagehand config set`,
+# which is stored in the database and outranks this file and the environment.
+
+database:
+  # "sqlite" or "postgres". postgres is accepted by the parser but not implemented.
+  type: sqlite
+  sqlite:
+    # Defaults to $XDG_DATA_HOME/stagehand/db.sqlite.
+    # path: /var/lib/stagehand/db.sqlite
+  postgres:
+    # Carries credentials, so it is redacted everywhere Stagehand prints configuration.
+    url: ""
+    schema: stagehand
+    max_connections: 10
+
+misc:
+  # Root of the TV library. Defaults to ~/tv.
+  # tvdir: /srv/tv
+
+  # Preferred audio language, two-letter ISO code.
+  language: en
+
+  # Directory for the log file, which is always called stagehand.log. Defaults to
+  # $XDG_CACHE_HOME/stagehand. Set it to "" to log only to the console.
+  # logdir: /var/log/stagehand
+
+  # warn, info, debug, or trace. error, fatal and http are also accepted.
+  # -v raises this to debug and -vv to trace, whatever the file says.
+  loglevel: info
+
+  # How long an episode that aired without being wanted stays interesting.
+  obsolete_days: 14
+
+  # Source address for outbound connections. Empty lets the OS choose. Ignored when a proxy
+  # is enabled.
+  bind_address: ""
+
+  proxy:
+    use: false
+    host: ""
+    port: ""
+    username: ""
+    password: ""
+
+web:
+  # Loopback by default, deliberately: Stagehand has no built-in authentication, so exposing
+  # it to the network is something you opt into. Put a reverse proxy in front of it if you
+  # do, and empty means every interface.
+  bind_address: 127.0.0.1
+  port: 8088
+
+  # A log line per HTTP request.
+  logging: false
+
+  # URL prefix to serve under when behind a reverse proxy, e.g. /stagehand.
+  base_prefix: ""
+
+  # Keep serving for this long after SIGTERM before exiting, for rolling deployments.
+  shutdown_grace_period: 0s
+
+naming:
+  # Rename downloaded files into the library layout. Turning this off leaves them where they
+  # landed, which mostly defeats the point.
+  rename: true
+
+  # Character that replaces spaces in path components. Defaults to "_" on Unix and a space on
+  # Windows.
+  # separator: "_"
+
+  # These are Go text/template. Available fields are .Show, .Code, .Title, .Season, .Episode
+  # and .Date. A bad template or an unknown field fails at startup rather than three hours
+  # later when something tries to name a file.
+  #
+  # Zero padding is printf, which is a little wordy but saves inventing a syntax:
+  #   s{{printf "%02d" .Season}}e{{printf "%02d" .Episode}}   ->  s01e05
+  #   {{.Season}}x{{printf "%02d" .Episode}}                  ->  1x05
+  season_dir_format: "s{{.Season}}"
+  code_style: 's{{printf "%02d" .Season}}e{{printf "%02d" .Episode}}'
+
+  # A Go time layout, which spells out a format by example using the reference time
+  # 2006-01-02 15:04:05. So "2006.01.02" means 2026.09.07, and "02-01-2006" means 07-09-2026.
+  # See https://pkg.go.dev/time#Layout.
+  date_style: "2006.01.02"
+
+  # .Code here is the result of code_style above, so this rarely needs printf.
+  episode_format: "{{.Show}}-{{.Code}}-{{.Title}}"
+
+scoring:
+  # Adjustments layered over the built-in table, yours winning. Keys are the release tokens
+  # found in a filename, values are added to the candidate's score.
+  modifiers: {}
+  #  bluray: 10
+  #  web-dl: 3
+  #  cam: -100
+
+providers:
+  # Also the default preference order. A provider missing from this list is never consulted,
+  # even for a series that names it.
+  enabled: [thetvdb, tvmaze]
+  thetvdb:
+    # Your subscriber PIN, if you have one under TheTVDB's user-supported licence. The API
+    # key itself is built into Stagehand and is not configurable.
+    pin: ""
+    # Reserved. An alternate episode numbering scheme, always the series default for now.
+    ordering: default
+  tvmaze:
+    ordering: default
+
+searchers:
+  # Hours of the day to search at. Minutes are randomized per run and not configurable, which
+  # spreads load across everyone's installs.
+  hours: [4, 11, 16, 21]
+
+  # Overrides misc.bind_address for search traffic only. The special value "*" disables the
+  # global bind address rather than replacing it, so searches use the OS default route.
+  bind_address: ""
+
+  # Nothing searches until you name a searcher here.
+  enabled: []
+  #  - easynews
+
+  easynews:
+    username: ""
+    password: ""
+    # Empty uses the built-in endpoint.
+    url: ""
+    retries: 5
+
+retrievers:
+  # How many downloads run at once.
+  parallel: 1
+
+  # Attempts per candidate, not per episode. An episode with five candidates therefore gets
+  # up to fifteen attempts before it runs dry.
+  max_attempts: 3
+
+  # Nothing downloads until you name a retriever here.
+  enabled: []
+
+notifiers:
+  # Nothing is sent until you name a notifier here.
+  enabled: []
+  #  - email
+  #  - kodi
+
+  email:
+    host: ""
+    port: 587
+    tls: true
+    username: ""
+    password: ""
+    from: ""
+    to: []
+
+  kodi:
+    hostname: localhost
+    http_port: 8080
+    # Unused. Stagehand talks to Kodi over its JSON-RPC HTTP endpoint, and the key is only
+    # still accepted so an older config doesn't fail to load.
+    tcp_port: 9090
+    # Show a toast in Kodi when an episode arrives.
+    notify: true
+    # One notification per episode rather than one per batch.
+    individual: true
+    # Where Kodi sees the library, if it differs from misc.tvdir. Leave empty when Kodi runs
+    # on the same host with the same paths.
+    tvdir: ""
+
+  webhook:
+    url: ""
+    method: POST
+    # Values here are treated as secrets, since an Authorization header is the usual reason
+    # to set them. Header names arrive lowercased, which HTTP does not care about.
+    headers: {}
+    #  authorization: "Bearer ..."
