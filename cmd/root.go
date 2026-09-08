@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -28,6 +29,12 @@ var (
 		SilenceErrors:     true,
 		SilenceUsage:      true,
 		PersistentPreRunE: loadConfig,
+		// Without this, cobra prints help for a bare invocation and reports success. A
+		// caller that forgot to say what it wanted did not succeed.
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cmd.Help()
+			return errors.New("no command given, see --help")
+		},
 	}
 
 	rootFlags struct {
@@ -35,6 +42,8 @@ var (
 		cfgFiles  []string
 		overrides []string
 		noColor   bool
+		json      bool
+		dbPath    string
 	}
 )
 
@@ -71,6 +80,9 @@ func init() {
 	flags.StringArrayVar(&rootFlags.overrides, "set", nil,
 		`override a config value, as key=value, repeatable`)
 	flags.BoolVar(&rootFlags.noColor, "no-color", false, `disable colorized output`)
+	flags.BoolVar(&rootFlags.json, "json", false, `machine-readable output on stdout`)
+	flags.StringVar(&rootFlags.dbPath, "db", "",
+		`SQLite database path, shorthand for --set database.sqlite.path`)
 }
 
 // loadConfig runs before every command and brings up configuration and logging, in that
@@ -95,6 +107,14 @@ func loadConfig(cmd *cobra.Command, args []string) error {
 		// Anything logged before the configuration is read is emitted at this level, since
 		// misc.loglevel isn't known yet. That's what -v is for.
 		log.SetLevel(log.LevelInfo)
+	}
+
+	if rootFlags.dbPath != "" {
+		// Shorthand for the pair of keys that locate a SQLite database. Expressed as
+		// overrides so it layers exactly like --set and shows up in Overridden().
+		overrides = append(overrides,
+			"database.type=sqlite",
+			"database.sqlite.path="+rootFlags.dbPath)
 	}
 
 	cfg, err := config.Global.Load(rootFlags.cfgFiles, overrides)

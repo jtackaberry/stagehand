@@ -5,6 +5,7 @@ import (
 
 	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/server"
+	"go.urandom.ca/stagehand/internal/store"
 )
 
 var runCmd = &cobra.Command{
@@ -35,6 +36,14 @@ func init() {
 }
 
 func runRun(cmd *cobra.Command, args []string) error {
+	// Exclusive: the scheduler and the retrieval workers must be singular, so a second
+	// instance has to fail rather than quietly compete with the first.
+	st, err := openStore(store.OpenOptions{Migrate: true, Exclusive: true})
+	if err != nil {
+		return storeError(err)
+	}
+	defer st.Close()
+
 	web := config.Global.Get().Web
 	return server.NewServer().
 		WithBindAddress(web.BindAddress).
