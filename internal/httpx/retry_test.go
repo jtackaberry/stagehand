@@ -1,0 +1,171 @@
+package httpx
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// A 429 has to be retried rather than treated as fatal, and the server's own Retry-After has to
+// be what decides the wait. Getting this wrong means either giving up on a request the service
+// invited us to repeat, or ignoring the one instruction it gave us about when.
+func TestRetriesAfterTooManyRequests(t *testing.T) {
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer server.Close()
+
+	client, err := New(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	resp := get(t, client, server.URL+"/x")
+	elapsed := time.Since(start)
+
+	if got := body(t, resp); got != "ok" {
+		t.Errorf("body = %q, want ok", got)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("the server saw %d requests, want 2", got)
+	}
+	// The header asked for a second. Backoff alone would have waited a fraction of that, so a
+	// wait this long is evidence the header was read rather than ignored.
+	if elapsed < time.Second {
+		t.Errorf("retried after %v, want at least the 1s the server asked for", elapsed)
+	}
+}
+
+func TestRetryPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   int64
+		why    string
+	}{
+		{"server error", http.StatusInternalServerError, 3, "a 5xx is about right now, so try again"},
+		{"too many requests", http.StatusTooManyRequests, 3, "explicitly an invitation to retry"},
+		{"not found", http.StatusNotFound, 1, "a 404 is an answer, not a failure"},
+		{"unauthorized", http.StatusUnauthorized, 1, "retrying will not make credentials work"},
+		{"bad request", http.StatusBadRequest, 1, "the request itself is wrong"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int64
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+
+			// Retry-After keeps the backoff from making this slow.
+			client, err := New(Options{MaxAttempts: 3})
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp := get(t, client, server.URL+"/x")
+			resp.Body.Close()
+
+			if got := calls.Load(); got != tc.want {
+				t.Errorf("the server saw %d requests, want %d (%s)", got, tc.want, tc.why)
+			}
+			if resp.StatusCode != tc.status {
+				t.Errorf("status = %d, want the server's %d", resp.StatusCode, tc.status)
+			}
+		})
+	}
+}
+
+// Retries have to stop, and the caller has to receive the last response rather than an error
+// that hides what the server said.
+func TestRetriesAreBounded(t *testing.T) {
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "0")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	client, err := New(Options{MaxAttempts: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := get(t, client, server.URL+"/x")
+	resp.Body.Close()
+
+	if got := calls.Load(); got != 2 {
+		t.Errorf("the server saw %d requests, want exactly the 2 attempts allowed", got)
+	}
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want the server's 503 rather than a synthesised error", resp.StatusCode)
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	t.Parallel()
+	if got, ok := parseRetryAfter("5"); !ok || got != 5*time.Second {
+		t.Errorf("seconds form: got %v, %v", got, ok)
+	}
+	if _, ok := parseRetryAfter(""); ok {
+		t.Error("an absent header should not produce a delay")
+	}
+	if _, ok := parseRetryAfter("soon"); ok {
+		t.Error("an unparseable header should not produce a delay")
+	}
+	if _, ok := parseRetryAfter("-3"); ok {
+		t.Error("a negative delay should be rejected")
+	}
+	// The date form, which some services use instead of seconds.
+	future := time.Now().Add(30 * time.Second).UTC().Format(http.TimeFormat)
+	if got, ok := parseRetryAfter(future); !ok || got <= 0 || got > 31*time.Second {
+		t.Errorf("date form: got %v, %v", got, ok)
+	}
+	// A date in the past means go now, not never.
+	past := time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat)
+	if got, ok := parseRetryAfter(past); !ok || got != 0 {
+		t.Errorf("past date: got %v, %v, want 0 and usable", got, ok)
+	}
+}
+
+// Every attempt that reaches the network has to take a token, or a run of retries slips past
+// the limit that exists to keep us welcome.
+func TestRetriesRespectTheRateLimit(t *testing.T) {
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "0")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	client, err := New(Options{
+		MaxAttempts: 3,
+		Rates:       map[string]Rate{"127.0.0.1": {Every: 200 * time.Millisecond, Burst: 1}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	resp := get(t, client, server.URL+"/x")
+	resp.Body.Close()
+	elapsed := time.Since(start)
+
+	if got := calls.Load(); got != 3 {
+		t.Fatalf("the server saw %d requests, want 3", got)
+	}
+	// One token is ready immediately, so the two retries wait 200ms each.
+	if elapsed < 400*time.Millisecond {
+		t.Errorf("three attempts took %v, want at least 400ms: retries bypassed the limiter", elapsed)
+	}
+}
