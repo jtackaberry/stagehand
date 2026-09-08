@@ -1,16 +1,14 @@
-// Package config loads layered YAML configuration into a typed struct.
 // Package loader layers YAML files, environment variables, command-line flags and
 // caller-supplied overrides into a typed configuration struct.
 //
 // It carries no knowledge of any particular program. The configuration struct arrives as a
 // type parameter, and everything program-specific -- the embedded defaults, host-dependent
-// defaults, extra decode hooks, validators, and dynamic override sources -- is registered
-// by the caller before the first Load.
+// defaults, extra decode hooks and validators -- is registered by the caller before the
+// first Load.
 package loader
 
 import (
 	"fmt"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -36,14 +34,6 @@ type Validator[T any] func(cfg *T, last T) error
 // directory, the platform. Keys are dotted, and values win over the embedded file.
 type Defaulter func() map[string]any
 
-// OverrideProvider supplies dynamic overrides discovered at load time, such as values
-// stored in a database. They outrank the config file and the environment, but yield to
-// keys the user named explicitly with a flag or --set. See [Loader.Overridden].
-//
-// The callback runs while the loader holds its write lock, so it must not call back into
-// the loader.
-type OverrideProvider func() map[string]any
-
 type binding struct {
 	key  string
 	env  string
@@ -64,8 +54,10 @@ type Loader[T any] struct {
 	bindings    []binding
 	defaulters  []Defaulter
 	validators  []Validator[T]
-	providers   []OverrideProvider
 	hooks       []mapstructure.DecodeHookFunc
+
+	// Derived from T alone, so computed once. See collectSensitive.
+	sensitive func() map[string]bool
 
 	// Current state, replaced wholesale by a successful load.
 	v          *viper.Viper
@@ -85,6 +77,7 @@ func New[T any](rawDefaults []byte) *Loader[T] {
 		rawDefaults: rawDefaults,
 		overridden:  map[string]bool{},
 		v:           viper.New(),
+		sensitive:   sync.OnceValue(collectSensitive[T]),
 	}
 }
 
@@ -110,10 +103,6 @@ func (l *Loader[T]) AddDefaulter(fn Defaulter) {
 	l.defaulters = append(l.defaulters, fn)
 }
 
-func (l *Loader[T]) AddOverrideProvider(fn OverrideProvider) {
-	l.providers = append(l.providers, fn)
-}
-
 // AddDecodeHook registers an additional mapstructure decode hook, for config fields whose
 // type viper can't populate on its own.
 func (l *Loader[T]) AddDecodeHook(fn mapstructure.DecodeHookFunc) {
@@ -130,6 +119,25 @@ func (l *Loader[T]) AddDecodeHook(fn mapstructure.DecodeHookFunc) {
 // [Loader.BindEnv] remains for binding a single key to a name of its own choosing.
 func (l *Loader[T]) SetEnvPrefix(prefix string) {
 	l.envPrefix = prefix
+}
+
+// envKeyReplacer maps a configuration key onto the environment variable spelling.
+//
+// Declared once and used in both directions: viper is handed this to find a variable, and
+// EnvName uses it to work out what viper would have looked for. Two copies of the rule would
+// disagree silently, and the symptom would be a value that resolves correctly but gets
+// reported as coming from somewhere else.
+var envKeyReplacer = strings.NewReplacer(".", "_")
+
+// EnvName returns the environment variable a configuration key is read from.
+//
+// The order of operations mirrors viper's: the prefix is joined on and the whole thing
+// uppercased, and only then is the key rewritten.
+func (l *Loader[T]) EnvName(key string) string {
+	if l.envPrefix != "" {
+		key = l.envPrefix + "_" + key
+	}
+	return envKeyReplacer.Replace(strings.ToUpper(key))
 }
 
 // expandGlobs turns the given path patterns into a list of files to merge, in order.
@@ -200,21 +208,6 @@ func (l *Loader[T]) applyDefaults(v *viper.Viper) error {
 	return nil
 }
 
-// decodeHook composes the hooks used to unmarshal the configuration struct.
-//
-// viper.DecodeHook() replaces viper's built-in hook rather than adding to it, so the
-// duration and comma-separated-slice hooks have to be re-supplied here or values like
-// "24h" and "a,b" quietly stop working.
-func (l *Loader[T]) decodeHook() mapstructure.DecodeHookFunc {
-	hooks := []mapstructure.DecodeHookFunc{
-		mapstructure.StringToTimeDurationHookFunc(),
-		stringToSlice,
-		stringToAddrPort,
-		stringToBool,
-	}
-	return mapstructure.ComposeDecodeHookFunc(append(hooks, l.hooks...)...)
-}
-
 // load builds a fresh viper instance, layers every source into it, and unmarshals.
 //
 // The instance is rebuilt from scratch on every load rather than being reset in place,
@@ -236,7 +229,7 @@ func (l *Loader[T]) load(globs []string, overrides []string) (*T, bool, error) {
 	v := viper.New()
 	if l.envPrefix != "" {
 		v.SetEnvPrefix(l.envPrefix)
-		v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+		v.SetEnvKeyReplacer(envKeyReplacer)
 		v.AutomaticEnv()
 	}
 	if err := l.applyDefaults(v); err != nil {
@@ -276,19 +269,6 @@ func (l *Loader[T]) load(globs []string, overrides []string) (*T, bool, error) {
 		overridden[strings.ToLower(o.key)] = true
 	}
 
-	// Dynamic overrides go into viper's override layer, which outranks the config file
-	// and the environment. Keys the user named explicitly are skipped: the override layer
-	// also outranks bound flags, so without the skip a stored value would beat the flag
-	// the user just typed.
-	for _, provider := range l.providers {
-		for key, val := range provider() {
-			if overridden[strings.ToLower(key)] {
-				log.Debug("dynamic override masked by flag", "key", key)
-				continue
-			}
-			v.Set(key, val)
-		}
-	}
 	for _, o := range parsedOverrides {
 		log.Debug("apply config override", "key", o.key, "value", o.value)
 		v.Set(o.key, o.value)
@@ -316,6 +296,51 @@ func (l *Loader[T]) validate(cfg *T, last T) error {
 		}
 	}
 	return nil
+}
+
+// Decode resolves a settings map into the configuration struct and validates the result,
+// without touching any of the loader's own state.
+//
+// It exists for callers that layer a further source on top of what was loaded -- values
+// held in a database, say -- and need them to convert exactly as they would have if they
+// had arrived in a config file or on the command line. Anything else means a value
+// resolving differently depending on where it came from.
+//
+// The decoder configuration must stay in step with viper's, which is why it is set here
+// rather than left to the caller. WeaklyTypedInput is the load-bearing part: a value that
+// arrives as a string, as everything from a flag or an environment variable does, only
+// reaches an int, a slice or a bool through weak typing. Without it, "7", "4,11,16,21" and
+// "off" all fail to decode.
+func (l *Loader[T]) Decode(settings map[string]any) (T, error) {
+	// Copied under the lock, then used outside it: a validator is caller-supplied code and
+	// holding a read lock across it invites a deadlock if it touches the loader.
+	l.mu.RLock()
+	last := l.lastConfig
+	hook := l.decodeHook()
+	validators := make([]Validator[T], len(l.validators))
+	copy(validators, l.validators)
+	l.mu.RUnlock()
+
+	var zero T
+	cfg := new(T)
+	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
+		Metadata:         nil,
+		WeaklyTypedInput: true,
+		DecodeHook:       hook,
+		Result:           cfg,
+	})
+	if err != nil {
+		return zero, fmt.Errorf("config: cannot build decoder: %w", err)
+	}
+	if err := decoder.Decode(settings); err != nil {
+		return zero, fmt.Errorf("config: unable to parse: %w", err)
+	}
+	for _, validator := range validators {
+		if err := validator(cfg, last); err != nil {
+			return zero, err
+		}
+	}
+	return *cfg, nil
 }
 
 // Load reads the configuration from the given file patterns, applying the given
@@ -385,62 +410,4 @@ func (l *Loader[T]) WriteAs(path string) error {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	return l.v.WriteConfigAs(path)
-}
-
-// stringToAddrPort lets a configuration field be a netip.AddrPort written as "host:port".
-// Built in rather than left to each caller, because the type is from the standard library
-// and costs nothing to support.
-func stringToAddrPort(f reflect.Type, t reflect.Type, data any) (any, error) {
-	if f.Kind() != reflect.String || t != reflect.TypeFor[netip.AddrPort]() {
-		return data, nil
-	}
-	return netip.ParseAddrPort(data.(string))
-}
-
-// stringToSlice splits a comma-separated string when the target is a slice of anything.
-//
-// mapstructure's own StringToSliceHookFunc only fires when the target is exactly []string: it
-// requires the destination to be reflect.SliceOf(source). So a value arriving from a flag or
-// an environment variable and destined for, say, []int is handed over whole and then fails to
-// parse as a single element. Viper carries an unexported hook of its own for the same reason.
-//
-// Elements are trimmed, so "4, 11, 16" works as well as "4,11,16".
-func stringToSlice(f reflect.Type, t reflect.Type, data any) (any, error) {
-	if f.Kind() != reflect.String || t.Kind() != reflect.Slice {
-		return data, nil
-	}
-	// A string converts to []byte directly and must not be split on commas.
-	if t.Elem().Kind() == reflect.Uint8 {
-		return data, nil
-	}
-	raw := data.(string)
-	if raw == "" {
-		return []string{}, nil
-	}
-	parts := strings.Split(raw, ",")
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
-	}
-	return parts, nil
-}
-
-// stringToBool accepts the on/off/yes/no spellings people write in config files.
-//
-// YAML 1.1 treated them as booleans and YAML 1.2 doesn't, so a modern parser hands them over
-// as plain strings, and strconv.ParseBool rejects them. Without this, "enabled: off" fails
-// with a type error that reads like a bug in the program rather than a spelling the parser
-// doesn't accept.
-func stringToBool(f reflect.Type, t reflect.Type, data any) (any, error) {
-	if f.Kind() != reflect.String || t.Kind() != reflect.Bool {
-		return data, nil
-	}
-	switch strings.ToLower(strings.TrimSpace(data.(string))) {
-	case "on", "yes", "y":
-		return true, nil
-	case "off", "no", "n":
-		return false, nil
-	}
-	// Anything else is left to the ordinary conversion, so "true", "1" and genuine
-	// nonsense all behave as they did.
-	return data, nil
 }

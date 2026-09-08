@@ -68,6 +68,7 @@ func TestEnvPrefixIsWired(t *testing.T) {
 // and nothing innocuous is swept up with them.
 func TestSecrets(t *testing.T) {
 	t.Parallel()
+	secretLoader := New()
 	for _, key := range []string{
 		"database.postgres.url",
 		"misc.proxy.password",
@@ -78,7 +79,7 @@ func TestSecrets(t *testing.T) {
 		// A tag on a map covers its values, which no rule based on key spelling could do.
 		"notifiers.webhook.headers.authorization",
 	} {
-		if !IsSecret(key) {
+		if !secretLoader.IsSensitive(key) {
 			t.Errorf("%s is not marked sensitive", key)
 		}
 	}
@@ -89,26 +90,14 @@ func TestSecrets(t *testing.T) {
 		"database.sqlite.path",
 		"notifiers.webhook.url",
 	} {
-		if IsSecret(key) {
+		if secretLoader.IsSensitive(key) {
 			t.Errorf("%s is marked sensitive but shouldn't be", key)
 		}
 	}
 
 	// Every secret must name a real key, or a renamed field silently stops being redacted.
-	l := New()
-	if _, err := l.Load(nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	surface := map[string]bool{}
-	for _, key := range l.Viper().AllKeys() {
-		surface[key] = true
-	}
-	for _, key := range SecretKeys() {
-		// Map-valued keys legitimately don't appear in viper's key list when empty.
-		if key == "notifiers.webhook.headers" {
-			continue
-		}
-		if !surface[key] {
+	for _, key := range secretLoader.SensitiveKeys() {
+		if !secretLoader.IsKnownKey(key) {
 			t.Errorf("%s is marked sensitive but is not a configuration key", key)
 		}
 	}

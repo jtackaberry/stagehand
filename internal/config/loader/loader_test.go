@@ -201,55 +201,37 @@ func TestFlagBinding(t *testing.T) {
 	}
 }
 
-// The override provider is how a database-backed settings layer injects stored values: they
-// beat the config file, but yield to anything the user named explicitly.
-func TestOverrideProvider(t *testing.T) {
+// Every load builds a fresh viper rather than reusing one, because viper offers no way to
+// retract a value. This is the property that pays for it: a key removed from a config file
+// has to fall back to the default on reload rather than keeping the value forever.
+func TestReloadRetractsRemovedValues(t *testing.T) {
 	t.Parallel()
-	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
-	fs.String("name", "", "")
-	if err := fs.Parse([]string{"--name=fromflag"}); err != nil {
+	path := writeConfig(t, "service:\n  name: alpha\n  verbose: true\n")
+	l := newTestLoader()
+
+	cfg := mustLoad(t, l, []string{path}, nil)
+	if !cfg.Service.Verbose {
+		t.Fatal("service.verbose = false, want true from the file")
+	}
+
+	if err := os.WriteFile(path, []byte("service:\n  name: alpha\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-
-	stored := map[string]any{
-		"service.name":    "fromdb",
-		"service.port":    99,
-		"service.verbose": true,
-	}
-	l := newTestLoader()
-	l.BindPFlag("service.name", fs.Lookup("name"))
-	l.AddOverrideProvider(func() map[string]any { return stored })
-
-	path := writeConfig(t, "service:\n  name: alpha\n  port: 21\n  verbose: false\n")
-	cfg := mustLoad(t, l, []string{path}, []string{"service.port=7"})
-
-	if cfg.Service.Verbose != true {
-		t.Error("service.verbose = false, want true (provider beats file)")
-	}
-	if cfg.Service.Port != 7 {
-		t.Errorf("service.port = %d, want 7 (--set beats provider)", cfg.Service.Port)
-	}
-	if cfg.Service.Name != "fromflag" {
-		t.Errorf("service.name = %q, want fromflag (changed flag beats provider)", cfg.Service.Name)
-	}
-
-	// Retracting a stored value must fall back to the file, which is why every load builds
-	// a fresh viper instead of reusing one.
-	delete(stored, "service.verbose")
 	cfg, changed, err := l.Reload()
 	if err != nil {
 		t.Fatalf("Reload: %v", err)
 	}
 	if !changed {
-		t.Error("Reload reported no change after retracting an override")
+		t.Error("Reload reported no change after a value was removed from the file")
 	}
-	if cfg.Service.Verbose != false {
-		t.Error("service.verbose = true, want false after retraction")
+	if cfg.Service.Verbose {
+		t.Error("service.verbose = true, want the default false once the file stopped setting it")
+	}
+	if cfg.Service.Name != "alpha" {
+		t.Errorf("service.name = %q, want alpha still", cfg.Service.Name)
 	}
 }
 
-// Automatic environment binding covers every key, and sits below flags and --set but above
-// the config file.
 func TestEnvBinding(t *testing.T) {
 	t.Setenv("WIDGET_SERVICE_NAME", "fromenv")
 	t.Setenv("WIDGET_SERVICE_PORT", "9999")
@@ -400,5 +382,140 @@ func TestStringToSlice(t *testing.T) {
 	cfg = mustLoad(t, l, []string{writeConfig(t, "ports: [1, 2, 3]\n")}, nil)
 	if !slices.Equal(cfg.Ports, []int{1, 2, 3}) {
 		t.Errorf("ports = %v, want [1 2 3]", cfg.Ports)
+	}
+}
+
+// Decode is how another source layers over the loaded configuration, so a value arriving
+// through it must land on the same struct a config file would have produced. The stringly
+// typed inputs here are the shape a database or a flag delivers, and they only resolve
+// because the decoder matches viper's own weak typing.
+func TestDecodeMatchesFileResolution(t *testing.T) {
+	t.Parallel()
+	l := newTestLoader()
+	l.AddValidator(func(cfg *testRoot, last testRoot) error {
+		if cfg.Service.Name == "bad" {
+			return errRejected
+		}
+		return nil
+	})
+
+	fromFile := mustLoad(t, l, []string{writeConfig(t, `
+service:
+  timeout: 45s
+ports: [80, 443]
+tags: [a, b]
+listen: 127.0.0.1:9000
+`)}, nil)
+
+	// The same values as strings, which is all a settings table or an environment
+	// variable can hand back.
+	fromDecode, err := l.Decode(map[string]any{
+		"service": map[string]any{"timeout": "45s"},
+		"ports":   "80,443",
+		"tags":    "a,b",
+		"listen":  "127.0.0.1:9000",
+	})
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+
+	if fromDecode.Service.Timeout != fromFile.Service.Timeout {
+		t.Errorf("timeout: decode %v, file %v", fromDecode.Service.Timeout, fromFile.Service.Timeout)
+	}
+	if !slices.Equal(fromDecode.Ports, fromFile.Ports) {
+		t.Errorf("ports: decode %v, file %v", fromDecode.Ports, fromFile.Ports)
+	}
+	if !slices.Equal(fromDecode.Tags, fromFile.Tags) {
+		t.Errorf("tags: decode %v, file %v", fromDecode.Tags, fromFile.Tags)
+	}
+	if fromDecode.Listen != fromFile.Listen {
+		t.Errorf("listen: decode %v, file %v", fromDecode.Listen, fromFile.Listen)
+	}
+
+	// Decode validates, so a caller cannot persist something that would break the next
+	// startup.
+	if _, err := l.Decode(map[string]any{"service": map[string]any{"name": "bad"}}); err == nil {
+		t.Error("Decode accepted a value the validators reject")
+	}
+
+	// Decode must not disturb what was loaded.
+	if got := l.Get(); !slices.Equal(got.Ports, fromFile.Ports) {
+		t.Errorf("Decode mutated loader state: ports now %v", got.Ports)
+	}
+}
+
+// The three branches that decide whether a key is real are worth pinning directly: descending
+// the struct, stopping at a scalar, and treating a map as open however deep the key goes.
+func TestIsKnownKey(t *testing.T) {
+	t.Parallel()
+	l := newTestLoader()
+
+	for _, tc := range []struct {
+		key  string
+		want bool
+		why  string
+	}{
+		{"tags", true, "a top-level field"},
+		{"service.name", true, "a nested field"},
+		{"SERVICE.NAME", true, "keys are case-insensitive"},
+		{"service.nmae", false, "a misspelled leaf"},
+		{"srvice.name", false, "a misspelled section"},
+		{"service", true, "a section is a field too"},
+		{"labels.anything", true, "entries of a map are the caller's to name"},
+		{"labels.deeply.nested", true, "including below the first level"},
+		{"service.name.extra", false, "reaching past a scalar"},
+		{"tags.0", false, "a slice is not indexable by key"},
+	} {
+		if got := l.IsKnownKey(tc.key); got != tc.want {
+			t.Errorf("IsKnownKey(%q) = %v, want %v (%s)", tc.key, got, tc.want, tc.why)
+		}
+	}
+}
+
+// A tag on a struct or a map has to cover everything under it. That inheritance is the whole
+// point: the value worth hiding is often in a map whose entries nobody declared, so no rule
+// based on how a key is spelled could find it.
+func TestIsSensitive(t *testing.T) {
+	t.Parallel()
+
+	type creds struct {
+		User string `mapstructure:"user"`
+		Pass string `mapstructure:"pass" sensitive:"true"`
+	}
+	type vault struct {
+		Name    string            `mapstructure:"name"`
+		Secrets map[string]string `mapstructure:"secrets" sensitive:"true"`
+		Inner   creds             `mapstructure:"inner" sensitive:"true"`
+	}
+	type root struct {
+		Creds creds  `mapstructure:"creds"`
+		Vault vault  `mapstructure:"vault"`
+		Plain string `mapstructure:"plain"`
+	}
+
+	l := New[root](nil)
+	for _, tc := range []struct {
+		key  string
+		want bool
+		why  string
+	}{
+		{"creds.pass", true, "a tagged field"},
+		{"CREDS.PASS", true, "keys are case-insensitive"},
+		{"creds.user", false, "an untagged sibling"},
+		{"plain", false, "an untagged top-level field"},
+		{"vault.name", false, "an untagged field beside a tagged one"},
+		{"vault.secrets", true, "a tagged map"},
+		{"vault.secrets.authorization", true, "an entry nobody declared, under a tagged map"},
+		{"vault.inner", true, "a tagged struct"},
+		{"vault.inner.user", true, "everything under a tagged struct inherits it"},
+		{"creds.passphrase", false, "a prefix match must not be a substring match"},
+	} {
+		if got := l.IsSensitive(tc.key); got != tc.want {
+			t.Errorf("IsSensitive(%q) = %v, want %v (%s)", tc.key, got, tc.want, tc.why)
+		}
+	}
+
+	if got := len(l.SensitiveKeys()); got != 3 {
+		t.Errorf("SensitiveKeys() returned %d keys, want 3: %v", got, l.SensitiveKeys())
 	}
 }

@@ -68,3 +68,19 @@ func TestSurfaceIsComplete(t *testing.T) {
 		t.Errorf("%s has a default but no struct field; check its mapstructure tag", key)
 	}
 }
+
+// Two keys mangling to the same environment variable would make one of them unsettable and
+// would make provenance misreport the other, because reporting a value's source means
+// reversing the mapping. Nothing in the surface may collide.
+func TestEnvNamesDoNotCollide(t *testing.T) {
+	loader := New()
+	leaves, maps := structKeys(t, reflect.TypeFor[Root](), "")
+	seen := map[string]string{}
+	for _, key := range append(leaves, maps...) {
+		name := loader.EnvName(key)
+		if other, dup := seen[name]; dup {
+			t.Errorf("%s and %s both map to %s", other, key, name)
+		}
+		seen[name] = key
+	}
+}
