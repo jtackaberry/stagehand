@@ -270,6 +270,24 @@ func TestChangedSinceRollsTheWatermarkBack(t *testing.T) {
 	}
 }
 
+func TestChangedSinceAsksTheServer(t *testing.T) {
+	fake := newFakeTVmaze(t)
+	var cacheControl string
+	fake.paths["/updates/shows"] = func(w http.ResponseWriter, r *http.Request) {
+		cacheControl = r.Header.Get("Cache-Control")
+		writeJSON(w, map[string]int64{})
+	}
+	if _, _, err := fake.provider().ChangedSince(context.Background(), time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// The window is a coarse name rather than an instant, so every poll produces the same URL.
+	// Without this, a cache keyed on the URL answers "what changed lately" with whatever changed
+	// the first time the question was ever asked, indefinitely.
+	if !strings.Contains(cacheControl, "no-cache") {
+		t.Errorf("Cache-Control = %q, want no-cache", cacheControl)
+	}
+}
+
 func TestChangedSinceWithNoWatermark(t *testing.T) {
 	fake := newFakeTVmaze(t)
 	if _, _, err := fake.provider().ChangedSince(context.Background(), time.Time{}); !errors.Is(err, ErrFullRefreshRequired) {

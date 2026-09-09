@@ -141,11 +141,24 @@ func (t *TVmaze) Name() string { return tvmazeName }
 // unwrap. A 404 is mapped to ErrNotFound because it is how this API says "no such thing", which
 // a caller needs to tell apart from a failure.
 func (t *TVmaze) get(ctx context.Context, path string, out any) error {
+	return t.fetch(ctx, path, out, false)
+}
+
+// fetch retrieves a path, optionally insisting on a response from the server.
+//
+// Bypassing matters for anything asking what has changed recently. Those requests carry a coarse
+// window name rather than a timestamp, so every poll produces the same URL, and a cache keyed on the
+// URL would answer the question "what changed lately" with whatever changed the first time it was
+// ever asked.
+func (t *TVmaze) fetch(ctx context.Context, path string, out any, fresh bool) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.baseURL+path, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
+	if fresh {
+		req.Header.Set("Cache-Control", "no-cache")
+	}
 
 	resp, err := t.client.Do(req)
 	if err != nil {
@@ -394,7 +407,7 @@ func (t *TVmaze) ChangedSince(ctx context.Context, since time.Time) ([]string, t
 	// rather than a wrong one: the filter below still decides what counts.
 
 	var updates map[string]int64
-	if err := t.get(ctx, path, &updates); err != nil {
+	if err := t.fetch(ctx, path, &updates, true); err != nil {
 		return nil, time.Time{}, err
 	}
 

@@ -247,13 +247,22 @@ func (t *TheTVDB) authToken(ctx context.Context, forceRefresh bool) (token strin
 // One retry and no more. If a token that just came off the network is refused, the credentials
 // are wrong and asking again would only be a loop against someone else's API.
 func (t *TheTVDB) get(ctx context.Context, path string, out any) (*tvdbEnvelope, error) {
+	return t.fetch(ctx, path, out, false)
+}
+
+// fetch retrieves a path, optionally insisting on a response from the server rather than the cache.
+//
+// Asking what changed recently is the case that needs it. Such a request is a question about the
+// present moment, so a stored answer is wrong by the time it is read, and it would also fill the
+// cache with entries that can never be reused because each poll names a different instant.
+func (t *TheTVDB) fetch(ctx context.Context, path string, out any, fresh bool) (*tvdbEnvelope, error) {
 	for attempt := range 2 {
 		token, bypassedCache, err := t.authToken(ctx, attempt > 0)
 		if err != nil {
 			return nil, err
 		}
 
-		env, status, err := t.request(ctx, path, token)
+		env, status, err := t.request(ctx, path, token, fresh)
 		if err != nil {
 			return nil, err
 		}
@@ -284,13 +293,16 @@ func (t *TheTVDB) get(ctx context.Context, path string, out any) (*tvdbEnvelope,
 }
 
 // request makes one authenticated call, returning the decoded envelope and the status.
-func (t *TheTVDB) request(ctx context.Context, path, token string) (*tvdbEnvelope, int, error) {
+func (t *TheTVDB) request(ctx context.Context, path, token string, fresh bool) (*tvdbEnvelope, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.baseURL+path, nil)
 	if err != nil {
 		return nil, 0, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
+	if fresh {
+		req.Header.Set("Cache-Control", "no-cache")
+	}
 
 	resp, err := t.client.Do(req)
 	if err != nil {
@@ -526,15 +538,24 @@ func (t *TheTVDB) ChangedSince(ctx context.Context, since time.Time) ([]string, 
 	path := fmt.Sprintf("/updates?since=%d&type=series", since.Unix())
 	var ids []string
 	var latest int64
+	var records int
+	// The feed is a change log, with one record per edit, so a series revised a dozen times in the
+	// window appears a dozen times. The answer wanted here is which series to look at, and looking
+	// at one twice is wasted work.
+	seen := make(map[int64]bool)
 
 	for page := 0; page < theTVDBMaxPages; page++ {
 		var updates []tvdbUpdate
-		env, err := t.get(ctx, path, &updates)
+		env, err := t.fetch(ctx, path, &updates, true)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
 		for _, update := range updates {
-			ids = append(ids, strconv.FormatInt(update.RecordID, 10))
+			records++
+			if !seen[update.RecordID] {
+				seen[update.RecordID] = true
+				ids = append(ids, strconv.FormatInt(update.RecordID, 10))
+			}
 			if update.TimeStamp > latest {
 				latest = update.TimeStamp
 			}
@@ -542,7 +563,7 @@ func (t *TheTVDB) ChangedSince(ctx context.Context, since time.Time) ([]string, 
 
 		next := t.nextPath(env)
 		if next == "" {
-			log.Debug("thetvdb updates", "since", since, "changed", len(ids))
+			log.Debug("thetvdb updates", "since", since, "records", records, "changed", len(ids))
 			return ids, watermark(since, latest), nil
 		}
 		path = next

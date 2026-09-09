@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -424,6 +425,54 @@ func TestChangedSince(t *testing.T) {
 		}
 		if got := fake.requests.Load(); got != 0 {
 			t.Errorf("made %d requests, want none: the feed cannot answer for that period", got)
+		}
+	})
+
+	t.Run("reports each series once however many times it was edited", func(t *testing.T) {
+		fake := newFakeTVDB(t)
+		stamp := time.Now().Add(-time.Hour).Truncate(time.Second)
+		// The live feed looks like this. It logs one record per edit, so a series revised
+		// several times in the window arrives several times, and the id repeats across pages
+		// as well as within one.
+		fake.paths["/updates"] = func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Query().Get("page") {
+			case "":
+				writeDataLinks(w, []any{
+					map[string]any{"recordId": 111, "timeStamp": stamp.Unix()},
+					map[string]any{"recordId": 222, "timeStamp": stamp.Unix()},
+					map[string]any{"recordId": 111, "timeStamp": stamp.Unix()},
+				}, fake.server.URL+"/updates?since=1&type=series&page=1")
+			default:
+				writeDataLinks(w, []any{
+					map[string]any{"recordId": 111, "timeStamp": stamp.Unix()},
+					map[string]any{"recordId": 333, "timeStamp": stamp.Unix()},
+				}, "")
+			}
+		}
+
+		ids, _, err := fake.provider().ChangedSince(context.Background(), time.Now().Add(-6*time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"111", "222", "333"}
+		if !slices.Equal(ids, want) {
+			t.Errorf("ids = %v, want %v: refreshing a series twice is wasted work", ids, want)
+		}
+	})
+
+	t.Run("asks the server rather than the cache", func(t *testing.T) {
+		fake := newFakeTVDB(t)
+		var cacheControl string
+		fake.paths["/updates"] = func(w http.ResponseWriter, r *http.Request) {
+			cacheControl = r.Header.Get("Cache-Control")
+			writeDataLinks(w, []any{}, "")
+		}
+		if _, _, err := fake.provider().ChangedSince(context.Background(), time.Now().Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		// A question about the present moment cannot be answered from a store of past ones.
+		if !strings.Contains(cacheControl, "no-cache") {
+			t.Errorf("Cache-Control = %q, want no-cache", cacheControl)
 		}
 	})
 
