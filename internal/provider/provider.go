@@ -53,22 +53,12 @@ type Provider interface {
 // identifier, which is what makes identity resolution across providers possible.
 type Resolver interface {
 	// Resolvable lists the reference kinds this provider accepts.
-	Resolvable() []RefKind
+	Resolvable() []tv.RefKind
 
 	// Resolve maps a foreign reference to this provider's id, returning ErrNotFound when it
 	// has no such mapping.
-	Resolve(ctx context.Context, kind RefKind, value string) (string, error)
+	Resolve(ctx context.Context, kind tv.RefKind, value string) (string, error)
 }
-
-// RefKind names a cross-reference to another catalogue.
-type RefKind string
-
-const (
-	RefKindTheTVDB RefKind = "thetvdb"
-	RefKindTVmaze  RefKind = "tvmaze"
-	RefKindIMDB    RefKind = "imdb"
-	RefKindTMDB    RefKind = "tmdb"
-)
 
 // Ordering is an episode numbering scheme.
 type Ordering struct {
@@ -105,7 +95,7 @@ type Series struct {
 
 	// Refs holds the cross-references this provider published. Worth storing: they make
 	// working out that two providers mean the same series a lookup rather than a guess.
-	Refs map[RefKind]string `json:"refs,omitempty"`
+	Refs map[tv.RefKind]string `json:"refs,omitempty"`
 
 	Episodes []Episode `json:"episodes,omitempty"`
 }

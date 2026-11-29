@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.urandom.ca/stagehand/internal/tv"
 )
 
 // These tests run the real client code against responses actually captured from the live APIs,
@@ -138,7 +140,7 @@ func TestTheTVDBAgainstCapturedResponses(t *testing.T) {
 		}
 		// Cross-references are what make identity resolution a lookup rather than a guess, and
 		// they arrive under a source name that needs normalising.
-		if series.Refs[RefKindIMDB] == "" {
+		if series.Refs[tv.RefKindIMDB] == "" {
 			t.Errorf("refs = %v, want an imdb reference from remoteIds", series.Refs)
 		}
 		if len(series.Episodes) == 0 {
@@ -254,7 +256,7 @@ func TestTVmazeAgainstCapturedResponses(t *testing.T) {
 		}
 		// externals is where the cross-reference to the other provider lives, and the value is
 		// a number in the JSON while an id here is a string.
-		if series.Refs[RefKindTheTVDB] == "" {
+		if series.Refs[tv.RefKindTheTVDB] == "" {
 			t.Errorf("refs = %v, want a thetvdb reference from externals", series.Refs)
 		}
 		if len(series.Episodes) == 0 {
@@ -304,7 +306,7 @@ func TestTVmazeAgainstCapturedResponses(t *testing.T) {
 	})
 
 	t.Run("resolve", func(t *testing.T) {
-		got, err := client.Resolve(ctx, RefKindTheTVDB, "121361")
+		got, err := client.Resolve(ctx, tv.RefKindTheTVDB, "121361")
 		if err != nil {
 			t.Fatal(err)
 		}

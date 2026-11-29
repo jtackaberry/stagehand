@@ -15,6 +15,7 @@ import (
 	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/httpx"
 	"go.urandom.ca/stagehand/internal/provider"
+	"go.urandom.ca/stagehand/internal/tv"
 )
 
 var (
@@ -447,7 +448,7 @@ func runProviderResolve(cmd *cobra.Command, args []string) error {
 		return usageErrorf("%s cannot look up series by another provider's id", target.Name())
 	}
 
-	kind := provider.RefKind(strings.ToLower(fromName))
+	kind := tv.RefKind(strings.ToLower(fromName))
 	if !slicesContains(resolver.Resolvable(), kind) {
 		return usageErrorf("%s cannot resolve a %s reference", target.Name(), fromName)
 	}
@@ -461,7 +462,7 @@ func runProviderResolve(cmd *cobra.Command, args []string) error {
 }
 
 // slicesContains avoids depending on the element type being comparable by the caller.
-func slicesContains(kinds []provider.RefKind, want provider.RefKind) bool {
+func slicesContains(kinds []tv.RefKind, want tv.RefKind) bool {
 	for _, kind := range kinds {
 		if kind == want {
 			return true

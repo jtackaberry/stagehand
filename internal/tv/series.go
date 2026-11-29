@@ -1,0 +1,61 @@
+package tv
+
+import "time"
+
+// Subscription is the user's settings for a series. All of it is local state: a refresh never
+// touches it.
+type Subscription struct {
+	// Preferred names the provider whose episode numbering is authoritative for this series.
+	Preferred string `json:"preferred"`
+	// Ordering is the provider's numbering scheme. Empty means the provider's default.
+	Ordering string  `json:"ordering,omitempty"`
+	Quality  Quality `json:"quality"`
+	// Path is the series directory, relative to the TV directory unless absolute. It's fixed
+	// when the series is added and deliberately never recomputed from the name, because every
+	// stored episode filename is relative to it. A provider renaming the series would otherwise
+	// split it across two directories.
+	Path          string     `json:"path"`
+	Flat          bool       `json:"flat"`
+	Paused        bool       `json:"paused"`
+	Upgrade       bool       `json:"upgrade"`
+	Identifier    Identifier `json:"identifier"`
+	SearchString  string     `json:"search_string,omitempty"`
+	Language      string     `json:"language,omitempty"`
+	WarnConflicts bool       `json:"warn_conflicts"`
+}
+
+// SeriesInfo is what providers say about a series. A refresh replaces all of it.
+type SeriesInfo struct {
+	Name     string       `json:"name"`
+	Overview string       `json:"overview,omitempty"`
+	Status   SeriesStatus `json:"status"`
+	Started  string       `json:"started,omitempty"` // YYYY-MM-DD
+	Runtime  int          `json:"runtime,omitempty"` // minutes
+	Airtime  string       `json:"airtime,omitempty"` // HH:MM
+	IMDBID   string       `json:"imdb_id,omitempty"`
+	Genres   []string     `json:"genres,omitempty"`
+	Poster   string       `json:"poster,omitempty"`
+	Banner   string       `json:"banner,omitempty"`
+}
+
+// Series is a subscribed series: the user's settings alongside the provider content. There's
+// no such thing as an unsubscribed series, so the two always travel together.
+type Series struct {
+	ID int64 `json:"id"`
+	Subscription
+	SeriesInfo
+
+	// Providers maps provider name to that provider's id for this series. This is the identity
+	// of record, and a refresh only ever adds to it.
+	Providers map[string]string `json:"providers"`
+
+	ConflictRatio float64    `json:"conflict_ratio"`
+	ConflictAcked bool       `json:"conflict_acked"`
+	AddedAt       time.Time  `json:"added_at"`
+	RefreshedAt   *time.Time `json:"refreshed_at,omitempty"`
+}
+
+// Schedule returns what's needed to work out when the series' episodes air.
+func (s *Series) Schedule() Schedule {
+	return Schedule{Airtime: s.Airtime, Runtime: time.Duration(s.Runtime) * time.Minute}
+}

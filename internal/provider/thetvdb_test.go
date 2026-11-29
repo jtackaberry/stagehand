@@ -318,13 +318,13 @@ func TestSeriesMapsTheExtendedRecord(t *testing.T) {
 	if fmt.Sprint(series.Genres) != "[drama fantasy]" {
 		t.Errorf("genres = %v, want them trimmed and lowercased", series.Genres)
 	}
-	if got := series.Refs[RefKindIMDB]; got != "tt0944947" {
+	if got := series.Refs[tv.RefKindIMDB]; got != "tt0944947" {
 		t.Errorf("imdb ref = %q", got)
 	}
-	if got := series.Refs[RefKindTVmaze]; got != "82" {
+	if got := series.Refs[tv.RefKindTVmaze]; got != "82" {
 		t.Errorf("tvmaze ref = %q, want the space in \"TV Maze\" to be tolerated", got)
 	}
-	if got := series.Refs[RefKindTMDB]; got != "1399" {
+	if got := series.Refs[tv.RefKindTMDB]; got != "1399" {
 		t.Errorf("tmdb ref = %q", got)
 	}
 	if _, present := series.Refs["fandom"]; present {

@@ -43,3 +43,30 @@ func TestSeriesStatusJSONRoundTrip(t *testing.T) {
 		t.Error("an unknown name was accepted")
 	}
 }
+
+// Episode statuses are stored as integers fixed to what the previous system wrote, and their
+// names are the CLI and JSON vocabulary, so both directions must hold for every value.
+func TestStatusValuesAndNames(t *testing.T) {
+	for status, want := range map[Status]struct {
+		value int
+		name  string
+	}{
+		StatusNone: {0, "none"}, StatusNeed: {1, "need"}, StatusHave: {2, "have"},
+		StatusNeedForced: {3, "forced"}, StatusIgnore: {4, "ignore"},
+	} {
+		if int(status) != want.value || status.String() != want.name {
+			t.Errorf("%v = %d, want %d named %q", status, int(status), want.value, want.name)
+		}
+		encoded, err := json.Marshal(status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back Status
+		if err := json.Unmarshal(encoded, &back); err != nil || back != status {
+			t.Errorf("%v round-tripped through %s as %v, %v", status, encoded, back, err)
+		}
+	}
+	if _, err := ParseStatus("wanted"); err == nil {
+		t.Error("an unknown status name was accepted")
+	}
+}

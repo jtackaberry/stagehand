@@ -1,0 +1,65 @@
+package tv
+
+import "time"
+
+// SeriesRefresh is everything a metadata refresh produces for one series, applied to the
+// store as a single atomic operation.
+//
+// It carries what each provider said rather than a pre-merged result. Merging depends on
+// which provider is preferred, and the store reads that from the series row inside the same
+// transaction that applies the refresh. A merge done earlier by the caller could be stale by
+// then if the preferred provider changed in the meantime, and since the preferred provider
+// defines episode numbering, a stale merge renumbers the series wrongly.
+type SeriesRefresh struct {
+	// Sources holds one entry per provider that took part in this refresh, in configured
+	// provider order. That order breaks ties between non-preferred providers when merging.
+	//
+	// A provider missing from Sources is left alone: its id, its cross-references and its
+	// per-episode records all stay as they were. Absence usually means it failed or was
+	// disabled this time round, not that it stopped knowing the series.
+	Sources []SeriesSource
+
+	Episodes ReconciledSet
+}
+
+// SeriesSource is one provider's view of a series.
+type SeriesSource struct {
+	Provider string
+	ID       string
+	Info     SeriesInfo
+	// Refs are the cross-references this provider published. They replace whatever this
+	// provider published last time, so a reference it withdraws disappears.
+	Refs map[RefKind]string
+}
+
+// ReconciledSet is a series' episodes grouped across providers: each group is one episode as
+// described by every provider that knows it.
+type ReconciledSet struct {
+	Groups []EpisodeGroup
+}
+
+// EpisodeGroup is one episode as each provider describes it.
+type EpisodeGroup struct {
+	// Members holds at most one entry per provider. A group with no member from the preferred
+	// provider has no authoritative numbering and isn't stored.
+	Members []ProviderEpisode
+
+	// Status is the initial status for a newly inserted episode. It's ignored for an episode
+	// that already exists, because status is local state and a refresh never changes it. Doing
+	// it here rather than in a follow-up update keeps the insert and its status in one
+	// transaction, so a crash can't leave a new subscription wanting its whole back catalogue.
+	Status Status
+}
+
+// ProviderEpisode is one provider's description of one episode.
+type ProviderEpisode struct {
+	Provider       string
+	ProviderID     string
+	Season         int
+	Episode        int
+	AbsoluteNumber int
+	Name           string
+	Overview       string
+	Airdate        string // YYYY-MM-DD, empty when unknown
+	AirsAt         *time.Time
+}

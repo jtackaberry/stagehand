@@ -247,7 +247,7 @@ func (t *TVmaze) Series(ctx context.Context, id, ordering string) (*Series, erro
 		Airtime:  normalizeAirtime(show.Schedule.Time),
 		Status:   tvmazeStatus(show.Status),
 		Poster:   posterOf(show.Image),
-		Refs:     map[RefKind]string{},
+		Refs:     map[tv.RefKind]string{},
 	}
 	for _, genre := range show.Genres {
 		if name := strings.ToLower(strings.TrimSpace(genre)); name != "" {
@@ -255,10 +255,10 @@ func (t *TVmaze) Series(ctx context.Context, id, ordering string) (*Series, erro
 		}
 	}
 	if show.Externals.TheTVDB > 0 {
-		series.Refs[RefKindTheTVDB] = strconv.FormatInt(show.Externals.TheTVDB, 10)
+		series.Refs[tv.RefKindTheTVDB] = strconv.FormatInt(show.Externals.TheTVDB, 10)
 	}
 	if show.Externals.IMDB != "" {
-		series.Refs[RefKindIMDB] = show.Externals.IMDB
+		series.Refs[tv.RefKindIMDB] = show.Externals.IMDB
 	}
 
 	for _, episode := range show.Embedded.Episodes {
@@ -349,20 +349,20 @@ func alternateListName(list tvmazeAlternateList) string {
 }
 
 // Resolvable says which foreign references this provider can look up.
-func (t *TVmaze) Resolvable() []RefKind {
-	return []RefKind{RefKindTheTVDB, RefKindIMDB}
+func (t *TVmaze) Resolvable() []tv.RefKind {
+	return []tv.RefKind{tv.RefKindTheTVDB, tv.RefKindIMDB}
 }
 
 // Resolve maps another provider's id onto a TVmaze id.
 //
 // The lookup endpoint answers with a redirect to the show, which the client follows, so the
 // show record itself comes back and its id is the answer.
-func (t *TVmaze) Resolve(ctx context.Context, kind RefKind, value string) (string, error) {
+func (t *TVmaze) Resolve(ctx context.Context, kind tv.RefKind, value string) (string, error) {
 	var param string
 	switch kind {
-	case RefKindTheTVDB:
+	case tv.RefKindTheTVDB:
 		param = "thetvdb"
-	case RefKindIMDB:
+	case tv.RefKindIMDB:
 		param = "imdb"
 	default:
 		return "", fmt.Errorf("tvmaze: cannot look up a %s reference", kind)

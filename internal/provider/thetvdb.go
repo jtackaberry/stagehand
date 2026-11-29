@@ -408,7 +408,7 @@ func (t *TheTVDB) Series(ctx context.Context, id, ordering string) (*Series, err
 		Poster:   record.Image,
 		// TheTVDB publishes one image for a series, used for both purposes.
 		Banner: record.Image,
-		Refs:   map[RefKind]string{},
+		Refs:   map[tv.RefKind]string{},
 	}
 	for _, genre := range record.Genres {
 		if name := strings.ToLower(strings.TrimSpace(genre.Name)); name != "" {
@@ -631,7 +631,7 @@ func normalizeAirtime(value string) string {
 }
 
 // refKind maps a remote id's source name onto a reference kind.
-func refKind(sourceName string) (RefKind, bool) {
+func refKind(sourceName string) (tv.RefKind, bool) {
 	// Reduced to letters and digits before matching, and matched by prefix, because the names
 	// carry punctuation and spacing that varies: "TV Maze", "TheMovieDB.com".
 	var normalized strings.Builder
@@ -644,11 +644,11 @@ func refKind(sourceName string) (RefKind, bool) {
 
 	switch {
 	case strings.HasPrefix(name, "imdb"):
-		return RefKindIMDB, true
+		return tv.RefKindIMDB, true
 	case strings.HasPrefix(name, "themoviedb"), strings.HasPrefix(name, "tmdb"):
-		return RefKindTMDB, true
+		return tv.RefKindTMDB, true
 	case strings.HasPrefix(name, "tvmaze"):
-		return RefKindTVmaze, true
+		return tv.RefKindTVmaze, true
 	default:
 		return "", false
 	}

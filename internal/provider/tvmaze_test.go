@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.urandom.ca/stagehand/internal/tv"
 )
 
 // fakeTVmaze is a stand-in for the API, keyed by path.
@@ -164,10 +166,10 @@ func TestSeriesMapsExternalsIntoRefs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := series.Refs[RefKindTheTVDB]; got != "121361" {
+	if got := series.Refs[tv.RefKindTheTVDB]; got != "121361" {
 		t.Errorf("thetvdb ref = %q, want the numeric external as a string", got)
 	}
-	if got := series.Refs[RefKindIMDB]; got != "tt0944947" {
+	if got := series.Refs[tv.RefKindIMDB]; got != "tt0944947" {
 		t.Errorf("imdb ref = %q", got)
 	}
 	if got := series.Poster; got != "big.jpg" {
@@ -195,7 +197,7 @@ func TestResolve(t *testing.T) {
 	}
 
 	client := fake.provider()
-	got, err := client.Resolve(context.Background(), RefKindTheTVDB, "121361")
+	got, err := client.Resolve(context.Background(), tv.RefKindTheTVDB, "121361")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,10 +205,10 @@ func TestResolve(t *testing.T) {
 		t.Errorf("resolved to %q, want 82", got)
 	}
 
-	if _, err := client.Resolve(context.Background(), RefKindTheTVDB, "999"); !errors.Is(err, ErrNotFound) {
+	if _, err := client.Resolve(context.Background(), tv.RefKindTheTVDB, "999"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a miss returned %v, want ErrNotFound", err)
 	}
-	if _, err := client.Resolve(context.Background(), RefKindTMDB, "1"); err == nil {
+	if _, err := client.Resolve(context.Background(), tv.RefKindTMDB, "1"); err == nil {
 		t.Error("a reference kind this provider cannot look up was accepted")
 	}
 }
