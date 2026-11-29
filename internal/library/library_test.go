@@ -196,3 +196,40 @@ func TestSeriesDir(t *testing.T) {
 		}
 	}
 }
+
+// Only a collision earns a suffix: the start year first, then a number. Case doesn't make two
+// names different, because it doesn't on a case-insensitive filesystem.
+func TestAddDisambiguatesPath(t *testing.T) {
+	lib, fp, st := setup(t)
+	ctx := context.Background()
+	add := func(id, name, started string) (string, error) {
+		fp.series[id] = &provider.Series{ID: id, Name: name, Started: started}
+		sid, err := lib.Add(AddRequest{Provider: "fake", ID: id}).Value(ctx)
+		if err != nil {
+			return "", err
+		}
+		s, err := st.Series(ctx, sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Path, nil
+	}
+	for _, tt := range []struct{ id, name, started, want string }{
+		{"us", "The Office", "2005-03-24", "The_Office"},
+		{"uk", "The Office", "2001-07-09", "The_Office_2001"},
+		{"other", "the office", "2001-01-01", "the_office_2001_2"},
+		{"undated", "The Office", "", "The_Office_2"},
+	} {
+		if got, err := add(tt.id, tt.name, tt.started); err != nil || got != tt.want {
+			t.Errorf("%s: path %q, %v; want %q", tt.id, got, err, tt.want)
+		}
+	}
+
+	// A path given explicitly is the user's choice, so a collision is refused, not adjusted.
+	fp.series["explicit"] = &provider.Series{ID: "explicit", Name: "Anything"}
+	_, err := lib.Add(AddRequest{Provider: "fake", ID: "explicit",
+		Subscription: tv.Subscription{Path: "THE_OFFICE"}}).Value(ctx)
+	if !errors.Is(err, store.ErrPathInUse) {
+		t.Errorf("explicit colliding path = %v, want ErrPathInUse", err)
+	}
+}

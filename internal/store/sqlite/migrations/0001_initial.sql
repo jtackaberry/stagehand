@@ -49,6 +49,12 @@ CREATE TABLE series (
     refreshed_at    TEXT
 );
 
+-- One series per directory. Two subscriptions sharing one would mix their downloads, and their
+-- episode filenames could collide. NOCASE because the directory names are the same on
+-- case-insensitive filesystems, which is the default on macOS and the rule on Windows. NOCASE
+-- folds ASCII only, so this is a backstop: the store checks first, to name the owner.
+CREATE UNIQUE INDEX series_path ON series(path COLLATE NOCASE);
+
 -- Cached artwork. A separate table so the bytes don't bloat every series query.
 CREATE TABLE series_images (
     series_id       INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,

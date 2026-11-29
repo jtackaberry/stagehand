@@ -47,6 +47,10 @@ var (
 	// quietly associate the subscription with a different show.
 	ErrProviderRepointed = errors.New("refusing to change a series' provider id")
 
+	// ErrPathInUse means another series already uses the directory. Errors wrapping this one
+	// name that series, see PathInUseError.
+	ErrPathInUse = errors.New("series directory already in use")
+
 	// ErrPreferredMissing means a refresh didn't include the series' preferred provider.
 	// Episode numbering comes from that provider, so without it every episode would look
 	// unlisted and be orphaned or deleted.
@@ -70,6 +74,20 @@ func (e *ProviderIDClaimedError) Error() string {
 }
 
 func (e *ProviderIDClaimedError) Unwrap() error { return ErrProviderIDClaimed }
+
+// PathInUseError names the series already using a directory. Paths are compared without regard
+// to case, since they name the same directory on case-insensitive filesystems.
+type PathInUseError struct {
+	Path       string
+	SeriesID   int64
+	SeriesName string
+}
+
+func (e *PathInUseError) Error() string {
+	return fmt.Sprintf("%s: %s is used by series %d (%s)", ErrPathInUse, e.Path, e.SeriesID, e.SeriesName)
+}
+
+func (e *PathInUseError) Unwrap() error { return ErrPathInUse }
 
 // LockedError reports which process holds the lock, so the message can name it rather than
 // leaving the user to work it out.

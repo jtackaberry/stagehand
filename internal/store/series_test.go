@@ -260,3 +260,36 @@ func testProviderRepointRefused(t *testing.T, name string, new backendFunc) {
 		t.Errorf("provider id is now %q", sr.Providers["a"])
 	}
 }
+
+// A directory belongs to one series, compared without case, whether set on add or later.
+func testPathInUse(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+	first, err := st.AddSeries(ctx, subscription(), refresh("Some Show", epSpec{"1", 1, 1, tv.StatusNone}))
+	if err != nil {
+		t.Fatalf("AddSeries: %v", err)
+	}
+	other := refresh("Other Show", epSpec{"2", 1, 1, tv.StatusNone})
+	other.Sources[0].ID = "200"
+	sub := subscription()
+	sub.Path = "SOME SHOW"
+	var inUse *store.PathInUseError
+	if _, err := st.AddSeries(ctx, sub, other); !errors.As(err, &inUse) || inUse.SeriesID != first {
+		t.Errorf("AddSeries with a taken path = %v, want PathInUseError naming %d", err, first)
+	}
+
+	sub.Path = "Other Show"
+	second, err := st.AddSeries(ctx, sub, other)
+	if err != nil {
+		t.Fatalf("AddSeries: %v", err)
+	}
+	sub.Path = "some show"
+	if err := st.UpdateSubscription(ctx, second, sub); !errors.Is(err, store.ErrPathInUse) {
+		t.Errorf("UpdateSubscription to a taken path = %v, want ErrPathInUse", err)
+	}
+	// Keeping its own path, in any case, is not a collision.
+	sub.Path = "OTHER SHOW"
+	if err := st.UpdateSubscription(ctx, second, sub); err != nil {
+		t.Errorf("UpdateSubscription keeping its own path: %v", err)
+	}
+}

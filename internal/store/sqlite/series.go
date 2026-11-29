@@ -27,6 +27,16 @@ func (s *Store) AddSeries(ctx context.Context, sub tv.Subscription, r tv.SeriesR
 		if err := checkPreferred(sub.Preferred, r); err != nil {
 			return err
 		}
+		// Provider ids before the path: re-adding a series collides on both, and "already
+		// subscribed" is the answer that explains it.
+		for _, src := range r.Sources {
+			if err := checkClaimed(ctx, tx, src, 0); err != nil {
+				return err
+			}
+		}
+		if err := checkPath(ctx, tx, sub.Path, 0); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `
 			INSERT INTO series (preferred, ordering, quality, path, flat, paused, upgrade, identifier,
 				search_string, language, warn_conflicts, name, added_at)
@@ -133,21 +143,12 @@ func applyRefresh(ctx context.Context, tx *sql.Tx, seriesID int64, preferred str
 // to it.
 func writeSeriesProviders(ctx context.Context, tx *sql.Tx, seriesID int64, sources []tv.SeriesSource) error {
 	for _, src := range sources {
-		var ownerID int64
-		var ownerName string
-		err := tx.QueryRowContext(ctx, `
-			SELECT s.id, s.name FROM series_providers p JOIN series s ON s.id = p.series_id
-			WHERE p.provider = ? AND p.provider_id = ? AND p.series_id != ?`,
-			src.Provider, src.ID, seriesID).Scan(&ownerID, &ownerName)
-		switch {
-		case err == nil:
-			return &store.ProviderIDClaimedError{Provider: src.Provider, ProviderID: src.ID, SeriesID: ownerID, SeriesName: ownerName}
-		case !errors.Is(err, sql.ErrNoRows):
-			return fmt.Errorf("checking %s:%s: %w", src.Provider, src.ID, err)
+		if err := checkClaimed(ctx, tx, src, seriesID); err != nil {
+			return err
 		}
 
 		var current string
-		err = tx.QueryRowContext(ctx, `SELECT provider_id FROM series_providers WHERE series_id = ? AND provider = ?`,
+		err := tx.QueryRowContext(ctx, `SELECT provider_id FROM series_providers WHERE series_id = ? AND provider = ?`,
 			seriesID, src.Provider).Scan(&current)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -177,9 +178,51 @@ func writeSeriesProviders(ctx context.Context, tx *sql.Tx, seriesID int64, sourc
 	return nil
 }
 
+// checkPath fails if a series other than seriesID uses path. The unique index would catch it
+// too, but couldn't say which series.
+func checkPath(ctx context.Context, tx *sql.Tx, path string, seriesID int64) error {
+	var id int64
+	var name string
+	err := tx.QueryRowContext(ctx, `SELECT id, name FROM series WHERE path = ? COLLATE NOCASE AND id != ?`,
+		path, seriesID).Scan(&id, &name)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("checking path %s: %w", path, err)
+	}
+	return &store.PathInUseError{Path: path, SeriesID: id, SeriesName: name}
+}
+
+// checkClaimed fails if a series other than seriesID already has src's provider id.
+func checkClaimed(ctx context.Context, tx *sql.Tx, src tv.SeriesSource, seriesID int64) error {
+	var ownerID int64
+	var ownerName string
+	err := tx.QueryRowContext(ctx, `
+		SELECT s.id, s.name FROM series_providers p JOIN series s ON s.id = p.series_id
+		WHERE p.provider = ? AND p.provider_id = ? AND p.series_id != ?`,
+		src.Provider, src.ID, seriesID).Scan(&ownerID, &ownerName)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("checking %s:%s: %w", src.Provider, src.ID, err)
+	}
+	return &store.ProviderIDClaimedError{Provider: src.Provider, ProviderID: src.ID, SeriesID: ownerID, SeriesName: ownerName}
+}
+
 // UpdateSubscription replaces a series' subscription settings.
 func (s *Store) UpdateSubscription(ctx context.Context, seriesID int64, sub tv.Subscription) error {
-	res, err := s.writer.ExecContext(ctx, `
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := checkPath(ctx, tx, sub.Path, seriesID); err != nil {
+			return err
+		}
+		return updateSubscription(ctx, tx, seriesID, sub)
+	})
+}
+
+func updateSubscription(ctx context.Context, tx *sql.Tx, seriesID int64, sub tv.Subscription) error {
+	res, err := tx.ExecContext(ctx, `
 		UPDATE series SET preferred = ?, ordering = ?, quality = ?, path = ?, flat = ?, paused = ?,
 			upgrade = ?, identifier = ?, search_string = ?, language = ?, warn_conflicts = ?
 		WHERE id = ?`,

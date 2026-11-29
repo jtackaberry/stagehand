@@ -132,8 +132,8 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 		return 0, err
 	}
 	if sub.Path == "" {
-		if sub.Path = seriesDir(fetched.Name, l.opts.Separator); sub.Path == "" {
-			return 0, fmt.Errorf("%q leaves nothing to name a directory with; give a path explicitly", fetched.Name)
+		if sub.Path, err = l.derivePath(ctx, fetched); err != nil {
+			return 0, err
 		}
 	}
 
@@ -148,6 +148,9 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 		if errors.As(err, &claimed) {
 			// Lost a race with another add of the same series since the check above.
 			return 0, fmt.Errorf("%w: %s", ErrAlreadySubscribed, claimed)
+		}
+		if errors.Is(err, store.ErrPathInUse) && req.Subscription.Path != "" {
+			return 0, fmt.Errorf("%w; choose another path", err)
 		}
 		return 0, err
 	}
@@ -341,6 +344,44 @@ var (
 	pathDropped = regexp.MustCompile(`[?"*<>|]`)
 	spaces      = regexp.MustCompile(`\s+`)
 )
+
+// derivePath picks a directory for a new series: its title made safe for a filesystem, or, if
+// another series already has that, the title with the year it started, and failing that a
+// number. Only a collision earns a suffix, so most series get the plain title.
+//
+// Comparison ignores case, matching the store, because two names differing only in case are
+// one directory on a case-insensitive filesystem.
+func (l *Library) derivePath(ctx context.Context, s *provider.Series) (string, error) {
+	base := seriesDir(s.Name, l.opts.Separator)
+	if base == "" {
+		return "", fmt.Errorf("%q leaves nothing to name a directory with; give a path explicitly", s.Name)
+	}
+	all, err := l.store.ListSeries(ctx)
+	if err != nil {
+		return "", err
+	}
+	taken := make(map[string]bool, len(all))
+	for _, existing := range all {
+		taken[strings.ToLower(existing.Path)] = true
+	}
+
+	candidates := []string{base}
+	if len(s.Started) >= 4 {
+		base += l.opts.Separator + s.Started[:4]
+		candidates = append(candidates, base)
+	}
+	for _, c := range candidates {
+		if !taken[strings.ToLower(c)] {
+			return c, nil
+		}
+	}
+	for n := 2; ; n++ {
+		if c := fmt.Sprintf("%s%s%d", base, l.opts.Separator, n); !taken[strings.ToLower(c)] {
+			log.Debug("series directory taken, numbered", "name", s.Name, "path", c)
+			return c, nil
+		}
+	}
+}
 
 // seriesDir derives a directory name from a series title. It's computed once, when the series
 // is added, and stored: episode filenames are relative to it, so deriving it again later from
