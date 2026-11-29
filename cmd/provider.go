@@ -104,7 +104,16 @@ func openProviders(ctx context.Context) (*app.App, *provider.Registry, error) {
 		return nil, nil, storeError(err)
 	}
 
-	cfg := stagehand.Settings.Config(ctx)
+	registry, err := newProviderRegistry(stagehand.Settings.Config(ctx))
+	if err != nil {
+		stagehand.Close()
+		return nil, nil, err
+	}
+	return stagehand, registry, nil
+}
+
+// newProviderRegistry builds the enabled providers and the HTTP client they share.
+func newProviderRegistry(cfg config.Root) (*provider.Registry, error) {
 	opts := httpx.Options{
 		UserAgent:   userAgent(),
 		BindAddress: cfg.Misc.BindAddress,
@@ -125,20 +134,17 @@ func openProviders(ctx context.Context) (*app.App, *provider.Registry, error) {
 
 	client, err := httpx.New(opts)
 	if err != nil {
-		stagehand.Close()
-		return nil, nil, err
+		return nil, err
 	}
-
 	registry, err := provider.NewRegistry(provider.Options{
 		Enabled: cfg.Providers.Enabled,
 		Client:  client,
 		TheTVDB: provider.TheTVDBOptions{PIN: cfg.Providers.TheTVDB.PIN},
 	})
 	if err != nil {
-		stagehand.Close()
-		return nil, nil, usageErrorf("%v", err)
+		return nil, usageErrorf("%v", err)
 	}
-	return stagehand, registry, nil
+	return registry, nil
 }
 
 // userAgent identifies this program to the services it calls. Providers ask for something

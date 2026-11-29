@@ -126,7 +126,7 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 		return 0, err
 	}
 
-	em.Progress(0, 1, fmt.Sprintf("fetching %s:%s", req.Provider, req.ID))
+	em.Progress(0, 0, fmt.Sprintf("fetching %s:%s", req.Provider, req.ID))
 	fetched, err := l.fetch(ctx, req.Provider, req.ID, sub.Ordering)
 	if err != nil {
 		return 0, err
@@ -141,7 +141,7 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 	sched := tv.Schedule{Airtime: fetched.Airtime, Runtime: time.Duration(fetched.Runtime) * time.Minute}
 	counts := applyCatalogue(&refresh.Episodes, req.Catalogue, sched, l.opts.Now())
 
-	em.Progress(1, 1, "storing "+fetched.Name)
+	em.Progress(0, 0, "storing "+fetched.Name)
 	id, err := l.store.AddSeries(ctx, sub, refresh)
 	if err != nil {
 		var claimed *store.ProviderIDClaimedError
@@ -213,12 +213,8 @@ func applyCatalogue(set *tv.ReconciledSet, catalogue Catalogue, sched tv.Schedul
 // Refresh re-fetches a series and merges the result into the store.
 func (l *Library) Refresh(seriesID int64) *task.Handle {
 	return l.tasks.Start(task.KindRefresh, fmt.Sprintf("series:%d", seriesID), func(ctx context.Context, em task.Emitter) error {
-		em.Progress(0, 1, fmt.Sprintf("refreshing series %d", seriesID))
-		if err := l.refresh(ctx, seriesID); err != nil {
-			return err
-		}
-		em.Progress(1, 1, "")
-		return nil
+		em.Progress(0, 0, fmt.Sprintf("refreshing series %d", seriesID))
+		return l.refresh(ctx, seriesID)
 	})
 }
 
@@ -235,7 +231,8 @@ func (l *Library) RefreshAll() *task.Handle {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			em.Progress(int64(i), int64(len(all)), s.Name)
+			// Current counts series finished, so this reads as "i of n done, now on this one".
+			em.Progress(int64(i), int64(len(all)), "refreshing "+s.Name)
 			if err := l.refresh(ctx, s.ID); err != nil {
 				log.Warn("refresh failed", "series", s.ID, "name", s.Name, "error", err)
 				em.Log(fmt.Sprintf("%s: %v", s.Name, err))

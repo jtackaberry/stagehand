@@ -6,6 +6,7 @@ package loader
 import (
 	"net/netip"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -73,13 +74,31 @@ func stringToBool(f reflect.Type, t reflect.Type, data any) (any, error) {
 	if f.Kind() != reflect.String || t.Kind() != reflect.Bool {
 		return data, nil
 	}
-	switch strings.ToLower(strings.TrimSpace(data.(string))) {
-	case "on", "yes", "y":
-		return true, nil
-	case "off", "no", "n":
-		return false, nil
+	if b, ok := boolWord(data.(string)); ok {
+		return b, nil
 	}
 	// Anything else is left to the ordinary conversion, so "true", "1" and genuine
 	// nonsense all behave as they did.
 	return data, nil
+}
+
+// boolWord recognizes the on/off/yes/no spellings.
+func boolWord(s string) (value, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "on", "yes", "y":
+		return true, true
+	case "off", "no", "n":
+		return false, true
+	}
+	return false, false
+}
+
+// ParseBool reads a boolean the way configuration does: on, off, yes and no as well as
+// everything strconv.ParseBool accepts. Anything taking a boolean from a person should use it,
+// so a spelling that works in a config file also works on the command line.
+func ParseBool(s string) (bool, error) {
+	if b, ok := boolWord(s); ok {
+		return b, nil
+	}
+	return strconv.ParseBool(strings.TrimSpace(s))
 }
