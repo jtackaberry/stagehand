@@ -365,7 +365,7 @@ func TestEpisodePaginationIsFollowed(t *testing.T) {
 		t.Errorf("second episode = %+v, want episode 2 with its absolute number", series.Episodes[1])
 	}
 	if series.Episodes[0].AirsAt != nil {
-		t.Error("AirsAt was set, but this provider publishes a date and no time")
+		t.Error("AirsAt was set, but the series has no air time to set it from")
 	}
 }
 

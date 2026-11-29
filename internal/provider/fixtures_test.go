@@ -160,6 +160,14 @@ func TestTheTVDBAgainstCapturedResponses(t *testing.T) {
 		if specials == 0 {
 			t.Error("no season 0 episode survived, but the captured page contains one")
 		}
+		// An HBO series, so 21:00 is US Eastern, which on 2011-04-17 was daylight time.
+		for _, episode := range series.Episodes {
+			if episode.Airdate == "2011-04-17" {
+				if episode.AirsAt == nil || !episode.AirsAt.Equal(time.Date(2011, 4, 18, 1, 0, 0, 0, time.UTC)) {
+					t.Errorf("s01e01 airs at %v, want 21:00 EDT", episode.AirsAt)
+				}
+			}
+		}
 	})
 
 	t.Run("orderings", func(t *testing.T) {

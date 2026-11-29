@@ -92,6 +92,10 @@ type tvdbSeriesExtended struct {
 	Genres            []tvdbGenre      `json:"genres"`
 	RemoteIDs         []tvdbRemoteID   `json:"remoteIds"`
 	SeasonTypes       []tvdbSeasonType `json:"seasonTypes"`
+	// Where the series airs, which is what its air times are relative to. See theTVDBZone.
+	OriginalCountry string       `json:"originalCountry"`
+	Country         string       `json:"country"`
+	OriginalNetwork *tvdbCompany `json:"originalNetwork"`
 }
 
 // tvdbStatus is where a series is in its life, as TheTVDB words it.
@@ -425,6 +429,15 @@ func (t *TheTVDB) Series(ctx context.Context, id, ordering string) (*Series, err
 	if err != nil {
 		return nil, err
 	}
+	// TheTVDB gives episodes a date and the series a time, both in the series' local zone, so
+	// the exact moment is assembled here, where that zone is known.
+	if series.Airtime != "" {
+		loc := theTVDBZone(record)
+		for i := range series.Episodes {
+			series.Episodes[i].AirsAt = theTVDBAirsAt(series.Episodes[i].Airdate, series.Airtime, loc)
+		}
+		log.Debug("thetvdb air times resolved", "id", id, "zone", loc.String())
+	}
 	log.Debug("thetvdb series fetched", "id", id, "name", series.Name, "episodes", len(series.Episodes))
 	return series, nil
 }
@@ -467,9 +480,7 @@ func (t *TheTVDB) episodes(ctx context.Context, id, ordering string) ([]Episode,
 				Name:           episode.Name,
 				Overview:       episode.Overview,
 				Airdate:        episode.Aired,
-				// TheTVDB publishes a date and no time, so the moment is left unset and the
-				// series-level airtime is what fills it in later.
-				AirsAt: nil,
+				// Filled in by Series, which knows the series' air time and zone.
 			})
 		}
 

@@ -63,6 +63,12 @@
         "type": "absolute",
         "alternateName": null
       }
-    ]
+    ],
+    "originalCountry": "usa",
+    "country": null,
+    "originalNetwork": {
+      "name": "HBO",
+      "country": "usa"
+    }
   }
 }

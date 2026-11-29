@@ -18,7 +18,9 @@ exist so the client code can be tested against real-world data.
 | `tvmaze/updates.json` | `GET /updates/shows?since=day` |
 | `tvmaze/lookup.json` | `GET /lookup/shows?thetvdb=121361` |
 
-All were captured on 2026-09-07.
+All were captured on 2026-09-07, except the `originalCountry`, `country` and `originalNetwork`
+fields of `thetvdb/series_extended.json`, which were added from a capture of the same request on
+2026-11-29 when the client started reading them.
 
 There is no login fixture, since a real login response contains a working credential, so
 tests set a token directly instead.
