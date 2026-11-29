@@ -1,0 +1,307 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+
+	"go.urandom.ca/stagehand/internal/store"
+	"go.urandom.ca/stagehand/internal/tv"
+)
+
+// episodeColumns is what every episode read selects, in the order scanEpisode expects.
+const episodeColumns = `id, series_id, season, episode, absolute_number, name, overview, airdate,
+	airstamp, status, filename, conflicted, orphaned`
+
+// loadExisting reads a series' episodes as the merge planner needs them.
+func loadExisting(ctx context.Context, tx *sql.Tx, seriesID int64) ([]tv.ExistingEpisode, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT e.id, e.season, e.episode, e.status, e.filename, e.orphaned,
+			EXISTS (SELECT 1 FROM episode_candidates c WHERE c.episode_id = e.id AND c.disposition != 'pending')
+		FROM episodes e WHERE e.series_id = ? ORDER BY e.id`, seriesID)
+	if err != nil {
+		return nil, fmt.Errorf("reading episodes of series %d: %w", seriesID, err)
+	}
+	defer rows.Close()
+
+	var existing []tv.ExistingEpisode
+	index := map[int64]int{}
+	for rows.Next() {
+		var e tv.ExistingEpisode
+		var filename sql.NullString
+		var status int
+		if err := rows.Scan(&e.ID, &e.Season, &e.Episode.Episode, &status, &filename, &e.Orphaned, &e.HasCandidateState); err != nil {
+			return nil, fmt.Errorf("reading episodes of series %d: %w", seriesID, err)
+		}
+		e.SeriesID, e.Status, e.Filename = seriesID, tv.Status(status), filename.String
+		e.Providers = map[string]string{}
+		index[e.ID] = len(existing)
+		existing = append(existing, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading episodes of series %d: %w", seriesID, err)
+	}
+
+	prows, err := tx.QueryContext(ctx, `
+		SELECT p.episode_id, p.provider, p.provider_id FROM episode_providers p
+		JOIN episodes e ON e.id = p.episode_id WHERE e.series_id = ?`, seriesID)
+	if err != nil {
+		return nil, fmt.Errorf("reading episode providers of series %d: %w", seriesID, err)
+	}
+	defer prows.Close()
+	for prows.Next() {
+		var id int64
+		var provider, providerID string
+		if err := prows.Scan(&id, &provider, &providerID); err != nil {
+			return nil, fmt.Errorf("reading episode providers of series %d: %w", seriesID, err)
+		}
+		existing[index[id]].Providers[provider] = providerID
+	}
+	if err := prows.Err(); err != nil {
+		return nil, fmt.Errorf("reading episode providers of series %d: %w", seriesID, err)
+	}
+	return existing, nil
+}
+
+// applyPlan writes a merge plan. The order is forced by the unique index on live slots:
+//
+//  1. Orphans and deletions first, which takes them out of the slot namespace.
+//  2. Updates whose slot is unchanged.
+//  3. Updates that move, parked in a slot that can't collide, then put in their final slot.
+//     There are no deferred constraints in SQLite, so two episodes swapping slots would
+//     otherwise fail on the first statement. A row coming back from orphanhood counts as
+//     moving even at the same code, because clearing its flag could collide with a live row
+//     that hasn't moved out yet.
+//  4. Inserts last, once every slot they might need has been vacated.
+func applyPlan(ctx context.Context, tx *sql.Tx, seriesID int64, plan tv.EpisodePlan, participating []string) error {
+	for _, id := range plan.Orphan {
+		if _, err := tx.ExecContext(ctx, `UPDATE episodes SET orphaned = 1 WHERE id = ?`, id); err != nil {
+			return fmt.Errorf("orphaning episode %d: %w", id, err)
+		}
+	}
+	for _, id := range plan.Delete {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM episodes WHERE id = ?`, id); err != nil {
+			return fmt.Errorf("deleting episode %d: %w", id, err)
+		}
+	}
+
+	var moving []tv.EpisodeUpdate
+	for _, u := range plan.Update {
+		if u.Renumbered() || u.WasOrphaned {
+			moving = append(moving, u)
+			continue
+		}
+		if err := updateEpisode(ctx, tx, u); err != nil {
+			return err
+		}
+	}
+	for _, u := range moving {
+		// Negative seasons never occur in real data, and the row id makes each parked slot
+		// unique.
+		if _, err := tx.ExecContext(ctx, `UPDATE episodes SET season = -1000 - id, orphaned = 0 WHERE id = ?`, u.ID); err != nil {
+			return fmt.Errorf("parking episode %d: %w", u.ID, err)
+		}
+	}
+	for _, u := range moving {
+		if err := updateEpisode(ctx, tx, u); err != nil {
+			return err
+		}
+	}
+
+	written := map[[2]string]int64{}
+	for _, u := range plan.Update {
+		if err := writeEpisodeProviders(ctx, tx, u.ID, u.Members, participating, written); err != nil {
+			return err
+		}
+	}
+	for _, in := range plan.Insert {
+		e := in.Episode
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO episodes (series_id, season, episode, absolute_number, name, overview, airdate, airstamp, status)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			seriesID, e.Season, e.Episode, nullInt(e.AbsoluteNumber), nullString(e.Name), nullString(e.Overview),
+			nullString(e.Airdate), airstamp(e.AirsAt), int(e.Status))
+		if err != nil {
+			return fmt.Errorf("inserting episode %s: %w", e.Code(), err)
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return fmt.Errorf("inserting episode %s: %w", e.Code(), err)
+		}
+		if err := writeEpisodeProviders(ctx, tx, id, in.Members, participating, written); err != nil {
+			return err
+		}
+	}
+
+	// A row that lost its episode to another in a convergence still carries the provider ids
+	// that now belong to the survivor. Left in place, the next refresh would find both rows by
+	// id and converge them again, and a later change in their ranking could hand the episode
+	// back to the loser. Clearing every other row in the series, not just this refresh's
+	// orphans, also covers a loser that was already orphaned.
+	for ref, owner := range written {
+		_, err := tx.ExecContext(ctx, `
+			DELETE FROM episode_providers
+			WHERE provider = ? AND provider_id = ? AND episode_id != ?
+				AND episode_id IN (SELECT id FROM episodes WHERE series_id = ?)`,
+			ref[0], ref[1], owner, seriesID)
+		if err != nil {
+			return fmt.Errorf("clearing stale %s:%s from series %d: %w", ref[0], ref[1], seriesID, err)
+		}
+	}
+	return nil
+}
+
+func updateEpisode(ctx context.Context, tx *sql.Tx, u tv.EpisodeUpdate) error {
+	e := u.Episode
+	_, err := tx.ExecContext(ctx, `
+		UPDATE episodes SET season = ?, episode = ?, absolute_number = ?, name = ?, overview = ?,
+			airdate = ?, airstamp = ?, orphaned = 0
+		WHERE id = ?`,
+		e.Season, e.Episode, nullInt(e.AbsoluteNumber), nullString(e.Name), nullString(e.Overview),
+		nullString(e.Airdate), airstamp(e.AirsAt), u.ID)
+	if err != nil {
+		return fmt.Errorf("updating episode %d to %s: %w", u.ID, e.Code(), err)
+	}
+	return nil
+}
+
+// writeEpisodeProviders replaces what the participating providers said about an episode,
+// leaving any other provider's record alone, and notes which episode each provider id went to.
+func writeEpisodeProviders(ctx context.Context, tx *sql.Tx, episodeID int64, members []tv.ProviderEpisode,
+	participating []string, written map[[2]string]int64) error {
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(participating)), ",")
+	args := []any{episodeID}
+	for _, p := range participating {
+		args = append(args, p)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM episode_providers WHERE episode_id = ? AND provider IN (`+placeholders+`)`, args...); err != nil {
+		return fmt.Errorf("clearing providers of episode %d: %w", episodeID, err)
+	}
+	for _, m := range members {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO episode_providers (episode_id, provider, provider_id, season, episode, absolute_number, name, airdate)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			episodeID, m.Provider, m.ProviderID, m.Season, m.Episode, nullInt(m.AbsoluteNumber), nullString(m.Name),
+			nullString(m.Airdate))
+		if err != nil {
+			return fmt.Errorf("recording %s:%s for episode %d: %w", m.Provider, m.ProviderID, episodeID, err)
+		}
+		written[[2]string{m.Provider, m.ProviderID}] = episodeID
+	}
+	return nil
+}
+
+// Episode returns one episode.
+func (s *Store) Episode(ctx context.Context, episodeID int64) (*tv.Episode, error) {
+	list, err := s.queryEpisodes(ctx, `WHERE id = ?`, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, fmt.Errorf("episode %d: %w", episodeID, store.ErrNotFound)
+	}
+	return list[0], nil
+}
+
+// ListEpisodes returns the episodes matching f, in series and slot order. An orphan sorts
+// after the live episode sharing its code.
+func (s *Store) ListEpisodes(ctx context.Context, f store.EpisodeFilter) ([]*tv.Episode, error) {
+	var where []string
+	var args []any
+	if f.SeriesID != nil {
+		where, args = append(where, "series_id = ?"), append(args, *f.SeriesID)
+	}
+	if f.Season != nil {
+		where, args = append(where, "season = ?"), append(args, *f.Season)
+	}
+	if len(f.Statuses) > 0 {
+		where = append(where, "status IN ("+strings.TrimSuffix(strings.Repeat("?,", len(f.Statuses)), ",")+")")
+		for _, st := range f.Statuses {
+			args = append(args, int(st))
+		}
+	}
+	if f.HasAirdate {
+		where = append(where, "airdate IS NOT NULL")
+	}
+	if f.Wanted {
+		where, args = append(where, "status IN (?, ?)"), append(args, int(tv.StatusNeed), int(tv.StatusNeedForced))
+	}
+	if f.Conflicted {
+		where = append(where, "conflicted = 1")
+	}
+	if f.Orphaned != nil {
+		where, args = append(where, "orphaned = ?"), append(args, *f.Orphaned)
+	}
+	clause := ""
+	if len(where) > 0 {
+		clause = "WHERE " + strings.Join(where, " AND ")
+	}
+	return s.queryEpisodes(ctx, clause+" ORDER BY series_id, season, episode, orphaned, id", args...)
+}
+
+func (s *Store) queryEpisodes(ctx context.Context, clause string, args ...any) ([]*tv.Episode, error) {
+	rows, err := s.reader.QueryContext(ctx, `SELECT `+episodeColumns+` FROM episodes `+clause, args...)
+	if err != nil {
+		return nil, fmt.Errorf("reading episodes: %w", err)
+	}
+	defer rows.Close()
+	var list []*tv.Episode
+	for rows.Next() {
+		var (
+			e                                     tv.Episode
+			absolute                              sql.NullInt64
+			name, overview, airdate, stamp, fname sql.NullString
+			status                                int
+		)
+		if err := rows.Scan(&e.ID, &e.SeriesID, &e.Season, &e.Episode, &absolute, &name, &overview, &airdate,
+			&stamp, &status, &fname, &e.Conflicted, &e.Orphaned); err != nil {
+			return nil, fmt.Errorf("reading episodes: %w", err)
+		}
+		e.AbsoluteNumber, e.Status = int(absolute.Int64), tv.Status(status)
+		e.Name, e.Overview, e.Airdate, e.Filename = name.String, overview.String, airdate.String, fname.String
+		if stamp.Valid {
+			t, err := time.Parse(time.RFC3339, stamp.String)
+			if err != nil {
+				return nil, fmt.Errorf("episode %d: airstamp: %w", e.ID, err)
+			}
+			e.AirsAt = &t
+		}
+		list = append(list, &e)
+	}
+	return list, rows.Err()
+}
+
+// SetEpisodeStatus sets the status of several episodes, all or none.
+//
+// A changed status also clears the failure notification marker, so an episode wanted again
+// after being given up on can be reported again if it fails again.
+func (s *Store) SetEpisodeStatus(ctx context.Context, episodeIDs []int64, status tv.Status) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		for _, id := range episodeIDs {
+			res, err := tx.ExecContext(ctx, `
+				UPDATE episodes SET
+					notified_failed_at = CASE WHEN status = ? THEN notified_failed_at END,
+					status = ?
+				WHERE id = ?`, int(status), int(status), id)
+			if err != nil {
+				return fmt.Errorf("setting status of episode %d: %w", id, err)
+			}
+			if err := requireRow(res, "episode", id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// airstamp keeps the provider's original offset, which is the information the column exists
+// to carry.
+func airstamp(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return t.Format(time.RFC3339)
+}

@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"go.urandom.ca/stagehand/internal/tv"
 )
 
 var (
@@ -32,7 +34,42 @@ var (
 
 	// ErrUnsupportedBackend means database.type names a backend this build can't open.
 	ErrUnsupportedBackend = errors.New("unsupported database backend")
+
+	// ErrNotFound means the series or episode asked for doesn't exist.
+	ErrNotFound = errors.New("not found")
+
+	// ErrProviderIDClaimed means a provider id already belongs to a different series. Errors
+	// wrapping this one name that series, see ProviderIDClaimedError.
+	ErrProviderIDClaimed = errors.New("provider id already belongs to another series")
+
+	// ErrProviderRepointed means a refresh gave a series a different id for a provider it
+	// already has one for. The recorded id is the identity of record, and moving it would
+	// quietly associate the subscription with a different show.
+	ErrProviderRepointed = errors.New("refusing to change a series' provider id")
+
+	// ErrPreferredMissing means a refresh didn't include the series' preferred provider.
+	// Episode numbering comes from that provider, so without it every episode would look
+	// unlisted and be orphaned or deleted.
+	ErrPreferredMissing = errors.New("refresh does not include the preferred provider")
 )
+
+// ProviderIDClaimedError names the series that already owns a provider id.
+//
+// Failing on this rather than skipping it is deliberate. Two series sharing a provider id would
+// merge their episode lists on later refreshes, and by the time anyone noticed there'd be no
+// record of when it started.
+type ProviderIDClaimedError struct {
+	Provider   string
+	ProviderID string
+	SeriesID   int64
+	SeriesName string
+}
+
+func (e *ProviderIDClaimedError) Error() string {
+	return fmt.Sprintf("%s:%s already belongs to series %d (%s)", e.Provider, e.ProviderID, e.SeriesID, e.SeriesName)
+}
+
+func (e *ProviderIDClaimedError) Unwrap() error { return ErrProviderIDClaimed }
 
 // LockedError reports which process holds the lock, so the message can name it rather than
 // leaving the user to work it out.
@@ -72,6 +109,51 @@ type Store interface {
 
 	// Close releases connections and any lock held.
 	Close() error
+
+	// AddSeries subscribes to a series and applies its first refresh, in one transaction so
+	// that a subscription never exists without its content.
+	AddSeries(ctx context.Context, sub tv.Subscription, r tv.SeriesRefresh) (int64, error)
+
+	// ApplyRefresh writes everything a metadata refresh produced for a series, atomically.
+	// The preferred provider is read inside the transaction, never passed in, because it
+	// decides episode numbering and a stale copy would renumber the series wrongly.
+	//
+	// The returned plan describes what was written. It's the zero value on error, since a
+	// plan from a rolled-back refresh describes work that never happened.
+	ApplyRefresh(ctx context.Context, seriesID int64, r tv.SeriesRefresh) (tv.EpisodePlan, error)
+
+	// UpdateSubscription replaces a series' subscription settings, leaving its content alone.
+	UpdateSubscription(ctx context.Context, seriesID int64, sub tv.Subscription) error
+
+	// RemoveSeries deletes a series and everything belonging to it. Files on disk are not
+	// the store's business.
+	RemoveSeries(ctx context.Context, seriesID int64) error
+
+	Series(ctx context.Context, seriesID int64) (*tv.Series, error)
+	SeriesByProviderID(ctx context.Context, provider, providerID string) (*tv.Series, error)
+	ListSeries(ctx context.Context) ([]*tv.Series, error)
+
+	Episode(ctx context.Context, episodeID int64) (*tv.Episode, error)
+	ListEpisodes(ctx context.Context, f EpisodeFilter) ([]*tv.Episode, error)
+
+	// SetEpisodeStatus sets the status of several episodes at once. If any id doesn't exist,
+	// none are changed.
+	SetEpisodeStatus(ctx context.Context, episodeIDs []int64, status tv.Status) error
+}
+
+// EpisodeFilter narrows ListEpisodes. Every field set must match, and the zero value
+// matches everything.
+type EpisodeFilter struct {
+	SeriesID *int64
+	Season   *int
+	Statuses []tv.Status
+	// HasAirdate keeps only episodes whose air date is known.
+	HasAirdate bool
+	// Wanted keeps only episodes whose status says to search for them.
+	Wanted bool
+	// Conflicted keeps only episodes reconciliation flagged.
+	Conflicted bool
+	Orphaned   *bool
 }
 
 // Backupper is implemented by backends that can snapshot themselves. It's a separate

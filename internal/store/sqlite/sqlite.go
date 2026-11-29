@@ -224,7 +224,11 @@ func (s *Store) claim(ctx context.Context) error {
 }
 
 func (s *Store) openPools() error {
-	writer, err := sql.Open("sqlite", dsn(s.path))
+	// Write transactions take the write lock at BEGIN. A deferred transaction that reads first
+	// starts as a reader and upgrades on its first write, and if another process wrote in
+	// between, the upgrade fails with SQLITE_BUSY_SNAPSHOT, which busy_timeout doesn't retry.
+	// The CLI writes alongside the daemon, so that's a real case rather than a theoretical one.
+	writer, err := sql.Open("sqlite", dsn(s.path)+"&_txlock=immediate")
 	if err != nil {
 		return fmt.Errorf("opening database for writing: %w", err)
 	}

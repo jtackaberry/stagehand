@@ -24,9 +24,12 @@ import (
 	"go.urandom.ca/stagehand/internal/store/sqlite"
 )
 
+// backendFunc opens a fresh store of one backend.
+type backendFunc = func(t *testing.T, opts store.OpenOptions) (store.Store, error)
+
 // backends lists every implementation the contract applies to. A second entry here is all a
 // new backend should need to be held to the same promises.
-var backends = map[string]func(t *testing.T, opts store.OpenOptions) (store.Store, error){
+var backends = map[string]backendFunc{
 	"sqlite": func(t *testing.T, opts store.OpenOptions) (store.Store, error) {
 		return sqlite.Open(sqlite.Options{
 			Path:        filepath.Join(t.TempDir(), "tv.db"),
@@ -36,7 +39,7 @@ var backends = map[string]func(t *testing.T, opts store.OpenOptions) (store.Stor
 }
 
 // open creates a migrated store and closes it when the test ends.
-func open(t *testing.T, name string, new func(t *testing.T, opts store.OpenOptions) (store.Store, error)) store.Store {
+func open(t *testing.T, name string, new backendFunc) store.Store {
 	t.Helper()
 	st, err := new(t, store.OpenOptions{Migrate: true})
 	if err != nil {
@@ -54,11 +57,15 @@ func TestContract(t *testing.T) {
 			t.Run("settings", func(t *testing.T) { testSettings(t, name, new) })
 			t.Run("status", func(t *testing.T) { testStatus(t, name, new) })
 			t.Run("close", func(t *testing.T) { testClose(t, name, new) })
+			t.Run("series refresh", func(t *testing.T) { testSeriesRefresh(t, name, new) })
+			t.Run("refresh refusals", func(t *testing.T) { testRefreshRefusals(t, name, new) })
+			t.Run("provider repoint refused", func(t *testing.T) { testProviderRepointRefused(t, name, new) })
+			t.Run("converged orphan releases ids", func(t *testing.T) { testConvergedOrphanReleasesIDs(t, name, new) })
 		})
 	}
 }
 
-func testSettings(t *testing.T, name string, new func(t *testing.T, opts store.OpenOptions) (store.Store, error)) {
+func testSettings(t *testing.T, name string, new backendFunc) {
 	st := open(t, name, new)
 	ctx := context.Background()
 
@@ -116,7 +123,7 @@ func testSettings(t *testing.T, name string, new func(t *testing.T, opts store.O
 	}
 }
 
-func testStatus(t *testing.T, name string, new func(t *testing.T, opts store.OpenOptions) (store.Store, error)) {
+func testStatus(t *testing.T, name string, new backendFunc) {
 	st := open(t, name, new)
 	ctx := context.Background()
 
@@ -167,7 +174,7 @@ func testStatus(t *testing.T, name string, new func(t *testing.T, opts store.Ope
 	}
 }
 
-func testClose(t *testing.T, name string, new func(t *testing.T, opts store.OpenOptions) (store.Store, error)) {
+func testClose(t *testing.T, name string, new backendFunc) {
 	st, err := new(t, store.OpenOptions{Migrate: true})
 	if err != nil {
 		t.Fatalf("Open: %v", err)

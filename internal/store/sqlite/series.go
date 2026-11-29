@@ -1,0 +1,372 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/store"
+	"go.urandom.ca/stagehand/internal/tv"
+)
+
+// seriesColumns is what every series read selects, in the order scanSeries expects.
+const seriesColumns = `id, preferred, ordering, quality, path, flat, paused, upgrade, identifier,
+	search_string, language, warn_conflicts, name, overview, status, started, runtime, airtime,
+	imdb_id, genres, poster_url, banner_url, conflict_ratio, conflict_acked, added_at, refreshed_at`
+
+// AddSeries subscribes to a series and applies its first refresh in one transaction.
+func (s *Store) AddSeries(ctx context.Context, sub tv.Subscription, r tv.SeriesRefresh) (int64, error) {
+	var id int64
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := checkPreferred(sub.Preferred, r); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO series (preferred, ordering, quality, path, flat, paused, upgrade, identifier,
+				search_string, language, warn_conflicts, name, added_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`,
+			sub.Preferred, nullString(sub.Ordering), string(sub.Quality), sub.Path, sub.Flat, sub.Paused,
+			sub.Upgrade, string(sub.Identifier), nullString(sub.SearchString), nullString(sub.Language),
+			sub.WarnConflicts, formatTime(time.Now()))
+		if err != nil {
+			return fmt.Errorf("inserting series: %w", err)
+		}
+		if id, err = res.LastInsertId(); err != nil {
+			return fmt.Errorf("inserting series: %w", err)
+		}
+		_, err = applyRefresh(ctx, tx, id, sub.Preferred, r)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	log.Debug("series added", "id", id, "preferred", sub.Preferred, "path", sub.Path)
+	return id, nil
+}
+
+// ApplyRefresh writes a refresh atomically, reading the preferred provider inside the
+// transaction so a concurrent change of provider can't be raced.
+func (s *Store) ApplyRefresh(ctx context.Context, seriesID int64, r tv.SeriesRefresh) (tv.EpisodePlan, error) {
+	var plan tv.EpisodePlan
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var preferred string
+		err := tx.QueryRowContext(ctx, `SELECT preferred FROM series WHERE id = ?`, seriesID).Scan(&preferred)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("series %d: %w", seriesID, store.ErrNotFound)
+		}
+		if err != nil {
+			return fmt.Errorf("reading series %d: %w", seriesID, err)
+		}
+		if err := checkPreferred(preferred, r); err != nil {
+			return err
+		}
+		plan, err = applyRefresh(ctx, tx, seriesID, preferred, r)
+		return err
+	})
+	if err != nil {
+		return tv.EpisodePlan{}, err
+	}
+	return plan, nil
+}
+
+func checkPreferred(preferred string, r tv.SeriesRefresh) error {
+	if !slices.ContainsFunc(r.Sources, func(src tv.SeriesSource) bool { return src.Provider == preferred }) {
+		return fmt.Errorf("%w: %s", store.ErrPreferredMissing, preferred)
+	}
+	return nil
+}
+
+// applyRefresh is the body shared by AddSeries and ApplyRefresh. Every write is scoped to the
+// providers in the refresh: one that's absent may simply have failed this time, and that
+// doesn't mean we've stopped knowing its id or what it said about each episode.
+func applyRefresh(ctx context.Context, tx *sql.Tx, seriesID int64, preferred string, r tv.SeriesRefresh) (tv.EpisodePlan, error) {
+	order := make([]string, len(r.Sources))
+	for i, src := range r.Sources {
+		order[i] = src.Provider
+	}
+
+	if err := writeSeriesProviders(ctx, tx, seriesID, r.Sources); err != nil {
+		return tv.EpisodePlan{}, err
+	}
+
+	info := tv.MergeSeriesInfo(r.Sources, preferred, order)
+	genres, err := json.Marshal(info.Genres)
+	if err != nil {
+		return tv.EpisodePlan{}, err
+	}
+	// Path is deliberately absent. It was fixed when the series was added, and a provider
+	// renaming the series must not relocate it.
+	_, err = tx.ExecContext(ctx, `
+		UPDATE series SET name = ?, overview = ?, status = ?, started = ?, runtime = ?, airtime = ?,
+			imdb_id = ?, genres = ?, poster_url = ?, banner_url = ?, refreshed_at = ?
+		WHERE id = ?`,
+		info.Name, nullString(info.Overview), int(info.Status), nullString(info.Started), nullInt(info.Runtime),
+		nullString(info.Airtime), nullString(info.IMDBID), string(genres), nullString(info.Poster),
+		nullString(info.Banner), formatTime(time.Now()), seriesID)
+	if err != nil {
+		return tv.EpisodePlan{}, fmt.Errorf("updating series %d: %w", seriesID, err)
+	}
+
+	existing, err := loadExisting(ctx, tx, seriesID)
+	if err != nil {
+		return tv.EpisodePlan{}, err
+	}
+	plan := tv.PlanEpisodeMerge(existing, r.Episodes, preferred, order)
+	if err := applyPlan(ctx, tx, seriesID, plan, order); err != nil {
+		return tv.EpisodePlan{}, err
+	}
+	return plan, nil
+}
+
+// writeSeriesProviders records each provider's id for the series and replaces the
+// cross-references it published.
+//
+// The provider id is checked rather than left to the unique constraint, so the error can name
+// the series that owns it. And an id that differs from the one already recorded for the same
+// provider is refused, because the recorded one is the identity of record: refreshes only add
+// to it.
+func writeSeriesProviders(ctx context.Context, tx *sql.Tx, seriesID int64, sources []tv.SeriesSource) error {
+	for _, src := range sources {
+		var ownerID int64
+		var ownerName string
+		err := tx.QueryRowContext(ctx, `
+			SELECT s.id, s.name FROM series_providers p JOIN series s ON s.id = p.series_id
+			WHERE p.provider = ? AND p.provider_id = ? AND p.series_id != ?`,
+			src.Provider, src.ID, seriesID).Scan(&ownerID, &ownerName)
+		switch {
+		case err == nil:
+			return &store.ProviderIDClaimedError{Provider: src.Provider, ProviderID: src.ID, SeriesID: ownerID, SeriesName: ownerName}
+		case !errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("checking %s:%s: %w", src.Provider, src.ID, err)
+		}
+
+		var current string
+		err = tx.QueryRowContext(ctx, `SELECT provider_id FROM series_providers WHERE series_id = ? AND provider = ?`,
+			seriesID, src.Provider).Scan(&current)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			if _, err := tx.ExecContext(ctx, `INSERT INTO series_providers (series_id, provider, provider_id) VALUES (?, ?, ?)`,
+				seriesID, src.Provider, src.ID); err != nil {
+				return fmt.Errorf("recording %s:%s: %w", src.Provider, src.ID, err)
+			}
+		case err != nil:
+			return fmt.Errorf("reading %s id for series %d: %w", src.Provider, seriesID, err)
+		case current != src.ID:
+			return fmt.Errorf("%w: series %d is %s:%s, not %s", store.ErrProviderRepointed, seriesID, src.Provider, current, src.ID)
+		}
+
+		if _, err := tx.ExecContext(ctx, `DELETE FROM series_refs WHERE series_id = ? AND provider = ?`, seriesID, src.Provider); err != nil {
+			return fmt.Errorf("clearing %s refs: %w", src.Provider, err)
+		}
+		for kind, value := range src.Refs {
+			if value == "" {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO series_refs (series_id, provider, kind, value) VALUES (?, ?, ?, ?)`,
+				seriesID, src.Provider, string(kind), value); err != nil {
+				return fmt.Errorf("recording %s ref %s: %w", src.Provider, kind, err)
+			}
+		}
+	}
+	return nil
+}
+
+// UpdateSubscription replaces a series' subscription settings.
+func (s *Store) UpdateSubscription(ctx context.Context, seriesID int64, sub tv.Subscription) error {
+	res, err := s.writer.ExecContext(ctx, `
+		UPDATE series SET preferred = ?, ordering = ?, quality = ?, path = ?, flat = ?, paused = ?,
+			upgrade = ?, identifier = ?, search_string = ?, language = ?, warn_conflicts = ?
+		WHERE id = ?`,
+		sub.Preferred, nullString(sub.Ordering), string(sub.Quality), sub.Path, sub.Flat, sub.Paused,
+		sub.Upgrade, string(sub.Identifier), nullString(sub.SearchString), nullString(sub.Language),
+		sub.WarnConflicts, seriesID)
+	if err != nil {
+		return fmt.Errorf("updating series %d: %w", seriesID, err)
+	}
+	return requireRow(res, "series", seriesID)
+}
+
+// RemoveSeries deletes a series. Everything hanging off it goes by cascade.
+func (s *Store) RemoveSeries(ctx context.Context, seriesID int64) error {
+	res, err := s.writer.ExecContext(ctx, `DELETE FROM series WHERE id = ?`, seriesID)
+	if err != nil {
+		return fmt.Errorf("removing series %d: %w", seriesID, err)
+	}
+	return requireRow(res, "series", seriesID)
+}
+
+// Series returns one series.
+func (s *Store) Series(ctx context.Context, seriesID int64) (*tv.Series, error) {
+	list, err := s.querySeries(ctx, `WHERE id = ?`, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, fmt.Errorf("series %d: %w", seriesID, store.ErrNotFound)
+	}
+	return list[0], nil
+}
+
+// SeriesByProviderID finds the series a provider id belongs to.
+func (s *Store) SeriesByProviderID(ctx context.Context, provider, providerID string) (*tv.Series, error) {
+	list, err := s.querySeries(ctx,
+		`WHERE id = (SELECT series_id FROM series_providers WHERE provider = ? AND provider_id = ?)`, provider, providerID)
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, fmt.Errorf("series %s:%s: %w", provider, providerID, store.ErrNotFound)
+	}
+	return list[0], nil
+}
+
+// ListSeries returns every series, by name.
+func (s *Store) ListSeries(ctx context.Context) ([]*tv.Series, error) {
+	return s.querySeries(ctx, `ORDER BY name COLLATE NOCASE, id`)
+}
+
+// querySeries reads series rows and their provider ids. Two queries rather than a join,
+// because a join would repeat every series column once per provider.
+func (s *Store) querySeries(ctx context.Context, where string, args ...any) ([]*tv.Series, error) {
+	rows, err := s.reader.QueryContext(ctx, `SELECT `+seriesColumns+` FROM series `+where, args...)
+	if err != nil {
+		return nil, fmt.Errorf("reading series: %w", err)
+	}
+	defer rows.Close()
+
+	var list []*tv.Series
+	byID := map[int64]*tv.Series{}
+	for rows.Next() {
+		sr, err := scanSeries(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, sr)
+		byID[sr.ID] = sr
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading series: %w", err)
+	}
+	if len(list) == 0 {
+		return nil, nil
+	}
+
+	ids := make([]any, 0, len(list))
+	for _, sr := range list {
+		ids = append(ids, sr.ID)
+	}
+	prows, err := s.reader.QueryContext(ctx, `SELECT series_id, provider, provider_id FROM series_providers
+		WHERE series_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, ids...)
+	if err != nil {
+		return nil, fmt.Errorf("reading series providers: %w", err)
+	}
+	defer prows.Close()
+	for prows.Next() {
+		var id int64
+		var provider, providerID string
+		if err := prows.Scan(&id, &provider, &providerID); err != nil {
+			return nil, fmt.Errorf("reading series providers: %w", err)
+		}
+		if sr := byID[id]; sr != nil {
+			sr.Providers[provider] = providerID
+		}
+	}
+	return list, prows.Err()
+}
+
+func scanSeries(rows *sql.Rows) (*tv.Series, error) {
+	var (
+		sr                                               tv.Series
+		ordering, search, language, overview, started    sql.NullString
+		airtime, imdb, genres, poster, banner, refreshed sql.NullString
+		quality, identifier, added                       string
+		runtime                                          sql.NullInt64
+		status                                           int
+	)
+	err := rows.Scan(&sr.ID, &sr.Preferred, &ordering, &quality, &sr.Path, &sr.Flat, &sr.Paused, &sr.Upgrade,
+		&identifier, &search, &language, &sr.WarnConflicts, &sr.Name, &overview, &status, &started, &runtime,
+		&airtime, &imdb, &genres, &poster, &banner, &sr.ConflictRatio, &sr.ConflictAcked, &added, &refreshed)
+	if err != nil {
+		return nil, fmt.Errorf("reading series: %w", err)
+	}
+	sr.Ordering, sr.SearchString, sr.Language = ordering.String, search.String, language.String
+	sr.Quality, sr.Identifier = tv.Quality(quality), tv.Identifier(identifier)
+	sr.Overview, sr.Started, sr.Airtime, sr.IMDBID = overview.String, started.String, airtime.String, imdb.String
+	sr.Poster, sr.Banner = poster.String, banner.String
+	sr.Status, sr.Runtime = tv.SeriesStatus(status), int(runtime.Int64)
+	if genres.Valid && genres.String != "" {
+		if err := json.Unmarshal([]byte(genres.String), &sr.Genres); err != nil {
+			return nil, fmt.Errorf("series %d: genres: %w", sr.ID, err)
+		}
+	}
+	if sr.AddedAt, err = parseTime(added); err != nil {
+		return nil, fmt.Errorf("series %d: added_at: %w", sr.ID, err)
+	}
+	if refreshed.Valid {
+		t, err := parseTime(refreshed.String)
+		if err != nil {
+			return nil, fmt.Errorf("series %d: refreshed_at: %w", sr.ID, err)
+		}
+		sr.RefreshedAt = &t
+	}
+	sr.Providers = map[string]string{}
+	return &sr, nil
+}
+
+// inTx runs fn in a write transaction, committing if it returns nil.
+func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("beginning transaction: %w", err)
+	}
+	// Deferred rather than called on the error path, so a panic in fn still releases the
+	// transaction. It holds the only writer connection, and leaking it would block every write
+	// after it. Rolling back after a commit does nothing.
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing: %w", err)
+	}
+	return nil
+}
+
+func requireRow(res sql.Result, what string, id int64) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("%s %d: %w", what, id, store.ErrNotFound)
+	}
+	return nil
+}
+
+// Timestamps are stored as RFC 3339 in UTC, so they sort as text and read well in the sqlite3
+// shell.
+func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+
+func parseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339, s) }
+
+// nullString stores an empty string as NULL, which is what the schema uses for unknown.
+func nullString(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// nullInt stores zero as NULL, for columns where zero means the provider didn't say.
+func nullInt(n int) any {
+	if n == 0 {
+		return nil
+	}
+	return n
+}
