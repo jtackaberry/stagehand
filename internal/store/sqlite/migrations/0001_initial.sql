@@ -116,10 +116,13 @@ CREATE TABLE episodes (
     notified_failed_at TEXT,
 
     -- Set when a refresh no longer sees this episode but local state exists.
-    orphaned        INTEGER NOT NULL DEFAULT 0,
-
-    UNIQUE (series_id, season, episode)
+    orphaned        INTEGER NOT NULL DEFAULT 0
 );
+
+-- One live episode per slot. Orphans are exempt because they keep the code they last had, for
+-- display, and a provider is free to put a new episode in that slot. Without the exemption an
+-- orphan would block a renumbering or an insert into its old slot and fail the whole refresh.
+CREATE UNIQUE INDEX episodes_slot ON episodes(series_id, season, episode) WHERE orphaned = 0;
 
 CREATE INDEX episodes_series_status ON episodes(series_id, status);
 CREATE INDEX episodes_airdate ON episodes(airdate);
