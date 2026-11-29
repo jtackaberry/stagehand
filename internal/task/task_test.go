@@ -217,3 +217,33 @@ func TestGoexitStillFinishes(t *testing.T) {
 		t.Errorf("registry Wait = %v", err)
 	}
 }
+
+func TestFuture(t *testing.T) {
+	r := NewRegistry(context.Background())
+	ctx := context.Background()
+
+	f := Start(r, KindRefresh, "k", func(context.Context, Emitter) (int64, error) { return 42, nil })
+	s := f.Subscribe()
+	if v, err := f.Value(ctx); v != 42 || err != nil {
+		t.Errorf("Value = %d, %v; want 42", v, err)
+	}
+	// The value rides on Done too, for observers that only see events.
+	if got := drain(t, s); got[len(got)-1].Result != int64(42) {
+		t.Errorf("Done carried %v", got[len(got)-1].Result)
+	}
+
+	failing := Start(r, KindRefresh, "", func(context.Context, Emitter) (int64, error) { return 7, errors.New("no") })
+	if v, err := failing.Value(ctx); v != 0 || err == nil {
+		t.Errorf("failed Value = %d, %v; want zero and the error", v, err)
+	}
+
+	// A typed future that joins an operation producing nothing says so rather than
+	// returning a zero value as though it were the answer.
+	release := make(gate)
+	r.Start(KindSync, "j", func(context.Context, Emitter) error { <-release; return nil })
+	joined := Start(r, KindSync, "j", func(context.Context, Emitter) (int64, error) { return 1, nil })
+	release.open()
+	if _, err := joined.Value(ctx); err == nil {
+		t.Error("a typed future joined to an untyped operation returned no error")
+	}
+}

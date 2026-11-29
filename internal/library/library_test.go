@@ -73,7 +73,7 @@ func show(id, name string) *provider.Series {
 	}}
 }
 
-func wait(t *testing.T, h *task.Handle) error {
+func wait(t *testing.T, h interface{ Wait(context.Context) error }) error {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -102,10 +102,11 @@ func TestAddAppliesCatalogue(t *testing.T) {
 
 	// By default only what's still to come is wanted. Aired episodes are ignored, and
 	// everything unaired or undated is left for promotion to decide later.
-	if err := wait(t, lib.Add(AddRequest{Provider: "fake", ID: "1"})); err != nil {
+	id, err := lib.Add(AddRequest{Provider: "fake", ID: "1"}).Value(ctx)
+	if err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	s, err := st.SeriesByProviderID(ctx, "fake", "1")
+	s, err := st.Series(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}

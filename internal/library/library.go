@@ -107,34 +107,33 @@ type AddRequest struct {
 // ErrAlreadySubscribed means the series being added is already subscribed.
 var ErrAlreadySubscribed = errors.New("already subscribed")
 
-// Add subscribes to a series. The new series' id is logged by the operation and can be found
-// afterwards with SeriesByProviderID.
-func (l *Library) Add(req AddRequest) *task.Handle {
+// Add subscribes to a series. The future's value is the new series' id.
+func (l *Library) Add(req AddRequest) *task.Future[int64] {
 	key := req.Provider + ":" + req.ID
-	return l.tasks.Start(task.KindRefresh, "add:"+key, func(ctx context.Context, em task.Emitter) error {
+	return task.Start(l.tasks, task.KindRefresh, "add:"+key, func(ctx context.Context, em task.Emitter) (int64, error) {
 		return l.add(ctx, em, req)
 	})
 }
 
-func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) error {
+func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int64, error) {
 	sub, err := l.normalizeSubscription(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if existing, err := l.store.SeriesByProviderID(ctx, req.Provider, req.ID); err == nil {
-		return fmt.Errorf("%w: %s:%s is series %d (%s)", ErrAlreadySubscribed, req.Provider, req.ID, existing.ID, existing.Name)
+		return 0, fmt.Errorf("%w: %s:%s is series %d (%s)", ErrAlreadySubscribed, req.Provider, req.ID, existing.ID, existing.Name)
 	} else if !errors.Is(err, store.ErrNotFound) {
-		return err
+		return 0, err
 	}
 
 	em.Progress(0, 1, fmt.Sprintf("fetching %s:%s", req.Provider, req.ID))
 	fetched, err := l.fetch(ctx, req.Provider, req.ID, sub.Ordering)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if sub.Path == "" {
 		if sub.Path = seriesDir(fetched.Name, l.opts.Separator); sub.Path == "" {
-			return fmt.Errorf("%q leaves nothing to name a directory with; give a path explicitly", fetched.Name)
+			return 0, fmt.Errorf("%q leaves nothing to name a directory with; give a path explicitly", fetched.Name)
 		}
 	}
 
@@ -148,14 +147,14 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) erro
 		var claimed *store.ProviderIDClaimedError
 		if errors.As(err, &claimed) {
 			// Lost a race with another add of the same series since the check above.
-			return fmt.Errorf("%w: %s", ErrAlreadySubscribed, claimed)
+			return 0, fmt.Errorf("%w: %s", ErrAlreadySubscribed, claimed)
 		}
-		return err
+		return 0, err
 	}
 	log.Info("subscribed", "series", id, "name", fetched.Name, "path", sub.Path, "episodes", len(fetched.Episodes),
 		"wanted", counts[tv.StatusNeed], "ignored", counts[tv.StatusIgnore])
 	em.Log(fmt.Sprintf("added series %d: %s (%d episodes)", id, fetched.Name, len(fetched.Episodes)))
-	return nil
+	return id, nil
 }
 
 // normalizeSubscription fills defaults and rejects what the store would otherwise trust.

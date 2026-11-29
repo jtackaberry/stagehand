@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
@@ -74,6 +75,8 @@ type Event struct {
 	Total   int64
 	// Err is set only on Failed.
 	Err error
+	// Result is set only on Done, for operations that produce a value.
+	Result any
 }
 
 // Emitter is how a running operation reports on itself. It's handed to the operation, never
@@ -102,6 +105,7 @@ type Handle struct {
 	progress *Event // latest progress, replayed to late joiners
 	final    *Event // terminal event once there is one
 	err      error
+	result   any
 }
 
 // ID identifies the operation, unique within the process.
@@ -119,6 +123,14 @@ func (h *Handle) Cancel() { h.cancel() }
 
 // Finished is closed when the operation ends.
 func (h *Handle) Finished() <-chan struct{} { return h.done }
+
+// Result returns the operation's value once it has finished successfully, and nil before
+// then or for operations that produce none. Future.Value is the typed way to get it.
+func (h *Handle) Result() any {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.result
+}
 
 // Wait blocks until the operation ends, returning its error, or until ctx is done.
 func (h *Handle) Wait(ctx context.Context) error {
@@ -323,6 +335,51 @@ func NewRegistry(ctx context.Context) *Registry {
 // Starting after the registry's context is cancelled still runs fn, with a context that is
 // already done. Whether that means stopping at once is up to fn.
 func (r *Registry) Start(kind Kind, key string, fn func(context.Context, Emitter) error) *Handle {
+	return r.start(kind, key, func(ctx context.Context, em Emitter) (any, error) {
+		return nil, fn(ctx, em)
+	})
+}
+
+// Future is a handle to an operation that produces a value of type T.
+type Future[T any] struct {
+	*Handle
+}
+
+// Start runs fn as a tracked operation that produces a value, with the same deduplication as
+// Registry.Start. It's a function rather than a method because Go methods can't have type
+// parameters.
+//
+// Joining a running operation only makes sense if it produces the same type. Since keys are
+// scoped by kind and a given kind and key come from one call site, they do in practice, and
+// Value reports it as an error rather than panicking if they ever don't.
+func Start[T any](r *Registry, kind Kind, key string, fn func(context.Context, Emitter) (T, error)) *Future[T] {
+	return &Future[T]{r.start(kind, key, func(ctx context.Context, em Emitter) (any, error) {
+		return fn(ctx, em)
+	})}
+}
+
+// Value waits for the operation and returns its result, or its error.
+func (f *Future[T]) Value(ctx context.Context) (T, error) {
+	var zero T
+	if err := f.Wait(ctx); err != nil {
+		return zero, err
+	}
+	switch v := f.Result().(type) {
+	case nil:
+		// A nil result is a legitimate value only when T is an interface type. For anything
+		// else it means this future joined an operation that produces no value at all.
+		if reflect.TypeFor[T]().Kind() == reflect.Interface {
+			return zero, nil
+		}
+		return zero, fmt.Errorf("task: operation %s produced no value, not %T", f.ID(), zero)
+	case T:
+		return v, nil
+	default:
+		return zero, fmt.Errorf("task: operation %s produced %T, not %T", f.ID(), v, zero)
+	}
+}
+
+func (r *Registry) start(kind Kind, key string, fn func(context.Context, Emitter) (any, error)) *Handle {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if key != "" {
@@ -352,11 +409,14 @@ func (r *Registry) Start(kind Kind, key string, fn func(context.Context, Emitter
 	return h
 }
 
-func (r *Registry) run(ctx context.Context, h *Handle, fn func(context.Context, Emitter) error) {
+func (r *Registry) run(ctx context.Context, h *Handle, fn func(context.Context, Emitter) (any, error)) {
 	defer r.wg.Done()
 	start := time.Now()
 	returned := false
-	var err error
+	var (
+		result any
+		err    error
+	)
 
 	// Deferred so it happens however fn ends. A panic is recovered into err, but runtime.Goexit
 	// (t.FailNow in a test, for one) can't be recovered and skips straight to deferred calls.
@@ -382,7 +442,9 @@ func (r *Registry) run(ctx context.Context, h *Handle, fn func(context.Context, 
 		if err != nil {
 			h.publish(Event{Type: Failed, Message: err.Error(), Err: err})
 		} else {
-			h.publish(Event{Type: Done})
+			// Set before Done is published, so anyone reacting to Done can read it.
+			h.result = result
+			h.publish(Event{Type: Done, Result: result})
 		}
 		h.mu.Unlock()
 		close(h.done)
@@ -394,13 +456,13 @@ func (r *Registry) run(ctx context.Context, h *Handle, fn func(context.Context, 
 		}
 	}()
 
-	err = protect(ctx, h, fn)
+	result, err = protect(ctx, h, fn)
 	returned = true
 }
 
 // protect runs fn, turning a panic into an error. The operation runs on its own goroutine, so
 // a panic would otherwise take down the whole process and leave every observer waiting.
-func protect(ctx context.Context, h *Handle, fn func(context.Context, Emitter) error) (err error) {
+func protect(ctx context.Context, h *Handle, fn func(context.Context, Emitter) (any, error)) (result any, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			log.Error("operation panicked", "id", h.id, "panic", p, "stack", string(debug.Stack()))
