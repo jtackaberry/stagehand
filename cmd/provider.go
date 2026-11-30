@@ -14,7 +14,9 @@ import (
 	"go.urandom.ca/stagehand/internal/app"
 	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/httpx"
+	"go.urandom.ca/stagehand/internal/library"
 	"go.urandom.ca/stagehand/internal/provider"
+	"go.urandom.ca/stagehand/internal/reconcile"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
@@ -72,6 +74,7 @@ var (
 	providerFlags struct {
 		provider string
 		ordering string
+		format   string
 		since    string
 		to       string
 	}
@@ -82,6 +85,9 @@ func init() {
 		`ask only this provider, instead of every enabled one`)
 	providerGetCmd.Flags().StringVar(&providerFlags.ordering, "ordering", "",
 		`episode numbering scheme to request, empty for the series default`)
+	providerGetCmd.Flags().StringVar(&providerFlags.format, "format", "",
+		`output format: empty for the usual listing, or reconcile-input for a reconciler input `+
+			`holding only what the algorithm reads (no overviews), for capturing test cases`)
 	providerChangedCmd.Flags().StringVar(&providerFlags.since, "since", "",
 		`report changes after this time, as YYYY-MM-DD or an RFC 3339 timestamp`)
 	providerChangedCmd.Flags().StringVar(&providerFlags.provider, "provider", "",
@@ -305,6 +311,17 @@ func runProviderGet(cmd *cobra.Command, args []string) error {
 		return providerError(err)
 	}
 
+	switch providerFlags.format {
+	case "":
+	case "reconcile-input":
+		return printJSON(reconcile.Input{
+			Preferred: chosen.Name(),
+			Providers: []string{chosen.Name()},
+			Episodes:  map[string][]reconcile.Episode{chosen.Name(): library.ReconcileEpisodes(series)},
+		})
+	default:
+		return usageErrorf("%q is not an output format (want reconcile-input)", providerFlags.format)
+	}
 	if rootFlags.json {
 		return printJSON(series)
 	}

@@ -9,60 +9,62 @@ import (
 	"go.urandom.ca/stagehand/internal/log"
 )
 
-// Episode is one provider's view of one episode.
+// Episode is one provider's view of one episode: only what the algorithm reads. No overview,
+// so a captured input can't carry a provider's descriptions into test data.
 type Episode struct {
-	ProviderID     string
-	Season         int
-	Episode        int
-	AbsoluteNumber int // zero when the provider doesn't supply one
-	Name           string
-	Overview       string
-	Airdate        string // YYYY-MM-DD, empty when unknown
+	ProviderID     string `json:"id"`
+	Season         int    `json:"season"`
+	Episode        int    `json:"episode"`
+	AbsoluteNumber int    `json:"absolute,omitempty"` // zero when the provider doesn't supply one
+	Name           string `json:"name,omitempty"`
+	Airdate        string `json:"airdate,omitempty"` // YYYY-MM-DD, empty when unknown
 }
 
 // Ref identifies one provider's episode. Episode is a pointer because the algorithm compares
 // identity, not value: two providers can hold value-identical episodes, and they're still two.
 type Ref struct {
-	Provider string
-	Episode  *Episode
+	Provider string   `json:"provider"`
+	Episode  *Episode `json:"episode"`
 }
 
 // Group is a set of episodes placed together, as a match or as a conflict.
 type Group struct {
-	Members []Ref
+	Members []Ref `json:"members"`
 	// Real is set on a conflict group that represents genuine disagreement: two or more
 	// providers, at least one episode outside season 0, and a known air date. Only real
 	// conflicts count towards the ratio and flag episodes as conflicted.
-	Real bool
+	Real bool `json:"real,omitempty"`
 	// Stage and Why say how the group came about, for --explain and for making test failures
 	// readable. Nothing may branch on them.
-	Stage int
-	Why   string
+	Stage int    `json:"stage"`
+	Why   string `json:"why"`
 }
 
 // Input is every provider's episode list for one series.
+//
+// It's also the interchange format for captured inputs, which is why it has JSON names.
 type Input struct {
 	// Preferred is the provider whose numbering is authoritative.
-	Preferred string
+	Preferred string `json:"preferred"`
 	// Providers lists the providers with data, preferred first. The order is also the order
 	// episodes are considered in, which keeps the result deterministic.
-	Providers []string
+	Providers []string `json:"providers"`
 	// Episodes maps provider name to that provider's episodes.
-	Episodes map[string][]Episode
+	Episodes map[string][]Episode `json:"episodes"`
 }
 
 // Result is the reconciler's verdict.
 type Result struct {
-	Matches   []Group
-	Conflicts []Group
-	Unmatched []Ref
+	Matches   []Group `json:"matches"`
+	Conflicts []Group `json:"conflicts"`
+	Unmatched []Ref   `json:"unmatched"`
 
 	// RealConflicts counts the conflict groups with Real set.
-	RealConflicts int
+	RealConflicts int `json:"real_conflicts"`
 	// Ratio is RealConflicts over RealConflicts plus the comparable match groups (those with
 	// members from two or more providers and at least one outside season 0). Zero when there's
 	// nothing to compare.
-	Ratio float64
+	Ratio float64 `json:"ratio"`
 }
 
 // groupKey identifies a group while the algorithm builds it. "No name" and "no date" are

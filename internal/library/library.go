@@ -21,6 +21,7 @@ import (
 
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/provider"
+	"go.urandom.ca/stagehand/internal/reconcile"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/task"
 	"go.urandom.ca/stagehand/internal/tv"
@@ -391,4 +392,14 @@ func seriesDir(name, separator string) string {
 	s = pathDropped.ReplaceAllString(s, "")
 	s = strings.TrimSpace(spaces.ReplaceAllString(s, " "))
 	return strings.ReplaceAll(s, " ", separator)
+}
+
+// ReconcileEpisodes converts a provider's episodes to the reconciler's form.
+func ReconcileEpisodes(s *provider.Series) []reconcile.Episode {
+	out := make([]reconcile.Episode, len(s.Episodes))
+	for i, e := range s.Episodes {
+		out[i] = reconcile.Episode{ProviderID: e.ID, Season: e.Season, Episode: e.Episode,
+			AbsoluteNumber: e.AbsoluteNumber, Name: e.Name, Airdate: e.Airdate}
+	}
+	return out
 }
