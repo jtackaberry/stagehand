@@ -85,6 +85,36 @@ func (s *Store) ApplyRefresh(ctx context.Context, seriesID int64, r tv.SeriesRef
 	return plan, nil
 }
 
+// SwitchPreferred makes r.Preferred the series' preferred provider and applies r, which must
+// have been built around it, in one transaction. The ordering is cleared with it: it names one
+// of the old provider's numbering schemes, which means nothing to the new one.
+//
+// Doing both at once matters because the preferred provider decides numbering. Switched
+// without the refresh, the stored episodes would sit under the old numbering until the next
+// refresh renumbered them, and anything matching releases in between would match wrongly.
+func (s *Store) SwitchPreferred(ctx context.Context, seriesID int64, r tv.SeriesRefresh) (tv.EpisodePlan, error) {
+	var plan tv.EpisodePlan
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE series SET preferred = ?, ordering = NULL WHERE id = ?`, r.Preferred, seriesID)
+		if err != nil {
+			return fmt.Errorf("switching series %d to %s: %w", seriesID, r.Preferred, err)
+		}
+		if err := requireRow(res, "series", seriesID); err != nil {
+			return err
+		}
+		if err := checkPreferred(r.Preferred, r); err != nil {
+			return err
+		}
+		plan, err = applyRefresh(ctx, tx, seriesID, r.Preferred, r)
+		return err
+	})
+	if err != nil {
+		return tv.EpisodePlan{}, err
+	}
+	log.Debug("preferred provider switched", "series", seriesID, "preferred", r.Preferred)
+	return plan, nil
+}
+
 func checkPreferred(preferred string, r tv.SeriesRefresh) error {
 	if r.Preferred != preferred {
 		return fmt.Errorf("%w: built for %q, series prefers %s", store.ErrPreferredChanged, r.Preferred, preferred)

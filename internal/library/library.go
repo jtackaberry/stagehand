@@ -34,6 +34,8 @@ import (
 type Store interface {
 	AddSeries(ctx context.Context, sub tv.Subscription, r tv.SeriesRefresh) (int64, error)
 	ApplyRefresh(ctx context.Context, seriesID int64, r tv.SeriesRefresh) (tv.EpisodePlan, error)
+	SwitchPreferred(ctx context.Context, seriesID int64, r tv.SeriesRefresh) (tv.EpisodePlan, error)
+	ListEpisodes(ctx context.Context, f store.EpisodeFilter) ([]*tv.Episode, error)
 	Series(ctx context.Context, seriesID int64) (*tv.Series, error)
 	SeriesByProviderID(ctx context.Context, provider, providerID string) (*tv.Series, error)
 	ListSeries(ctx context.Context) ([]*tv.Series, error)
@@ -268,6 +270,88 @@ func (l *Library) RefreshAll() *task.Handle {
 	})
 }
 
+// ErrConfirmationNeeded means an operation would change something the user may not expect,
+// and needs asking again with confirmation.
+var ErrConfirmationNeeded = errors.New("confirmation needed")
+
+// SwitchRequest asks for a series' preferred provider to change.
+type SwitchRequest struct {
+	SeriesID int64
+	Provider string
+	// Confirmed allows the switch even though downloaded episodes may be renumbered.
+	Confirmed bool
+}
+
+// SwitchPreferred makes another provider the series' preferred one, finding the series there
+// first if need be, and renumbers the episodes to match. The future's value is what the
+// renumbering did.
+//
+// Downloaded files keep their names, so any episode the switch renumbers ends up with a file
+// named for its old code. That's why a series with downloads needs the request confirmed.
+func (l *Library) SwitchPreferred(req SwitchRequest) *task.Future[tv.EpisodePlan] {
+	// Deliberately not the refresh's key: a switch and a refresh of one series are different
+	// operations, and joining one to the other would hand the caller the wrong result. The
+	// store refuses whichever refresh loses the race, and the refresh retries.
+	key := fmt.Sprintf("preferred:%d", req.SeriesID)
+	return task.Start(l.tasks, task.KindRefresh, key, func(ctx context.Context, em task.Emitter) (tv.EpisodePlan, error) {
+		return l.switchPreferred(ctx, em, req)
+	})
+}
+
+func (l *Library) switchPreferred(ctx context.Context, em task.Emitter, req SwitchRequest) (tv.EpisodePlan, error) {
+	s, err := l.store.Series(ctx, req.SeriesID)
+	if err != nil {
+		return tv.EpisodePlan{}, err
+	}
+	if s.Preferred == req.Provider {
+		return tv.EpisodePlan{}, fmt.Errorf("%s already prefers %s", s.Name, req.Provider)
+	}
+	if _, err := l.providers.ByName(req.Provider); err != nil {
+		return tv.EpisodePlan{}, err
+	}
+	if !req.Confirmed {
+		downloaded, err := l.store.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &s.ID, Statuses: []tv.Status{tv.StatusHave}})
+		if err != nil {
+			return tv.EpisodePlan{}, err
+		}
+		if n := len(downloaded); n > 0 {
+			return tv.EpisodePlan{}, fmt.Errorf("%w: %s has %d downloaded episodes, and any the switch renumbers "+
+				"keep files named for their old codes", ErrConfirmationNeeded, s.Name, n)
+		}
+	}
+
+	if _, ok := s.Providers[req.Provider]; !ok {
+		em.Progress(0, 0, fmt.Sprintf("looking for %s on %s", s.Name, req.Provider))
+		sources, _, err := l.fetchAll(ctx, s)
+		if err != nil {
+			return tv.EpisodePlan{}, fmt.Errorf("fetching %s: %w", s.Name, err)
+		}
+		// The user asked for this provider and is waiting on the answer, which is when
+		// searching is fair game.
+		found, _ := l.resolveMissing(ctx, s, preferredFirst(sources, s.Preferred), resolveBySearch)
+		i := slices.IndexFunc(found, func(src source) bool { return src.provider == req.Provider })
+		if i < 0 {
+			return tv.EpisodePlan{}, fmt.Errorf("%w: couldn't find %s on %s", provider.ErrNotFound, s.Name, req.Provider)
+		}
+		s.Providers[req.Provider] = found[i].series.ID
+	}
+
+	// From here on the series is seen from the new provider, with its default ordering.
+	s.Preferred, s.Ordering = req.Provider, ""
+	em.Progress(0, 0, fmt.Sprintf("refreshing %s from %s", s.Name, req.Provider))
+	refresh, _, err := l.collect(ctx, s)
+	if err != nil {
+		return tv.EpisodePlan{}, err
+	}
+	plan, err := l.store.SwitchPreferred(ctx, s.ID, refresh)
+	if err != nil {
+		return tv.EpisodePlan{}, fmt.Errorf("storing %s: %w", s.Name, err)
+	}
+	log.Info("preferred provider switched", "series", s.Name, "provider", req.Provider)
+	reportPlan(s, plan)
+	return plan, nil
+}
+
 // conflictThreshold is the conflict ratio above which a series' providers disagree enough to
 // tell the user about. Below it, the odd disagreement is normal: providers differ on specials
 // and double episodes all the time.
@@ -294,9 +378,33 @@ func (l *Library) refreshOnce(ctx context.Context, seriesID int64) error {
 		return fmt.Errorf("series %d (%s) has no %s id to refresh from", s.ID, s.Name, s.Preferred)
 	}
 
+	refresh, res, err := l.collect(ctx, s)
+	if err != nil {
+		return err
+	}
+	plan, err := l.store.ApplyRefresh(ctx, seriesID, refresh)
+	if err != nil {
+		return fmt.Errorf("storing %s: %w", s.Name, err)
+	}
+	reportPlan(s, plan)
+	if refresh.Verdict != nil {
+		log.Debug("providers compared", "series", s.ID, "name", s.Name, "providers", len(refresh.Sources),
+			"matches", len(res.Matches), "conflicts", len(res.Conflicts), "real", res.RealConflicts,
+			"unmatched", len(res.Unmatched), "ratio", res.Ratio)
+		if res.Ratio > conflictThreshold && s.WarnConflicts && !s.ConflictAcked {
+			log.Info("providers disagree about this series' episodes", "series", s.Name,
+				"ratio", fmt.Sprintf("%.2f", res.Ratio), "conflicts", res.RealConflicts)
+		}
+	}
+	return nil
+}
+
+// collect builds a refresh of s from every provider that knows it, as s describes it: its
+// preferred provider and ordering decide the point of view.
+func (l *Library) collect(ctx context.Context, s *tv.Series) (tv.SeriesRefresh, reconcile.Result, error) {
 	sources, complete, err := l.fetchAll(ctx, s)
 	if err != nil {
-		return fmt.Errorf("fetching %s: %w", s.Name, err)
+		return tv.SeriesRefresh{}, reconcile.Result{}, fmt.Errorf("fetching %s: %w", s.Name, err)
 	}
 	// Providers that don't know the series yet are looked for by reference only. Searching is
 	// guesswork best done while the user is watching, at add time.
@@ -310,22 +418,7 @@ func (l *Library) refreshOnce(ctx context.Context, seriesID int64) error {
 	if complete && len(sources) > 1 {
 		refresh.Verdict = &tv.Verdict{Ratio: res.Ratio}
 	}
-
-	plan, err := l.store.ApplyRefresh(ctx, seriesID, refresh)
-	if err != nil {
-		return fmt.Errorf("storing %s: %w", s.Name, err)
-	}
-	reportPlan(s, plan)
-	if refresh.Verdict != nil {
-		log.Debug("providers compared", "series", s.ID, "name", s.Name, "providers", len(sources),
-			"matches", len(res.Matches), "conflicts", len(res.Conflicts), "real", res.RealConflicts,
-			"unmatched", len(res.Unmatched), "ratio", res.Ratio)
-		if res.Ratio > conflictThreshold && s.WarnConflicts && !s.ConflictAcked {
-			log.Info("providers disagree about this series' episodes", "series", s.Name,
-				"ratio", fmt.Sprintf("%.2f", res.Ratio), "conflicts", res.RealConflicts)
-		}
-	}
-	return nil
+	return refresh, res, nil
 }
 
 // source is one provider's fetched series.

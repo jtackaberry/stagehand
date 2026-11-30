@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -11,7 +13,9 @@ import (
 
 	"go.urandom.ca/stagehand/internal/config/loader"
 	"go.urandom.ca/stagehand/internal/library"
+	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/provider"
+	"go.urandom.ca/stagehand/internal/reconcile"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
 )
@@ -23,11 +27,14 @@ var (
 	}
 
 	seriesAddCmd = &cobra.Command{
-		Use:   "add <provider:id>",
+		Use:   "add <provider:id | name>",
 		Short: "Subscribe to a series",
-		Long: "Fetches the series from the provider and stores it with its episodes. The provider " +
-			"it's added from becomes its preferred provider, whose episode numbering is " +
-			"authoritative.\n\n" +
+		Long: "Fetches the series from the provider and stores it with its episodes, and looks for " +
+			"it on the other enabled providers. The provider it's added from becomes its preferred " +
+			"provider, whose episode numbering is authoritative.\n\n" +
+			"Given a name, it searches --provider (by default the first enabled one) and adds the " +
+			"result whose name matches exactly. A year in parentheses, as in \"The Office (2005)\", " +
+			"must match too. When that isn't exactly one result, it lists the candidates instead.\n\n" +
 			"--catalogue decides what happens to episodes that have already aired: none ignores " +
 			"them so only new episodes are wanted, and aired wants the back catalogue apart from " +
 			"specials. Episodes not yet aired always start undecided, and become wanted as they air.",
@@ -53,8 +60,12 @@ var (
 	seriesSetCmd = &cobra.Command{
 		Use:   "set <series> key=value...",
 		Short: "Change subscription settings",
-		Long: "Keys: ordering, quality, path, flat, paused, identifier, search_string, language, " +
-			"warn_conflicts. An empty value clears ordering, search_string and language.\n\n" +
+		Long: "Keys: provider, ordering, quality, path, flat, paused, identifier, search_string, " +
+			"language, warn_conflicts. An empty value clears ordering, search_string and language.\n\n" +
+			"provider switches the preferred provider, finding the series there first if need be, " +
+			"and renumbers the episodes to that provider's codes. It clears the ordering, and can't " +
+			"be combined with other keys. Downloaded files keep their names, so with any downloads " +
+			"it needs --yes.\n\n" +
 			"Changing path doesn't move any files: it changes where the series is expected to be.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: runSeriesSet,
@@ -80,7 +91,8 @@ var (
 
 	seriesFlags struct {
 		quality, path, identifier, searchString, language, catalogue string
-		flat, paused, episodes, all                                  bool
+		provider                                                     string
+		flat, paused, episodes, all, yes                             bool
 	}
 )
 
@@ -94,6 +106,9 @@ func init() {
 	f.StringVar(&seriesFlags.language, "language", "", `language to prefer, overriding misc.language`)
 	f.StringVar(&seriesFlags.catalogue, "catalogue", "none", `episodes already aired: none or aired`)
 	f.BoolVar(&seriesFlags.paused, "paused", false, `subscribe paused`)
+	f.StringVar(&seriesFlags.provider, "provider", "", `provider to search when adding by name (default: the first enabled)`)
+
+	seriesSetCmd.Flags().BoolVar(&seriesFlags.yes, "yes", false, `switch provider even though downloaded episodes may be renumbered`)
 
 	seriesShowCmd.Flags().BoolVar(&seriesFlags.episodes, "episodes", false, `also list the episodes`)
 	seriesRefreshCmd.Flags().BoolVar(&seriesFlags.all, "all", false, `refresh every series`)
@@ -103,10 +118,6 @@ func init() {
 }
 
 func runSeriesAdd(cmd *cobra.Command, args []string) error {
-	name, id, err := provider.ParseQualifiedID(args[0])
-	if err != nil {
-		return usageErrorf("%v", err)
-	}
 	quality, err := tv.ParseQuality(seriesFlags.quality)
 	if err != nil {
 		return usageErrorf("%v", err)
@@ -122,11 +133,18 @@ func runSeriesAdd(cmd *cobra.Command, args []string) error {
 
 	ctx, stop := interruptible()
 	defer stop()
-	stagehand, lib, err := openLibrary(ctx)
+	stagehand, lib, registry, err := openLibrary(ctx)
 	if err != nil {
 		return err
 	}
 	defer stagehand.Close()
+
+	name, id, err := provider.ParseQualifiedID(args[0])
+	if err != nil {
+		if name, id, err = pickSeries(ctx, cmd, registry, args[0]); err != nil {
+			return err
+		}
+	}
 
 	f := lib.Add(library.AddRequest{
 		Provider: name,
@@ -272,6 +290,15 @@ func printSeries(cmd *cobra.Command, s *tv.Series) {
 }
 
 func runSeriesSet(cmd *cobra.Command, args []string) error {
+	for _, kv := range args[1:] {
+		if key, value, _ := strings.Cut(kv, "="); strings.TrimSpace(key) == "provider" || strings.TrimSpace(key) == "preferred" {
+			if len(args) > 2 {
+				return usageErrorf("provider can't be combined with other settings")
+			}
+			return runSeriesSwitch(cmd, args[0], strings.TrimSpace(value))
+		}
+	}
+
 	ctx := context.Background()
 	stagehand, err := openStore(ctx)
 	if err != nil {
@@ -309,10 +336,6 @@ func runSeriesSet(cmd *cobra.Command, args []string) error {
 func setSubscriptionField(sub *tv.Subscription, key, value string) error {
 	var err error
 	switch key {
-	case "provider", "preferred":
-		// Switching providers means finding the series on the other one first, which needs
-		// identity resolution across providers.
-		return errors.New("changing the preferred provider isn't supported yet")
 	case "ordering":
 		sub.Ordering = value
 	case "quality":
@@ -340,6 +363,52 @@ func setSubscriptionField(sub *tv.Subscription, key, value string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", key, err)
 	}
+	return nil
+}
+
+// runSeriesSwitch changes a series' preferred provider.
+func runSeriesSwitch(cmd *cobra.Command, arg, to string) error {
+	if to == "" {
+		return usageErrorf("provider can't be empty")
+	}
+	ctx, stop := interruptible()
+	defer stop()
+	stagehand, lib, _, err := openLibrary(ctx)
+	if err != nil {
+		return err
+	}
+	defer stagehand.Close()
+
+	s, err := resolveSeries(ctx, stagehand.Store, arg)
+	if err != nil {
+		return err
+	}
+	f := lib.SwitchPreferred(library.SwitchRequest{SeriesID: s.ID, Provider: to, Confirmed: seriesFlags.yes})
+	if err := watch(ctx, cmd, f.Handle); err != nil {
+		if errors.Is(err, library.ErrConfirmationNeeded) {
+			return exitWith(exitFailure, fmt.Errorf("%w; run again with --yes to switch anyway", err))
+		}
+		return err
+	}
+	plan, err := f.Value(ctx)
+	if err != nil {
+		return err
+	}
+	if s, err = stagehand.Store.Series(ctx, s.ID); err != nil {
+		return err
+	}
+	if rootFlags.json {
+		return printJSON(s)
+	}
+	renumbered := 0
+	for _, u := range plan.Update {
+		if u.Renumbered() {
+			renumbered++
+		}
+	}
+	printSeries(cmd, s)
+	fmt.Fprintf(stdout(cmd), "\n%d episodes renumbered, %d added, %d orphaned, %d removed\n",
+		renumbered, len(plan.Insert), len(plan.Orphan), len(plan.Delete))
 	return nil
 }
 
@@ -372,7 +441,7 @@ func runSeriesRefresh(cmd *cobra.Command, args []string) error {
 	}
 	ctx, stop := interruptible()
 	defer stop()
-	stagehand, lib, err := openLibrary(ctx)
+	stagehand, lib, _, err := openLibrary(ctx)
 	if err != nil {
 		return err
 	}
@@ -401,4 +470,85 @@ func nonNil[T any](s []T) []T {
 		return []T{}
 	}
 	return s
+}
+
+// yearInName finds a year given in parentheses, as in "The Office (2005)".
+var yearInName = regexp.MustCompile(`\((\d{4})\)`)
+
+// pickSeries searches a provider for a series by name and returns the one result that's
+// plainly it: the same name once normalized, and the same start year if the query gave one.
+// Anything else is a choice for the user, so the candidates are listed and it fails.
+func pickSeries(ctx context.Context, cmd *cobra.Command, registry *provider.Registry, query string) (string, string, error) {
+	name := seriesFlags.provider
+	if name == "" {
+		names := registry.Names()
+		if len(names) == 0 {
+			return "", "", errors.New("no providers are enabled")
+		}
+		name = names[0]
+	}
+	p, err := registry.ByName(name)
+	if err != nil {
+		return "", "", usageErrorf("%v", err)
+	}
+
+	var year string
+	if m := yearInName.FindStringSubmatch(query); m != nil {
+		year = m[1]
+	}
+	base := strings.TrimSpace(yearInName.ReplaceAllString(query, ""))
+	results, err := p.Search(ctx, base)
+	if err != nil {
+		return "", "", fmt.Errorf("searching %s: %w", name, err)
+	}
+
+	nn := reconcile.Normalize(base)
+	var exact []provider.SeriesSummary
+	for _, r := range results {
+		if year != "" && r.Year != year {
+			continue
+		}
+		if slices.ContainsFunc(r.Names, func(n string) bool {
+			return reconcile.Normalize(yearInName.ReplaceAllString(n, "")) == nn
+		}) {
+			exact = append(exact, r)
+		}
+	}
+	if len(exact) == 1 {
+		log.Info("series picked by name", "provider", name, "id", exact[0].ID, "name", exact[0].Names[0], "year", exact[0].Year)
+		return name, exact[0].ID, nil
+	}
+
+	candidates := exact
+	if len(candidates) == 0 {
+		// Nothing has the exact name, so show what's left, narrowed to the year if one was
+		// given and anything has it. "The Office (2005)" is "The Office (US)" on one provider.
+		for _, r := range results {
+			if r.Year == year {
+				candidates = append(candidates, r)
+			}
+		}
+		if len(candidates) == 0 {
+			candidates = results
+		}
+	}
+	if len(candidates) == 0 {
+		return "", "", exitWith(exitNotFound, fmt.Errorf("%s has no series matching %q", name, query))
+	}
+	const shown = 10
+	w := tabwriter.NewWriter(cmd.ErrOrStderr(), 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "ID\tNAME\tYEAR")
+	for _, r := range candidates[:min(len(candidates), shown)] {
+		fmt.Fprintf(w, "%s:%s\t%s\t%s\n", name, r.ID, r.Names[0], orDash(r.Year))
+	}
+	w.Flush()
+	what := "none is named exactly that"
+	if len(exact) > 1 {
+		what = fmt.Sprintf("%d are named exactly that", len(exact))
+	}
+	hint := "add one by provider:id, or give the year"
+	if year != "" {
+		hint = "add one by provider:id"
+	}
+	return "", "", exitWith(exitFailure, fmt.Errorf("%d results for %q, and %s; %s", len(results), query, what, hint))
 }

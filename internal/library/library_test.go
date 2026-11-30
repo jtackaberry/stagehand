@@ -626,3 +626,44 @@ func TestStaleReferenceIsNotAFailure(t *testing.T) {
 		t.Errorf("providers %v ratio %v, want a and c with a verdict", s.Providers, s.ConflictRatio)
 	}
 }
+
+// Switching provider renumbers the episodes to the new provider's codes and keeps their local
+// state. With downloads, it waits for confirmation, since those files keep their old names.
+func TestSwitchPreferred(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	a := &fakeProvider{name: "a", series: map[string]*provider.Series{"1": show("1", "Show")}}
+	a.series["1"].Refs = map[tv.RefKind]string{"b": "x"}
+	b := &fakeProvider{name: "b", series: map[string]*provider.Series{"x": show("x", "Show")}}
+	// b counts the aired episode as the start of season 2.
+	b.series["x"].Episodes[0].Season = 2
+	lib := New(st, fakeProviders{a, b}, task.NewRegistry(ctx), Options{Separator: "_"})
+
+	id, err := lib.Add(AddRequest{Provider: "a", ID: "1", Subscription: tv.Subscription{Ordering: "dvd"}}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eps, _ := st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &id})
+	if err := st.SetEpisodeStatus(ctx, []int64{eps[1].ID}, tv.StatusHave); err != nil { // s01e01
+		t.Fatal(err)
+	}
+
+	_, err = lib.SwitchPreferred(SwitchRequest{SeriesID: id, Provider: "b"}).Value(ctx)
+	if !errors.Is(err, ErrConfirmationNeeded) {
+		t.Fatalf("unconfirmed switch with downloads = %v, want ErrConfirmationNeeded", err)
+	}
+	if s, _ := st.Series(ctx, id); s.Preferred != "a" {
+		t.Errorf("unconfirmed switch changed the preferred provider to %s", s.Preferred)
+	}
+
+	if _, err := lib.SwitchPreferred(SwitchRequest{SeriesID: id, Provider: "b", Confirmed: true}).Value(ctx); err != nil {
+		t.Fatalf("confirmed switch: %v", err)
+	}
+	s, _ := st.Series(ctx, id)
+	if s.Preferred != "b" || s.Ordering != "" {
+		t.Errorf("after switch: preferred %s ordering %q, want b and no ordering", s.Preferred, s.Ordering)
+	}
+	if got, want := statuses(t, st, id), "[s00e01:ignore s01e02:none s01e03:none s02e01:have]"; got != want {
+		t.Errorf("after switch: %s, want %s", got, want)
+	}
+}

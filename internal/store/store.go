@@ -145,6 +145,10 @@ type Store interface {
 	// plan from a rolled-back refresh describes work that never happened.
 	ApplyRefresh(ctx context.Context, seriesID int64, r tv.SeriesRefresh) (tv.EpisodePlan, error)
 
+	// SwitchPreferred makes r.Preferred the series' preferred provider, clears its ordering,
+	// and applies r, all in one transaction. r must include the new preferred provider.
+	SwitchPreferred(ctx context.Context, seriesID int64, r tv.SeriesRefresh) (tv.EpisodePlan, error)
+
 	// UpdateSubscription replaces a series' subscription settings, leaving its content alone.
 	UpdateSubscription(ctx context.Context, seriesID int64, sub tv.Subscription) error
 

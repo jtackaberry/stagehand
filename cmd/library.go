@@ -31,22 +31,23 @@ func openStore(ctx context.Context) (*app.App, error) {
 	return stagehand, nil
 }
 
-// openLibrary opens the store and the providers, and builds a library over them.
-func openLibrary(ctx context.Context) (*app.App, *library.Library, error) {
+// openLibrary opens the store and the providers, and builds a library over them. The registry
+// comes back too, for commands that talk to a provider directly as well.
+func openLibrary(ctx context.Context) (*app.App, *library.Library, *provider.Registry, error) {
 	stagehand, err := openStore(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	cfg := stagehand.Settings.Config(ctx)
 	registry, err := newProviderRegistry(cfg)
 	if err != nil {
 		stagehand.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	lib := library.New(stagehand.Store, registry, task.NewRegistry(ctx), library.Options{
 		Separator: cfg.Naming.Separator,
 	})
-	return stagehand, lib, nil
+	return stagehand, lib, registry, nil
 }
 
 // interruptible returns a context cancelled by Ctrl-C, so an operation can stop cleanly
