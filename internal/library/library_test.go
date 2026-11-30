@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.urandom.ca/stagehand/internal/provider"
+	"go.urandom.ca/stagehand/internal/reconcile"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/store/sqlite"
 	"go.urandom.ca/stagehand/internal/task"
@@ -17,10 +18,13 @@ import (
 
 // fakeProvider serves whatever series the test puts in it.
 type fakeProvider struct {
+	name   string
 	series map[string]*provider.Series
+	// err, when set, fails every fetch, as a provider that's down.
+	err error
 }
 
-func (f *fakeProvider) Name() string { return "fake" }
+func (f *fakeProvider) Name() string { return f.name }
 func (f *fakeProvider) Search(context.Context, string) ([]provider.SeriesSummary, error) {
 	return nil, nil
 }
@@ -31,6 +35,9 @@ func (f *fakeProvider) ChangedSince(context.Context, time.Time) ([]string, time.
 	return nil, time.Time{}, nil
 }
 func (f *fakeProvider) Series(_ context.Context, id, _ string) (*provider.Series, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
 	s, ok := f.series[id]
 	if !ok {
 		return nil, provider.ErrNotFound
@@ -40,13 +47,24 @@ func (f *fakeProvider) Series(_ context.Context, id, _ string) (*provider.Series
 	return &c, nil
 }
 
-type fakeProviders struct{ p *fakeProvider }
+// fakeProviders are the enabled providers, in configured order.
+type fakeProviders []*fakeProvider
 
 func (f fakeProviders) ByName(name string) (provider.Provider, error) {
-	if name != "fake" {
-		return nil, fmt.Errorf("no provider %q", name)
+	for _, p := range f {
+		if p.name == name {
+			return p, nil
+		}
 	}
-	return f.p, nil
+	return nil, fmt.Errorf("no provider %q", name)
+}
+
+func (f fakeProviders) Names() []string {
+	var names []string
+	for _, p := range f {
+		names = append(names, p.name)
+	}
+	return names
 }
 
 func setup(t *testing.T) (*Library, *fakeProvider, store.Store) {
@@ -57,7 +75,7 @@ func setup(t *testing.T) (*Library, *fakeProvider, store.Store) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	fp := &fakeProvider{series: map[string]*provider.Series{}}
+	fp := &fakeProvider{name: "fake", series: map[string]*provider.Series{}}
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	lib := New(st, fakeProviders{fp}, task.NewRegistry(context.Background()),
 		Options{Separator: "_", Now: func() time.Time { return now }})
@@ -231,5 +249,125 @@ func TestAddDisambiguatesPath(t *testing.T) {
 		Subscription: tv.Subscription{Path: "THE_OFFICE"}}).Value(ctx)
 	if !errors.Is(err, store.ErrPathInUse) {
 		t.Errorf("explicit colliding path = %v, want ErrPathInUse", err)
+	}
+}
+
+// A refresh compares every provider, merges what they agree on, and flags what they don't. A
+// secondary provider failing must leave the flags alone rather than clear them, because
+// comparing the preferred provider with nothing finds no disagreement.
+func TestRefreshReconcilesProviders(t *testing.T) {
+	st, err := sqlite.Open(sqlite.Options{Path: filepath.Join(t.TempDir(), "tv.db"),
+		OpenOptions: store.OpenOptions{Migrate: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+	a := &fakeProvider{name: "a", series: map[string]*provider.Series{"1": {ID: "1", Name: "Show", Episodes: []provider.Episode{
+		{ID: "a1", Season: 1, Episode: 1, Name: "Pilot", Airdate: "2026-01-01"},
+		{ID: "a2", Season: 1, Episode: 2, Name: "The Heist", Airdate: "2026-01-08"},
+		{ID: "a3", Season: 1, Episode: 3, Name: "Aftermath", Airdate: "2026-01-15"},
+	}}}}
+	b := &fakeProvider{name: "b", series: map[string]*provider.Series{"x": {ID: "x", Name: "Show", Episodes: []provider.Episode{
+		{ID: "b1", Season: 1, Episode: 1, Name: "Pilot", Overview: "From b.", Airdate: "2026-01-01"},
+		{ID: "b2", Season: 2, Episode: 1, Name: "The Heist", Airdate: "2026-01-08"},
+		{ID: "b3", Season: 1, Episode: 3, Name: "Aftermath", Airdate: "2026-01-15"},
+	}}}}
+	lib := New(st, fakeProviders{a, b}, task.NewRegistry(ctx), Options{Separator: "_"})
+
+	id, err := lib.Add(AddRequest{Provider: "a", ID: "1"}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Finding the series on b is identity resolution's job. Until then, record b's id the way
+	// a refresh that included it would.
+	r, _ := buildRefresh("a", []source{{"a", a.series["1"]}, {"b", b.series["x"]}})
+	if _, err := st.ApplyRefresh(ctx, id, r); err != nil {
+		t.Fatal(err)
+	}
+
+	// conflicts renders the series as ratio plus each episode's code, flagged with * when
+	// conflicted, and its overview.
+	conflicts := func() string {
+		t.Helper()
+		s, err := st.Series(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eps, err := st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := fmt.Sprintf("%.2f", s.ConflictRatio)
+		for _, e := range eps {
+			flag := ""
+			if e.Conflicted {
+				flag = "*"
+			}
+			out += fmt.Sprintf(" %s%s:%q", e.Code(), flag, e.Overview)
+		}
+		return out
+	}
+	refresh := func() {
+		t.Helper()
+		if err := wait(t, lib.Refresh(id)); err != nil {
+			t.Fatalf("Refresh: %v", err)
+		}
+	}
+
+	refresh()
+	disagree := `0.33 s01e01:"From b." s01e02*:"" s01e03:""`
+	if got := conflicts(); got != disagree {
+		t.Errorf("providers disagreeing: %s, want %s", got, disagree)
+	}
+
+	// With b down, the comparison can't be made, so the verdict stands. Content is merged
+	// from whoever took part, so b's overview is gone until b is back.
+	b.err = errors.New("b is down")
+	refresh()
+	if got, want := conflicts(), `0.33 s01e01:"" s01e02*:"" s01e03:""`; got != want {
+		t.Errorf("secondary provider down: %s, want %s", got, want)
+	}
+
+	// Once b agrees, the flag and the ratio clear.
+	b.err = nil
+	b.series["x"].Episodes[1].Season, b.series["x"].Episodes[1].Episode = 1, 2
+	refresh()
+	if got, want := conflicts(), `0.00 s01e01:"From b." s01e02:"" s01e03:""`; got != want {
+		t.Errorf("providers agreeing: %s, want %s", got, want)
+	}
+
+	// The preferred provider failing fails the refresh, since it defines the numbering.
+	a.err = errors.New("a is down")
+	if err := wait(t, lib.Refresh(id)); err == nil {
+		t.Error("refresh succeeded with the preferred provider down")
+	}
+}
+
+// A group where one provider has two episodes can't be merged member by member, so each
+// member becomes its own episode. A group with one member per provider stays whole.
+func TestReconciledSetSplitsAmbiguousGroups(t *testing.T) {
+	e := func(id string) *reconcile.Episode { return &reconcile.Episode{ProviderID: id} }
+	a1, b1, b2, a2, b3 := e("a1"), e("b1"), e("b2"), e("a2"), e("b3")
+	origin := map[*reconcile.Episode]tv.ProviderEpisode{}
+	for p, eps := range map[string][]*reconcile.Episode{"a": {a1, a2}, "b": {b1, b2, b3}} {
+		for _, ep := range eps {
+			origin[ep] = tv.ProviderEpisode{Provider: p, ProviderID: ep.ProviderID}
+		}
+	}
+	set := reconciledSet(reconcile.Result{
+		Conflicts: []reconcile.Group{{Real: true, Members: []reconcile.Ref{{Provider: "a", Episode: a1}, {Provider: "b", Episode: b1}, {Provider: "b", Episode: b2}}}},
+		Matches:   []reconcile.Group{{Members: []reconcile.Ref{{Provider: "a", Episode: a2}, {Provider: "b", Episode: b3}}}},
+	}, origin)
+	var got []string
+	for _, g := range set.Groups {
+		var ids []string
+		for _, m := range g.Members {
+			ids = append(ids, m.ProviderID)
+		}
+		got = append(got, fmt.Sprintf("%v:%v", ids, g.Conflicted))
+	}
+	if want := "[[a2 b3]:false [a1]:true [b1]:true [b2]:true]"; fmt.Sprint(got) != want {
+		t.Errorf("groups %v, want %s", got, want)
 	}
 }

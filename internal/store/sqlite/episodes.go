@@ -75,7 +75,7 @@ func loadExisting(ctx context.Context, tx *sql.Tx, seriesID int64) ([]tv.Existin
 //     moving even at the same code, because clearing its flag could collide with a live row
 //     that hasn't moved out yet.
 //  4. Inserts last, once every slot they might need has been vacated.
-func applyPlan(ctx context.Context, tx *sql.Tx, seriesID int64, plan tv.EpisodePlan, participating []string) error {
+func applyPlan(ctx context.Context, tx *sql.Tx, seriesID int64, plan tv.EpisodePlan, participating []string, verdict bool) error {
 	for _, id := range plan.Orphan {
 		if _, err := tx.ExecContext(ctx, `UPDATE episodes SET orphaned = 1 WHERE id = ?`, id); err != nil {
 			return fmt.Errorf("orphaning episode %d: %w", id, err)
@@ -93,7 +93,7 @@ func applyPlan(ctx context.Context, tx *sql.Tx, seriesID int64, plan tv.EpisodeP
 			moving = append(moving, u)
 			continue
 		}
-		if err := updateEpisode(ctx, tx, u); err != nil {
+		if err := updateEpisode(ctx, tx, u, verdict); err != nil {
 			return err
 		}
 	}
@@ -105,7 +105,7 @@ func applyPlan(ctx context.Context, tx *sql.Tx, seriesID int64, plan tv.EpisodeP
 		}
 	}
 	for _, u := range moving {
-		if err := updateEpisode(ctx, tx, u); err != nil {
+		if err := updateEpisode(ctx, tx, u, verdict); err != nil {
 			return err
 		}
 	}
@@ -119,10 +119,11 @@ func applyPlan(ctx context.Context, tx *sql.Tx, seriesID int64, plan tv.EpisodeP
 	for _, in := range plan.Insert {
 		e := in.Episode
 		res, err := tx.ExecContext(ctx, `
-			INSERT INTO episodes (series_id, season, episode, absolute_number, name, overview, airdate, airstamp, status)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			INSERT INTO episodes (series_id, season, episode, absolute_number, name, overview, airdate, airstamp, status,
+				conflicted)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			seriesID, e.Season, e.Episode, nullInt(e.AbsoluteNumber), nullString(e.Name), nullString(e.Overview),
-			nullString(e.Airdate), airstamp(e.AirsAt), int(e.Status))
+			nullString(e.Airdate), airstamp(e.AirsAt), int(e.Status), verdict && e.Conflicted)
 		if err != nil {
 			return fmt.Errorf("inserting episode %s: %w", e.Code(), err)
 		}
@@ -153,14 +154,16 @@ func applyPlan(ctx context.Context, tx *sql.Tx, seriesID int64, plan tv.EpisodeP
 	return nil
 }
 
-func updateEpisode(ctx context.Context, tx *sql.Tx, u tv.EpisodeUpdate) error {
+// updateEpisode writes an update's content. The conflicted flag is written only with a verdict,
+// since without one the refresh has no opinion on it.
+func updateEpisode(ctx context.Context, tx *sql.Tx, u tv.EpisodeUpdate, verdict bool) error {
 	e := u.Episode
 	_, err := tx.ExecContext(ctx, `
 		UPDATE episodes SET season = ?, episode = ?, absolute_number = ?, name = ?, overview = ?,
-			airdate = ?, airstamp = ?, orphaned = 0
+			airdate = ?, airstamp = ?, orphaned = 0, conflicted = CASE WHEN ? THEN ? ELSE conflicted END
 		WHERE id = ?`,
 		e.Season, e.Episode, nullInt(e.AbsoluteNumber), nullString(e.Name), nullString(e.Overview),
-		nullString(e.Airdate), airstamp(e.AirsAt), u.ID)
+		nullString(e.Airdate), airstamp(e.AirsAt), verdict, e.Conflicted, u.ID)
 	if err != nil {
 		return fmt.Errorf("updating episode %d to %s: %w", u.ID, e.Code(), err)
 	}

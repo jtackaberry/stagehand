@@ -123,12 +123,19 @@ func applyRefresh(ctx context.Context, tx *sql.Tx, seriesID int64, preferred str
 		return tv.EpisodePlan{}, fmt.Errorf("updating series %d: %w", seriesID, err)
 	}
 
+	if r.Verdict != nil {
+		// The acknowledgement is deliberately untouched: it's the user's, not the provider's.
+		if _, err := tx.ExecContext(ctx, `UPDATE series SET conflict_ratio = ? WHERE id = ?`, r.Verdict.Ratio, seriesID); err != nil {
+			return tv.EpisodePlan{}, fmt.Errorf("updating conflict ratio of series %d: %w", seriesID, err)
+		}
+	}
+
 	existing, err := loadExisting(ctx, tx, seriesID)
 	if err != nil {
 		return tv.EpisodePlan{}, err
 	}
 	plan := tv.PlanEpisodeMerge(existing, r.Episodes, preferred, order)
-	if err := applyPlan(ctx, tx, seriesID, plan, order); err != nil {
+	if err := applyPlan(ctx, tx, seriesID, plan, order, r.Verdict != nil); err != nil {
 		return tv.EpisodePlan{}, err
 	}
 	return plan, nil

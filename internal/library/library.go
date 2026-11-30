@@ -10,11 +10,14 @@
 package library
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -36,9 +39,12 @@ type Store interface {
 	ListSeries(ctx context.Context) ([]*tv.Series, error)
 }
 
-// Providers finds a provider by name.
+// Providers finds the enabled providers.
 type Providers interface {
 	ByName(name string) (provider.Provider, error)
+	// Names lists the enabled providers in configured order, which breaks ties between
+	// providers other than the preferred one.
+	Names() []string
 }
 
 // Options configure a Library.
@@ -138,7 +144,7 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 		}
 	}
 
-	refresh := buildRefresh(req.Provider, fetched)
+	refresh, _ := buildRefresh(req.Provider, []source{{req.Provider, fetched}})
 	sched := tv.Schedule{Airtime: fetched.Airtime, Runtime: time.Duration(fetched.Runtime) * time.Minute}
 	counts := applyCatalogue(&refresh.Episodes, req.Catalogue, sched, l.opts.Now())
 
@@ -251,26 +257,107 @@ func (l *Library) RefreshAll() *task.Handle {
 	})
 }
 
+// conflictThreshold is the conflict ratio above which a series' providers disagree enough to
+// tell the user about. Below it, the odd disagreement is normal: providers differ on specials
+// and double episodes all the time.
+const conflictThreshold = 0.10
+
 func (l *Library) refresh(ctx context.Context, seriesID int64) error {
 	s, err := l.store.Series(ctx, seriesID)
 	if err != nil {
 		return err
 	}
-	id, ok := s.Providers[s.Preferred]
-	if !ok {
+	if _, ok := s.Providers[s.Preferred]; !ok {
 		return fmt.Errorf("series %d (%s) has no %s id to refresh from", s.ID, s.Name, s.Preferred)
 	}
-	fetched, err := l.fetch(ctx, s.Preferred, id, s.Ordering)
+
+	sources, complete, err := l.fetchAll(ctx, s)
 	if err != nil {
 		return fmt.Errorf("fetching %s: %w", s.Name, err)
 	}
+	refresh, res := buildRefresh(s.Preferred, sources)
+	// A verdict reached without every provider would compare against partial data, and could
+	// clear a warning on the strength of a provider merely being down. With only one provider
+	// there's nothing to compare at all, and that includes a series whose other provider was
+	// disabled: the user turning it off isn't evidence that the disagreement went away.
+	if complete && len(sources) > 1 {
+		refresh.Verdict = &tv.Verdict{Ratio: res.Ratio}
+	}
 
-	plan, err := l.store.ApplyRefresh(ctx, seriesID, buildRefresh(s.Preferred, fetched))
+	plan, err := l.store.ApplyRefresh(ctx, seriesID, refresh)
 	if err != nil {
 		return fmt.Errorf("storing %s: %w", s.Name, err)
 	}
 	reportPlan(s, plan)
+	if refresh.Verdict != nil {
+		log.Debug("providers compared", "series", s.ID, "name", s.Name, "providers", len(sources),
+			"matches", len(res.Matches), "conflicts", len(res.Conflicts), "real", res.RealConflicts,
+			"unmatched", len(res.Unmatched), "ratio", res.Ratio)
+		if res.Ratio > conflictThreshold && s.WarnConflicts && !s.ConflictAcked {
+			log.Info("providers disagree about this series' episodes", "series", s.Name,
+				"ratio", fmt.Sprintf("%.2f", res.Ratio), "conflicts", res.RealConflicts)
+		}
+	}
 	return nil
+}
+
+// source is one provider's fetched series.
+type source struct {
+	provider string
+	series   *provider.Series
+}
+
+// fetchAll fetches a series from every enabled provider it has an id for, concurrently, and
+// returns them in configured provider order. The preferred provider failing fails the lot,
+// since it defines the numbering. Any other failing is logged and left out, and complete
+// reports whether that happened.
+func (l *Library) fetchAll(ctx context.Context, s *tv.Series) ([]source, bool, error) {
+	var names []string
+	for _, name := range l.providers.Names() {
+		// A provider configured twice would otherwise be compared against itself.
+		if _, ok := s.Providers[name]; ok && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	if !slices.Contains(names, s.Preferred) {
+		// Not enabled. ByName says why better than we could.
+		_, err := l.providers.ByName(s.Preferred)
+		return nil, false, cmp.Or(err, fmt.Errorf("provider %s is not enabled", s.Preferred))
+	}
+	for name := range s.Providers {
+		if !slices.Contains(names, name) {
+			log.Debug("provider not enabled, left out of refresh", "series", s.ID, "provider", name)
+		}
+	}
+
+	fetched := make([]*provider.Series, len(names))
+	errs := make([]error, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		// The ordering names a numbering scheme of the preferred provider, and means nothing
+		// to the others, which are only compared against it.
+		ordering := ""
+		if name == s.Preferred {
+			ordering = s.Ordering
+		}
+		wg.Go(func() { fetched[i], errs[i] = l.fetch(ctx, name, s.Providers[name], ordering) })
+	}
+	wg.Wait()
+
+	complete := true
+	var sources []source
+	for i, name := range names {
+		switch {
+		case errs[i] == nil:
+			sources = append(sources, source{name, fetched[i]})
+		case name == s.Preferred:
+			return nil, false, errs[i]
+		default:
+			complete = false
+			log.Warn("provider failed, refreshing without it", "series", s.Name, "provider", name, "error", errs[i])
+		}
+	}
+	return sources, complete, nil
 }
 
 // reportPlan logs what a committed refresh did. Only after commit, so the user-facing lines
@@ -314,26 +401,83 @@ func (l *Library) fetch(ctx context.Context, providerName, id, ordering string) 
 	return v.(*provider.Series), nil
 }
 
-// buildRefresh wraps one provider's series as a refresh: one source, and one single-member
-// group per episode.
-func buildRefresh(providerName string, s *provider.Series) tv.SeriesRefresh {
-	r := tv.SeriesRefresh{Sources: []tv.SeriesSource{{
-		Provider: providerName,
-		ID:       s.ID,
-		Info: tv.SeriesInfo{
-			Name: s.Name, Overview: s.Overview, Status: s.Status, Started: s.Started, Runtime: s.Runtime,
-			Airtime: s.Airtime, IMDBID: s.Refs[tv.RefKindIMDB], Genres: s.Genres, Poster: s.Poster, Banner: s.Banner,
-		},
-		Refs: s.Refs,
-	}}}
-	r.Episodes.Groups = make([]tv.EpisodeGroup, 0, len(s.Episodes))
-	for _, e := range s.Episodes {
-		r.Episodes.Groups = append(r.Episodes.Groups, tv.EpisodeGroup{Members: []tv.ProviderEpisode{{
-			Provider: providerName, ProviderID: e.ID, Season: e.Season, Episode: e.Episode,
-			AbsoluteNumber: e.AbsoluteNumber, Name: e.Name, Overview: e.Overview, Airdate: e.Airdate, AirsAt: e.AirsAt,
-		}}})
+// buildRefresh reconciles what the providers said about a series' episodes and wraps the
+// result as a refresh, without a verdict: whether one is warranted is the caller's call. The
+// reconciler's result comes back too, for reporting.
+func buildRefresh(preferred string, sources []source) (tv.SeriesRefresh, reconcile.Result) {
+	var r tv.SeriesRefresh
+	in := reconcile.Input{Preferred: preferred, Providers: []string{preferred}, Episodes: map[string][]reconcile.Episode{}}
+	// The reconciler hands back pointers into its input, so this finds the full episode each
+	// one was converted from.
+	origin := map[*reconcile.Episode]tv.ProviderEpisode{}
+	for _, src := range sources {
+		s := src.series
+		r.Sources = append(r.Sources, tv.SeriesSource{
+			Provider: src.provider,
+			ID:       s.ID,
+			Info: tv.SeriesInfo{
+				Name: s.Name, Overview: s.Overview, Status: s.Status, Started: s.Started, Runtime: s.Runtime,
+				Airtime: s.Airtime, IMDBID: s.Refs[tv.RefKindIMDB], Genres: s.Genres, Poster: s.Poster, Banner: s.Banner,
+			},
+			Refs: s.Refs,
+		})
+		if src.provider != preferred {
+			in.Providers = append(in.Providers, src.provider)
+		}
+		eps := ReconcileEpisodes(s)
+		in.Episodes[src.provider] = eps
+		for i, e := range s.Episodes {
+			origin[&eps[i]] = tv.ProviderEpisode{
+				Provider: src.provider, ProviderID: e.ID, Season: e.Season, Episode: e.Episode,
+				AbsoluteNumber: e.AbsoluteNumber, Name: e.Name, Overview: e.Overview, Airdate: e.Airdate, AirsAt: e.AirsAt,
+			}
+		}
 	}
-	return r
+
+	res := reconcile.Reconcile(in)
+	r.Episodes = reconciledSet(res, origin)
+	return r, res
+}
+
+// reconciledSet turns the reconciler's groups into episode groups.
+//
+// A group where each provider has at most one member is one episode, described by each of
+// them. A group where some provider has several, say one provider's double episode against
+// another's two halves, can't be merged member by member, because there's no telling which
+// half goes with what. So it's split into one episode group per member, and each provider's
+// episodes stand on their own. Only the preferred provider's survive into the store, which is
+// right: its numbering is the one that counts.
+func reconciledSet(res reconcile.Result, origin map[*reconcile.Episode]tv.ProviderEpisode) tv.ReconciledSet {
+	var set tv.ReconciledSet
+	add := func(g reconcile.Group, conflicted bool) {
+		perProvider := map[string]int{}
+		split := false
+		for _, m := range g.Members {
+			perProvider[m.Provider]++
+			split = split || perProvider[m.Provider] > 1
+		}
+		if !split {
+			eg := tv.EpisodeGroup{Conflicted: conflicted}
+			for _, m := range g.Members {
+				eg.Members = append(eg.Members, origin[m.Episode])
+			}
+			set.Groups = append(set.Groups, eg)
+			return
+		}
+		for _, m := range g.Members {
+			set.Groups = append(set.Groups, tv.EpisodeGroup{Members: []tv.ProviderEpisode{origin[m.Episode]}, Conflicted: conflicted})
+		}
+	}
+	for _, g := range res.Matches {
+		add(g, false)
+	}
+	for _, g := range res.Conflicts {
+		add(g, g.Real)
+	}
+	for _, ref := range res.Unmatched {
+		set.Groups = append(set.Groups, tv.EpisodeGroup{Members: []tv.ProviderEpisode{origin[ref.Episode]}})
+	}
+	return set
 }
 
 var (

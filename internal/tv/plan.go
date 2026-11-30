@@ -48,7 +48,8 @@ type EpisodePlan struct {
 type EpisodeUpdate struct {
 	ID int64
 	// Episode is the merged content at the row's new slot. Its local state fields are unset and
-	// must not be written.
+	// must not be written. Conflicted comes from the group, and is only meaningful when the
+	// refresh carries a verdict.
 	Episode Episode
 	Members []ProviderEpisode
 	// PrevSeason and PrevEpisode are the slot the row had before.
@@ -63,7 +64,8 @@ func (u *EpisodeUpdate) Renumbered() bool {
 	return u.PrevSeason != u.Episode.Season || u.PrevEpisode != u.Episode.Episode
 }
 
-// EpisodeInsert is a new row. Episode carries the merged content and the initial status.
+// EpisodeInsert is a new row. Episode carries the merged content, the initial status and
+// the conflicted flag.
 type EpisodeInsert struct {
 	Episode Episode
 	Members []ProviderEpisode
@@ -140,6 +142,7 @@ func PlanEpisodeMerge(existing []ExistingEpisode, in ReconciledSet, preferred st
 
 	for i, g := range groups {
 		content := MergeEpisode(g.members, preferred, order)
+		content.Conflicted = g.conflicted
 		if len(rows[i]) == 0 {
 			content.Status = g.status
 			plan.Insert = append(plan.Insert, EpisodeInsert{Episode: content, Members: g.members})
@@ -241,9 +244,10 @@ type providerRef struct{ provider, id string }
 
 // planGroup is an incoming group that has a slot to be stored in.
 type planGroup struct {
-	pref    ProviderEpisode
-	members []ProviderEpisode
-	status  Status
+	pref       ProviderEpisode
+	members    []ProviderEpisode
+	status     Status
+	conflicted bool
 }
 
 // planGroups keeps the groups that can be stored: those with a preferred-provider member, one
@@ -263,7 +267,7 @@ func planGroups(in ReconciledSet, preferred string, plan *EpisodePlan) []planGro
 		}
 		p := g.Members[i]
 		s := slot{p.Season, p.Episode}
-		bySlot[s] = append(bySlot[s], planGroup{pref: p, members: g.Members, status: g.Status})
+		bySlot[s] = append(bySlot[s], planGroup{pref: p, members: g.Members, status: g.Status, conflicted: g.Conflicted})
 	}
 
 	slots := make([]slot, 0, len(bySlot))

@@ -20,6 +20,18 @@ type SeriesRefresh struct {
 	Sources []SeriesSource
 
 	Episodes ReconciledSet
+
+	// Verdict is the reconciler's judgement of how far the providers agree. Nil means none was
+	// reached, typically because a provider failed and the comparison would be against partial
+	// data, and then the stored ratio and every episode's conflicted flag are left as they were.
+	// Clearing them on a partial refresh would quietly withdraw a warning nobody had seen yet.
+	Verdict *Verdict
+}
+
+// Verdict is how far the providers of a series agree about its episodes.
+type Verdict struct {
+	// Ratio is the share of comparable episodes the providers genuinely disagree about.
+	Ratio float64
 }
 
 // SeriesSource is one provider's view of a series.
@@ -49,6 +61,10 @@ type EpisodeGroup struct {
 	// it here rather than in a follow-up update keeps the insert and its status in one
 	// transaction, so a crash can't leave a new subscription wanting its whole back catalogue.
 	Status Status
+
+	// Conflicted marks an episode the providers genuinely disagree about. It's only written
+	// when the refresh carries a Verdict.
+	Conflicted bool
 }
 
 // ProviderEpisode is one provider's description of one episode.
