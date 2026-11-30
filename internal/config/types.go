@@ -128,12 +128,14 @@ type SizeBand struct {
 }
 
 // DefaultSizes are the built-in size expectations, which scoring.sizes overrides field by
-// field. They're a starting point that drifts as encoders do, which is why they're
-// configurable at all.
+// field. They're in H.264 terms: more efficient codecs are scaled up before comparing. The
+// 720p and 1080p ideals sit a little under the median of live H.264 WEB-DL and Blu-ray
+// releases (24 and 48 MB/min), and max leaves room for Blu-ray encodes while putting remuxes
+// out of band. They drift as encoders do, which is why they're configurable at all.
 var DefaultSizes = map[string]SizeBand{
 	"sd":    {Min: 2, Ideal: 8, Max: 30},
-	"720p":  {Min: 4, Ideal: 12, Max: 60},
-	"1080p": {Min: 8, Ideal: 25, Max: 120},
+	"720p":  {Min: 4, Ideal: 20, Max: 80},
+	"1080p": {Min: 8, Ideal: 40, Max: 160},
 	"2160p": {Min: 20, Ideal: 80, Max: 400},
 }
 

@@ -30,7 +30,7 @@ type Match struct {
 // MatchCandidate works out which of the requested episodes a candidate holds, from its filename
 // or, failing that, its post subject. It reports false when neither names one of them.
 func MatchCandidate(s SeriesRef, eps []EpisodeRef, c tv.Candidate) (Match, bool) {
-	title := TitleTokens(s.Title())
+	title := parseTitle(s.Title())
 	m, found := matchName(title, s, eps, c.Filename)
 	if found {
 		// The tokenization is the same one scoring will do, so the index carries over.
@@ -47,21 +47,24 @@ func MatchCandidate(s SeriesRef, eps []EpisodeRef, c tv.Candidate) (Match, bool)
 	return Match{}, false
 }
 
-// matchName finds the first episode code in name that the whole title precedes, and maps it
-// onto the requested episodes. It reports whether it found a code at all, which the caller
-// needs to tell "names no episode" from "names one we didn't ask for".
+// matchName finds the first episode code in name that the title names, and maps it onto the
+// requested episodes. It reports whether it found a code at all, which the caller needs to tell
+// "names no episode" from "names one we didn't ask for".
 //
-// Scanning on past a code the title doesn't precede is what lets a numeric title like "24" or
-// "1923" match: its own token is tried as a code first, fails the title test, and the real
-// code further along wins. Requiring the title before the code at all stops a series' title
-// words matching the episode's own title.
-func matchName(title []string, s SeriesRef, eps []EpisodeRef, name string) (Match, bool) {
+// Scanning on past a code the title doesn't lead up to is what lets a numeric title like "24"
+// or "1923" match: its own token is tried as a code first, fails the title test, and the real
+// code further along wins.
+func matchName(title titleSpec, s SeriesRef, eps []EpisodeRef, name string) (Match, bool) {
 	toks := tokenize(name)
 	for i := range toks {
-		if !containsAll(toks[:i], title) {
+		if !title.names(toks[:i]) {
 			continue
 		}
-		code, ok := parseCode(toks, i, s.Absolute && followsTitle(toks, i, title))
+		// A bare number is only ever read as absolute here, straight after the title (and
+		// perhaps a year), which is where absolute-numbered releases put it. Anywhere else
+		// it's more likely part of a tag ("DDP5.1"), a season-relative number ("S2 - 05"), or
+		// a part count.
+		code, ok := parseCode(toks, i, s.Absolute)
 		if !ok {
 			continue
 		}
@@ -78,24 +81,6 @@ func matchName(title []string, s SeriesRef, eps []EpisodeRef, name string) (Matc
 	return Match{}, false
 }
 
-// followsTitle reports whether toks[i] comes straight after the title, allowing only a year in
-// between. That's where absolute-numbered releases put the number, and anywhere else a bare
-// number is far more likely part of a tag: "DDP5.1", "H.264", "[1/45]", or an episode number
-// within a season after "S2 -" or "Season 2".
-func followsTitle(toks []token, i int, title []string) bool {
-	last := -1
-	for _, w := range title {
-		j := slices.IndexFunc(toks[:i], func(t token) bool { return t.text == w })
-		last = max(last, j)
-	}
-	for _, t := range toks[last+1 : i] {
-		if !reYear.MatchString(t.text) {
-			return false
-		}
-	}
-	return true
-}
-
 // token is a run of letters and digits in a release name, lowercased, with the separator that
 // preceded it. The separator matters only for '-', which joins a range.
 type token struct {
@@ -105,6 +90,9 @@ type token struct {
 	// only after a tight dash: "S01E02-03" is a double, but in "S01E02 - 5 Days" the 5 is
 	// the start of the episode's title.
 	spaced bool
+	// bracketed is set when a bracket or quote is among the separators, as when a name
+	// starts after "[Group] " or inside a post subject's quotes.
+	bracketed bool
 }
 
 // tightDash reports whether t follows a '-' with no whitespace around it.
@@ -122,12 +110,12 @@ func tokenize(s string) []token {
 	var toks []token
 	var b strings.Builder
 	var sep rune
-	var spaced bool
+	var spaced, bracketed bool
 	flush := func() {
 		if b.Len() > 0 {
-			toks = append(toks, token{text: b.String(), sep: sep, spaced: spaced})
+			toks = append(toks, token{text: b.String(), sep: sep, spaced: spaced, bracketed: bracketed})
 			b.Reset()
-			sep, spaced = 0, false
+			sep, spaced, bracketed = 0, false, false
 		}
 	}
 	for _, r := range s {
@@ -140,6 +128,9 @@ func tokenize(s string) []token {
 			// Keep a '-' among a run of separators, as in "E02 - E03".
 			if unicode.IsSpace(r) {
 				spaced = true
+			}
+			if strings.ContainsRune(`[]()"{}`, r) {
+				bracketed = true
 			}
 			if sep != '-' {
 				sep = r
@@ -172,7 +163,7 @@ func joinInitialisms(toks []token) []token {
 		for _, t := range toks[i:j] {
 			b.WriteString(t.text)
 		}
-		out = append(out, token{text: b.String(), sep: toks[i].sep, spaced: toks[i].spaced})
+		out = append(out, token{text: b.String(), sep: toks[i].sep, spaced: toks[i].spaced, bracketed: toks[i].bracketed})
 		i = j - 1
 	}
 	return out
@@ -180,7 +171,10 @@ func joinInitialisms(toks []token) []token {
 
 var (
 	parentheses = regexp.MustCompile(`\s*\([^)]*\)`)
-	stopWords   = map[string]bool{"a": true, "an": true, "the": true}
+	// stopWords are dropped from titles, and skipped in release names, since releases spell
+	// them inconsistently. "and" is here because "&" is a separator: "Law & Order" is
+	// released as "Law.and.Order".
+	stopWords = map[string]bool{"a": true, "an": true, "the": true, "and": true}
 )
 
 // TitleTokens normalizes a series title into the words a release name must contain.
@@ -196,13 +190,96 @@ func TitleTokens(title string) []string {
 	return words
 }
 
-func containsAll(toks []token, words []string) bool {
-	for _, w := range words {
-		if !slices.ContainsFunc(toks, func(t token) bool { return t.text == w }) {
+// countryTags are the country qualifiers releases and titles use to tell versions of a show
+// apart.
+var countryTags = map[string]bool{"us": true, "uk": true, "au": true, "nz": true, "ca": true}
+
+// titleSpec is a series title as matching needs it: its words, and the year or country its
+// parenthetical gives, which tell it from other shows of the same name.
+type titleSpec struct {
+	words         []string
+	joined        string
+	year, country string
+}
+
+func parseTitle(title string) titleSpec {
+	t := titleSpec{words: TitleTokens(title)}
+	t.joined = strings.Join(t.words, "")
+	for _, m := range parentheses.FindAllString(title, -1) {
+		for _, tok := range tokenize(m) {
+			switch {
+			case reYear.MatchString(tok.text):
+				t.year = tok.text
+			case countryTags[tok.text]:
+				t.country = tok.text
+			}
+		}
+	}
+	return t
+}
+
+// names reports whether the tokens before an episode code name this series.
+//
+// The title has to be the last thing before the code, give or take a year or country, so
+// "House" doesn't match "The Haunting of Hill House" or "Tiny House Hunters", and "Lost" doesn't
+// match "Lost Girl". In order, ignoring stop words, and spelled word by word or run together
+// ("Lost.Girl", "lostgirl").
+//
+// A year or country after it must agree with the title's own, when the title has one of that
+// kind: "The Office (US)" isn't "The.Office.UK", and "Doctor Who (2005)" isn't
+// "Doctor.Who.2024", which is numbered from its own season one.
+//
+// Before the title, only a release group tag is allowed: something bracketed ("[Group] Show"),
+// or a single token joined by a dash ("tvr-show"), at the start or after a bracket. A post
+// subject's quoted or parenthesized filename counts as bracketed, so the subject's own prefix
+// doesn't matter.
+func (t titleSpec) names(pre []token) bool {
+	k := len(pre)
+	for k > 0 {
+		tok := pre[k-1].text
+		switch {
+		case reYear.MatchString(tok):
+			if t.year != "" && tok != t.year {
+				return false
+			}
+		case countryTags[tok]:
+			if t.country != "" && tok != t.country {
+				return false
+			}
+		default:
+			goto title
+		}
+		k--
+	}
+title:
+	// Walk back over the title, accumulating what's been read, until it spells the title.
+	acc := ""
+	for acc != t.joined {
+		if k == 0 {
+			return false
+		}
+		tok := pre[k-1].text
+		k--
+		if stopWords[tok] {
+			continue
+		}
+		acc = tok + acc
+		if !strings.HasSuffix(t.joined, acc) {
 			return false
 		}
 	}
-	return true
+	for k > 0 && stopWords[pre[k-1].text] {
+		k--
+	}
+	switch {
+	case k == 0:
+		return true
+	case pre[k].bracketed:
+		return true
+	default:
+		// A group token dashed onto the title, at the start or itself after a bracket.
+		return pre[k].tightDash() && (k == 1 || pre[k-1].bracketed)
+	}
 }
 
 type codeKind int

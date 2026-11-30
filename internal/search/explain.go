@@ -27,8 +27,11 @@ func (s Score) Explain() string {
 		yes(s.SingleEpisode), yes(s.FilenameMatch), or(s.Ext, "-"), s.Extension, yes(s.InBand),
 		s.ResolutionName, s.Quality, s.Resolution, or(s.LanguageTag, "-"), s.Language, av, s.AV,
 		or(s.ModifierName, "-"), s.Modifier)
-	fmt.Fprintf(&b, "size=%.1fMB/min ideal=%g(%d) posted=%d score=%#011x",
-		s.MBPerMin, s.Ideal, s.Size, s.Recency, s.Pack())
+	size := fmt.Sprintf("%.1fMB/min", s.MBPerMin)
+	if s.Equivalent != s.MBPerMin {
+		size += fmt.Sprintf("(=%.1f)", s.Equivalent)
+	}
+	fmt.Fprintf(&b, "size=%s ideal=%g(%d) posted=%d score=%#011x", size, s.Ideal, s.Size, s.Recency, s.Pack())
 	if s.Disqualified != "" {
 		fmt.Fprintf(&b, "\ndisqualified: %s", s.Disqualified)
 	}

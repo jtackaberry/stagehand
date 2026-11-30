@@ -1,6 +1,7 @@
 package search
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -73,15 +74,22 @@ func (e *Easynews) Name() string { return EasynewsName }
 // alternation is loose: each alternative matches results mentioning any piece of it. Batching
 // several episodes into one query fills the page with other episodes, and whatever real result
 // falls past the cut is lost where no filtering can recover it. One episode per query stays
-// well under the cap in practice. When it doesn't, the episode is asked again one quoted alias
-// at a time, which comes back tighter, and only a single alias overflowing on its own is
-// reported.
+// well under the cap for most titles.
+//
+// A short, common title ("House", "Lost") still overflows, because the keywords match every
+// show with the word in it. Then the episode is also asked for as phrases joining the title
+// and each alias ("house s01e02"), and with the title's year or country if it has one ("house
+// 2004 s01e02"). Those miss releases that put something else between title and code, so
+// they're added to the full page's results rather than replacing them. For House s01e02 that
+// found 27 releases where the full page held 6.
 //
 // Any failed query fails the whole search. Results from the queries that worked would be
 // incomplete in a way the caller couldn't see, and an episode whose query failed would look
 // like one whose candidates have all vanished.
 func (e *Easynews) Search(ctx context.Context, req Request) ([]tv.Candidate, error) {
 	keywords := strings.Join(TitleTokens(req.Series.Title()), " ")
+	title := parseTitle(req.Series.Title())
+	qualifier := cmp.Or(title.year, title.country)
 	seen := make(map[string]bool)
 	var out []tv.Candidate
 	for _, ep := range req.Episodes {
@@ -97,23 +105,21 @@ func (e *Easynews) Search(ctx context.Context, req Request) ([]tv.Candidate, err
 		if err != nil {
 			return nil, err
 		}
-		if full && len(aliases) > 1 {
-			log.Debug("easynews page full, asking one alias at a time", "keywords", keywords, "aliases", aliases)
-			found = nil
+		if full {
+			log.Debug("easynews page full, asking for title phrases too", "keywords", keywords, "aliases", aliases)
 			for _, alias := range aliases {
-				more, full, err := e.query(ctx, keywords, []string{alias}, floor, req.MinSize)
-				if err != nil {
-					return nil, err
+				for _, phrase := range titlePhrases(keywords, qualifier, alias) {
+					more, full, err := e.query(ctx, "", []string{phrase}, floor, req.MinSize)
+					if err != nil {
+						return nil, err
+					}
+					if full {
+						log.Warn("easynews returned a full page, so some results were probably cut off",
+							"subject", phrase)
+					}
+					found = append(found, more...)
 				}
-				if full {
-					log.Warn("easynews returned a full page, so some results were probably cut off",
-						"keywords", keywords, "subject", alias)
-				}
-				found = append(found, more...)
 			}
-		} else if full {
-			log.Warn("easynews returned a full page, so some results were probably cut off",
-				"keywords", keywords, "subject", aliases[0])
 		}
 		for _, c := range found {
 			// The same file turns up for each alias that names it, and for each episode of a
@@ -125,6 +131,16 @@ func (e *Easynews) Search(ctx context.Context, req Request) ([]tv.Candidate, err
 		}
 	}
 	return out, nil
+}
+
+// titlePhrases are the phrases a full page is retried with: the title and alias together, and
+// with the title's qualifier between them when it has one.
+func titlePhrases(keywords, qualifier, alias string) []string {
+	phrases := []string{keywords + " " + alias}
+	if qualifier != "" {
+		phrases = append(phrases, keywords+" "+qualifier+" "+alias)
+	}
+	return phrases
 }
 
 // episodeFloor is the earliest post date worth asking about for one episode. Each query gets

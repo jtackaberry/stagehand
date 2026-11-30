@@ -84,14 +84,18 @@ func TestScoreFields(t *testing.T) {
 		{"2160p under SD refused", "Show.S01E01.4K.mkv", sized(80), SeriesRef{Runtime: 60, Quality: tv.QualitySD}, func(s Score) bool { return s.Disqualified != "" }},
 		{"no quality means Any", "Show.S01E01.2160p.mkv", sized(80), SeriesRef{Runtime: 60}, func(s Score) bool { return s.Resolution == 3 }},
 
-		{"at ideal", "Show.S01E01.1080p.mkv", sized(25), hour, func(s Score) bool { return s.InBand && s.Size == 63 }},
-		{"20% over ideal", "Show.S01E01.1080p.mkv", sized(25 * 1.2), hour, func(s Score) bool { return s.InBand && s.Size == 62 }},
+		{"at ideal", "Show.S01E01.1080p.mkv", sized(40), hour, func(s Score) bool { return s.InBand && s.Size == 63 }},
+		{"20% over ideal", "Show.S01E01.1080p.mkv", sized(40 * 1.2), hour, func(s Score) bool { return s.InBand && s.Size == 62 }},
 		// Undersized loses faster: a 1.25x shortfall is 1.8 steps, rounding to 2. Oversized, it
 		// would be 1.2 steps, rounding to 1.
-		{"25% under ideal", "Show.S01E01.1080p.mkv", sized(25 / 1.25), hour, func(s Score) bool { return s.InBand && s.Size == 61 }},
-		{"at max", "Show.S01E01.1080p.mkv", sized(120), hour, func(s Score) bool { return s.InBand }},
-		{"over max", "Show.S01E01.1080p.mkv", sized(121), hour, func(s Score) bool { return !s.InBand && s.Size == 63 }},
-		{"20% over max", "Show.S01E01.1080p.mkv", sized(120 * 1.2), hour, func(s Score) bool { return !s.InBand && s.Size == 62 }},
+		{"25% under ideal", "Show.S01E01.1080p.mkv", sized(40 / 1.25), hour, func(s Score) bool { return s.InBand && s.Size == 61 }},
+		{"at max", "Show.S01E01.1080p.mkv", sized(160), hour, func(s Score) bool { return s.InBand }},
+		{"over max", "Show.S01E01.1080p.mkv", sized(161), hour, func(s Score) bool { return !s.InBand && s.Size == 63 }},
+		{"20% over max", "Show.S01E01.1080p.mkv", sized(160 * 1.2), hour, func(s Score) bool { return !s.InBand && s.Size == 62 }},
+		{"hevc counts double", "Show.S01E01.1080p.x265.mkv", sized(20), hour, func(s Score) bool { return s.Equivalent == 40 && s.Size == 63 }},
+		{"hevc under min as h264 equivalent", "Show.S01E01.1080p.HEVC.mkv", sized(3.9), hour, func(s Score) bool { return s.Disqualified != "" }},
+		{"sample", "Show.S01E01.1080p.x264-GRP.sample.mkv", sized(40), hour, func(s Score) bool { return s.Disqualified == "a sample" }},
+		{"sample first", "sample-show.s01e01.1080p.x264-grp.mkv", sized(40), hour, func(s Score) bool { return s.Disqualified == "a sample" }},
 		{"at min", "Show.S01E01.1080p.mkv", sized(8), hour, func(s Score) bool { return s.InBand && s.Disqualified == "" }},
 		{"under min", "Show.S01E01.1080p.mkv", sized(7.9), hour, func(s Score) bool { return !s.InBand && s.Disqualified != "" }},
 		{"band is per resolution", "Show.S01E01.720p.mkv", sized(7.9), hour, func(s Score) bool { return s.InBand && s.Disqualified == "" }},
@@ -109,10 +113,10 @@ func TestScoreFields(t *testing.T) {
 func TestScoringConfig(t *testing.T) {
 	sc := mustScoring(t, config.Scoring{
 		Modifiers: map[string]int{"PROPER": 0, "NTb": 12, "huge": 999},
-		Sizes:     map[string]config.SizeBand{"1080p": {Ideal: 40, Max: 200}},
+		Sizes:     map[string]config.SizeBand{"1080p": {Ideal: 60, Max: 300}},
 	})
 	score := func(name string) Score {
-		return sc.Score(tv.Candidate{Filename: name, Size: sized(40)}, Match{Span: 1}, hour)
+		return sc.Score(tv.Candidate{Filename: name, Size: sized(60)}, Match{Span: 1}, hour)
 	}
 	if s := score("Show.S01E01.1080p.PROPER.mkv"); s.Modifier != 0 || s.ModifierName != "" {
 		t.Errorf("zero should remove a default modifier:\n%s", s.Explain())
@@ -123,7 +127,7 @@ func TestScoringConfig(t *testing.T) {
 	if s := score("Show.S01E01.1080p.huge.mkv"); s.Modifier != 255 {
 		t.Errorf("modifier should clamp to 255:\n%s", s.Explain())
 	}
-	if s := score("Show.S01E01.1080p.mkv"); s.Size != 63 || s.Ideal != 40 {
+	if s := score("Show.S01E01.1080p.mkv"); s.Size != 63 || s.Ideal != 60 {
 		t.Errorf("size override should move ideal:\n%s", s.Explain())
 	}
 

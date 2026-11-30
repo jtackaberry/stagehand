@@ -110,9 +110,8 @@ func TestEasynewsSearch(t *testing.T) {
 	}
 }
 
-// A full page for an episode's alternation is asked again one alias at a time, and only those
-// answers are kept, since the full page was cut off somewhere unknown.
-func TestEasynewsSplitsFullPage(t *testing.T) {
+// A full page is followed up with title phrases, and both answers are kept.
+func TestEasynewsFollowsUpFullPage(t *testing.T) {
 	fixture, err := os.ReadFile("testdata/easynews.xml")
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +125,7 @@ func TestEasynewsSplitsFullPage(t *testing.T) {
 	var subjects []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sbj := r.URL.Query().Get("sbj")
-		subjects = append(subjects, sbj)
+		subjects = append(subjects, r.URL.Query().Get("gps")+"/"+sbj)
 		if strings.Contains(sbj, "|") {
 			io.WriteString(w, full.String())
 			return
@@ -135,16 +134,17 @@ func TestEasynewsSplitsFullPage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	req := Request{Series: SeriesRef{Name: "Archer"}, Episodes: []EpisodeRef{{ID: 1, Season: 1, Episode: 2}}}
+	req := Request{Series: SeriesRef{Name: "Archer (2009)"}, Episodes: []EpisodeRef{{ID: 1, Season: 1, Episode: 2}}}
 	cands, err := newTestEasynews(t, srv).Search(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(subjects, []string{`"s01e02"|"1x02"`, `"s01e02"`, `"1x02"`}) {
-		t.Errorf("queries %q", subjects)
+	want := []string{`archer/"s01e02"|"1x02"`, `/"archer s01e02"`, `/"archer 2009 s01e02"`, `/"archer 1x02"`, `/"archer 2009 1x02"`}
+	if !slices.Equal(subjects, want) {
+		t.Errorf("queries %q, want %q", subjects, want)
 	}
-	if len(cands) != 9 {
-		t.Errorf("got %d candidates, want the fixture's 9 and none of the full page", len(cands))
+	if len(cands) != easynewsPageSize+9 {
+		t.Errorf("got %d candidates, want the full page's and the fixture's", len(cands))
 	}
 }
 

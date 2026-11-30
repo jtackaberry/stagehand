@@ -190,7 +190,10 @@ type Score struct {
 	// Size is how close the size is to ideal, 63 best; see sizeBucket.
 	Size     int     `json:"size"`
 	MBPerMin float64 `json:"mb_per_min"`
-	Ideal    float64 `json:"ideal"`
+	// Equivalent is MBPerMin as H.264 would need it, which is what the bands are in; see
+	// codecFactor.
+	Equivalent float64 `json:"equivalent"`
+	Ideal      float64 `json:"ideal"`
 	// Recency is days since 2000-01-01, the last tie-break: a newer post of the same thing is
 	// more likely to be complete.
 	Recency int `json:"recency"`
@@ -317,16 +320,35 @@ func (sc *Scoring) Score(c tv.Candidate, m Match, series SeriesRef) Score {
 		}
 	} else {
 		s.MBPerMin = float64(c.Size) / mib / float64(runtimeOr(series.Runtime))
-		s.InBand, s.Size = sizeBucket(s.MBPerMin, band)
-		if s.MBPerMin < band.Min && s.Disqualified == "" {
-			s.Disqualified = fmt.Sprintf("%.1f MB/min is below the %s minimum of %g", s.MBPerMin, res, band.Min)
+		s.Equivalent = s.MBPerMin * codecFactor(s.Video)
+		s.InBand, s.Size = sizeBucket(s.Equivalent, band)
+		if s.Equivalent < band.Min && s.Disqualified == "" {
+			s.Disqualified = fmt.Sprintf("%.1f MB/min (%.1f as H.264) is below the %s minimum of %g",
+				s.MBPerMin, s.Equivalent, res, band.Min)
 		}
+	}
+	// Samples are posted alongside releases and look like a tiny copy of them. Read from the
+	// whole name, since some put the word first ("sample-show.s01e02").
+	if s.Disqualified == "" && slices.ContainsFunc(tokenize(c.Filename), func(t token) bool { return t.text == "sample" }) {
+		s.Disqualified = "a sample"
 	}
 
 	if !c.PostedAt.IsZero() {
 		s.Recency = min(max(int(c.PostedAt.Sub(epoch).Hours()/24), 0), math.MaxUint16)
 	}
 	return s
+}
+
+// codecFactor converts a codec's MB per minute to what H.264 would need for the same quality,
+// so one set of size bands serves both. Live results put HEVC 1080p releases at a median of
+// 19 MB/min against H.264's 48, and AV1 lower still. Two is deliberately conservative for
+// AV1. Untagged files are assumed to be H.264, the commonest case.
+func codecFactor(video string) float64 {
+	switch video {
+	case "hevc", "av1":
+		return 2
+	}
+	return 1
 }
 
 // sizeBucket places a size relative to its resolution's band, in steps of 20%.
@@ -432,10 +454,12 @@ func avScore(toks []token) (video, audio string, score int) {
 
 var (
 	// dubTags name a dub language. On their own they suggest the file has only that.
-	dubTags = []string{"french", "truefrench", "german", "castellano", "spanish", "latino", "ita", "italian"}
+	dubTags = []string{"french", "truefrench", "german", "castellano", "spanish", "latino", "ita", "italian",
+		"nordic", "dutch", "swedish", "danish", "norwegian", "finnish", "polish", "russian", "czech",
+		"hungarian", "turkish", "portuguese", "hindi"}
 	// keepsOriginal tags say the original audio is probably there too: dual-language
 	// releases, and subtitled ones, where the original audio is the point.
-	keepsOriginal = []string{"multi", "dual", "subfrench", "vostfr", "subs", "subbed"}
+	keepsOriginal = []string{"multi", "dual", "subfrench", "vostfr", "subs", "subbed", "nlsubs", "swesub", "hebsub"}
 	// englishTags name English, which alongside a dub tag ("Ita.Eng") means it's included.
 	englishTags = []string{"eng", "english"}
 )
