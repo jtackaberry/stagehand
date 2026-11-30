@@ -23,9 +23,10 @@ func (s Score) Explain() string {
 	}
 	av := or(s.Video, "-") + "+" + or(s.Audio, "-")
 	var b strings.Builder
-	fmt.Fprintf(&b, "single=%s filename=%s ext=%s(%d) band=%s res=%s/%s(%d) av=%s(%d) mod=%s(%d) ",
+	fmt.Fprintf(&b, "single=%s filename=%s ext=%s(%d) band=%s res=%s/%s(%d) lang=%s(%d) av=%s(%d) mod=%s(%d) ",
 		yes(s.SingleEpisode), yes(s.FilenameMatch), or(s.Ext, "-"), s.Extension, yes(s.InBand),
-		s.ResolutionName, s.Quality, s.Resolution, av, s.AV, or(s.ModifierName, "-"), s.Modifier)
+		s.ResolutionName, s.Quality, s.Resolution, or(s.LanguageTag, "-"), s.Language, av, s.AV,
+		or(s.ModifierName, "-"), s.Modifier)
 	fmt.Fprintf(&b, "size=%.1fMB/min ideal=%g(%d) posted=%d score=%#011x",
 		s.MBPerMin, s.Ideal, s.Size, s.Recency, s.Pack())
 	if s.Disqualified != "" {

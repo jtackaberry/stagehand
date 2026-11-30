@@ -59,6 +59,14 @@ func TestScoreFields(t *testing.T) {
 		{"split archive", "Show.S01E01.1080p.mkv.001", sized(25), hour, func(s Score) bool { return s.Disqualified != "" }},
 		{"par2", "Show.S01E01.1080p.vol00+01.par2", sized(25), hour, func(s Score) bool { return s.Disqualified != "" }},
 		{"explicit resolution beats uhd", "Show.S01E01.1080p.UHD.BluRay.mkv", sized(25), hour, func(s Score) bool { return s.ResolutionName == Res1080 }},
+		{"no language tag", "Show.S01E01.1080p.x264.mkv", sized(25), hour, func(s Score) bool { return s.Language == 2 }},
+		{"lone dub", "Show.S01E01.GERMAN.1080p.x264.mkv", sized(25), hour, func(s Score) bool { return s.Language == 0 }},
+		{"dual language", "Show.S01E01.German.DL.1080p.x264.mkv", sized(25), hour, func(s Score) bool { return s.Language == 1 }},
+		{"web-dl isn't dual language", "Show.S01E01.1080p.WEB-DL.x264.mkv", sized(25), hour, func(s Score) bool { return s.Language == 2 }},
+		{"multi", "Show.S01E01.MULTi.1080p.x264.mkv", sized(25), hour, func(s Score) bool { return s.Language == 1 }},
+		{"subtitled", "Show.S01E01.subfrench.1080p.x264.mkv", sized(25), hour, func(s Score) bool { return s.Language == 1 }},
+		{"dub with english", "Show.S01E01.Ita.Eng.720p.x264.mkv", sized(12), hour, func(s Score) bool { return s.Language == 1 }},
+		{"other subscription language", "Show.S01E01.GERMAN.1080p.x264.mkv", sized(25), SeriesRef{Runtime: 60, Quality: tv.QualityHD, Language: "de"}, func(s Score) bool { return s.Language == 2 }},
 		{"underscore delimited", "Show_S01E01_1080p_x264_AAC.mkv", sized(25), hour, func(s Score) bool { return s.AV == 2 }},
 
 		{"highest modifier wins", "Show.S01E01.1080p.WEB-DL.PROPER.mkv", sized(25), hour, func(s Score) bool { return s.Modifier == 9 && s.ModifierName == "proper" }},
@@ -192,11 +200,12 @@ func TestPackOrdersByField(t *testing.T) {
 		{"size", Score{Size: 1}, Score{Recency: 65535}},
 		{"modifier", Score{Modifier: 1}, Score{Size: 63, Recency: 65535}},
 		{"av", Score{AV: 1}, Score{Modifier: 255, Size: 63, Recency: 65535}},
-		{"resolution", Score{Resolution: 1}, Score{AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
-		{"band", Score{InBand: true}, Score{Resolution: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
-		{"extension", Score{Extension: 1}, Score{InBand: true, Resolution: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
-		{"filename", Score{FilenameMatch: true}, Score{Extension: 3, InBand: true, Resolution: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
-		{"single", Score{SingleEpisode: true}, Score{FilenameMatch: true, Extension: 3, InBand: true, Resolution: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"language", Score{Language: 1}, Score{AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"resolution", Score{Resolution: 1}, Score{Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"band", Score{InBand: true}, Score{Resolution: 3, Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"extension", Score{Extension: 1}, Score{InBand: true, Resolution: 3, Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"filename", Score{FilenameMatch: true}, Score{Extension: 3, InBand: true, Resolution: 3, Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"single", Score{SingleEpisode: true}, Score{FilenameMatch: true, Extension: 3, InBand: true, Resolution: 3, Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
 	}
 	for _, tt := range tests {
 		if tt.high.Pack() <= tt.low.Pack() {

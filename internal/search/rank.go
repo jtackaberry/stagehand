@@ -174,6 +174,11 @@ type Score struct {
 	Resolution     int        `json:"resolution"`
 	ResolutionName Resolution `json:"resolution_name"`
 	Quality        tv.Quality `json:"quality"`
+	// Language is 2 with no language tag, 1 when the tags suggest the original audio is
+	// still there, and 0 for a lone dub; see languageOf. It outranks codec tags because a
+	// DTS track in a language you don't want isn't better audio.
+	Language    int    `json:"language"`
+	LanguageTag string `json:"language_tag,omitempty"`
 	// AV scores the codec tags; see avScore.
 	AV    int    `json:"av"`
 	Video string `json:"video,omitempty"`
@@ -206,11 +211,12 @@ func bit(b bool) int64 {
 // the next.
 func (s Score) Pack() int64 {
 	field := func(v, width int) int64 { return int64(min(max(v, 0), 1<<width-1)) }
-	return bit(s.SingleEpisode)<<40 |
-		bit(s.FilenameMatch)<<39 |
-		field(s.Extension, 2)<<37 |
-		bit(s.InBand)<<36 |
-		field(s.Resolution, 2)<<34 |
+	return bit(s.SingleEpisode)<<42 |
+		bit(s.FilenameMatch)<<41 |
+		field(s.Extension, 2)<<39 |
+		bit(s.InBand)<<38 |
+		field(s.Resolution, 2)<<36 |
+		field(s.Language, 2)<<34 |
 		field(s.AV, 4)<<30 |
 		field(s.Modifier, 8)<<22 |
 		field(s.Size, 6)<<16 |
@@ -299,6 +305,7 @@ func (sc *Scoring) Score(c tv.Candidate, m Match, series SeriesRef) Score {
 		s.Disqualified = fmt.Sprintf("%s isn't acceptable for quality %s", res, s.Quality)
 	}
 
+	s.LanguageTag, s.Language = languageOf(toks, series.Language)
 	s.Video, s.Audio, s.AV = avScore(toks)
 	s.ModifierName, s.Modifier = sc.modifierOf(toks)
 
@@ -421,6 +428,51 @@ func avScore(toks []token) (video, audio string, score int) {
 		}
 	}
 	return video, audio, score
+}
+
+var (
+	// dubTags name a dub language. On their own they suggest the file has only that.
+	dubTags = []string{"french", "truefrench", "german", "castellano", "spanish", "latino", "ita", "italian"}
+	// keepsOriginal tags say the original audio is probably there too: dual-language
+	// releases, and subtitled ones, where the original audio is the point.
+	keepsOriginal = []string{"multi", "dual", "subfrench", "vostfr", "subs", "subbed"}
+	// englishTags name English, which alongside a dub tag ("Ita.Eng") means it's included.
+	englishTags = []string{"eng", "english"}
+)
+
+// languageOf rates a release's language tags for an English-language subscription: 2 for none,
+// 1 for tags that suggest the original audio is still there ("MULTI", "German.DL",
+// "subfrench", "Ita.Eng"), 0 for a dub language alone.
+//
+// Other languages score 2 regardless. Their release conventions differ, and guessing at them
+// would demote exactly the files such a subscription wants.
+func languageOf(toks []token, language string) (string, int) {
+	if language != "" && !strings.EqualFold(language, "en") && !strings.EqualFold(language, "eng") {
+		return "", 2
+	}
+	dub, kept := "", ""
+	for i, t := range toks {
+		// "DL" is dual-language only after a language ("German.DL"). Elsewhere it's the tail of
+		// WEB-DL.
+		dualDL := t.text == "dl" && i > 0 && slices.Contains(dubTags, toks[i-1].text)
+		switch {
+		case dualDL, slices.Contains(keepsOriginal, t.text), slices.Contains(englishTags, t.text):
+			if kept == "" {
+				kept = t.text
+			}
+		case slices.Contains(dubTags, t.text):
+			if dub == "" {
+				dub = t.text
+			}
+		}
+	}
+	switch {
+	case kept != "":
+		return kept, 1
+	case dub != "":
+		return dub, 0
+	}
+	return "", 2
 }
 
 func videoName(tag string) string {

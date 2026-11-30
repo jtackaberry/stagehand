@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"strings"
@@ -89,7 +90,7 @@ func runSearch(cmd *cobra.Command, args []string) error {
 		SearchString: s.SearchString,
 		Runtime:      s.Runtime,
 		Quality:      s.Quality,
-		Language:     s.Language,
+		Language:     cmp.Or(s.Language, cfg.Misc.Language),
 		Identifier:   s.Identifier,
 		Absolute:     search.UsesAbsolute(s.Identifier, s.Genres, all),
 		LastEpisode:  search.LastEpisodes(all),
