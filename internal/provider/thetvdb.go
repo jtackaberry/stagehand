@@ -96,6 +96,10 @@ type tvdbSeriesExtended struct {
 	OriginalCountry string       `json:"originalCountry"`
 	Country         string       `json:"country"`
 	OriginalNetwork *tvdbCompany `json:"originalNetwork"`
+	// Which language names are in, and which translations exist. See thetvdb_language.go.
+	OriginalLanguage     string   `json:"originalLanguage"`
+	NameTranslations     []string `json:"nameTranslations"`
+	OverviewTranslations []string `json:"overviewTranslations"`
 }
 
 // tvdbStatus is where a series is in its life, as TheTVDB words it.
@@ -144,9 +148,10 @@ type tvdbUpdate struct {
 
 // TheTVDB is a Provider backed by TheTVDB's v4 API.
 type TheTVDB struct {
-	client  *http.Client
-	pin     string
-	baseURL string
+	client   *http.Client
+	pin      string
+	baseURL  string
+	language string // TheTVDB's code, or empty for original-language names
 
 	// The token is held in memory only. Persisting it would save one request per start and
 	// buy a class of problem -- a stored credential that outlives its validity -- that is not
@@ -165,6 +170,10 @@ type TheTVDBOptions struct {
 	// PIN is the subscriber PIN for users on TheTVDB's user-supported licence. Empty for
 	// everyone else.
 	PIN string
+
+	// Language is the language to ask for names in, as an ISO 639-1 code such as "en". Empty
+	// means each series' original language.
+	Language string
 }
 
 // NewTheTVDB returns a provider. It makes no requests: the first call logs in.
@@ -173,7 +182,7 @@ func NewTheTVDB(opts TheTVDBOptions) *TheTVDB {
 	if client == nil {
 		client = http.DefaultClient
 	}
-	return &TheTVDB{client: client, pin: opts.PIN, baseURL: theTVDBBaseURL}
+	return &TheTVDB{client: client, pin: opts.PIN, baseURL: theTVDBBaseURL, language: theTVDBLanguage(opts.Language)}
 }
 
 // TheTVDB answers the Provider interface, checked here so that it fails to build rather than
@@ -426,7 +435,14 @@ func (t *TheTVDB) Series(ctx context.Context, id, ordering string) (*Series, err
 		}
 	}
 
-	series.Episodes, err = t.episodes(ctx, id, ordering)
+	if t.wantsTranslation(record) {
+		if err := t.translateSeries(ctx, id, record, series); err != nil {
+			return nil, err
+		}
+		series.Episodes, err = t.translatedEpisodes(ctx, id, ordering)
+	} else {
+		series.Episodes, err = t.episodes(ctx, id, ordering, "")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -461,9 +477,14 @@ func (t *TheTVDB) extended(ctx context.Context, id string) (*tvdbSeriesExtended,
 	return &record, nil
 }
 
-// episodes walks the paginated episode list.
-func (t *TheTVDB) episodes(ctx context.Context, id, ordering string) ([]Episode, error) {
-	path := fmt.Sprintf("/series/%s/episodes/%s?page=0", url.PathEscape(id), url.PathEscape(ordering))
+// episodes walks the paginated episode list, in the given language or, when that's empty, the
+// series' original language.
+func (t *TheTVDB) episodes(ctx context.Context, id, ordering, language string) ([]Episode, error) {
+	path := fmt.Sprintf("/series/%s/episodes/%s", url.PathEscape(id), url.PathEscape(ordering))
+	if language != "" {
+		path += "/" + url.PathEscape(language)
+	}
+	path += "?page=0"
 
 	var episodes []Episode
 	for page := 0; page < theTVDBMaxPages; page++ {

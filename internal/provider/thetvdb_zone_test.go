@@ -1,6 +1,9 @@
 package provider
 
 import (
+	"context"
+	"fmt"
+	"net/http"
 	"testing"
 	"time"
 	_ "time/tzdata" // so the zone table is checked the same way on every platform
@@ -48,5 +51,63 @@ func TestTheTVDBAirsAt(t *testing.T) {
 	}
 	if theTVDBAirsAt("", "21:00", ny) != nil || theTVDBAirsAt("2026-03-08", "", ny) != nil {
 		t.Error("a missing date or time produced an air time")
+	}
+}
+
+// A series in another language is fetched translated, and anything without a translation
+// keeps its original name rather than coming back nameless.
+func TestTheTVDBTranslates(t *testing.T) {
+	fake := newFakeTVDB(t)
+	var paths []string
+	fake.paths["/series/1/extended"] = func(w http.ResponseWriter, r *http.Request) {
+		writeData(w, map[string]any{"id": 1, "name": "ワンピース", "originalLanguage": "jpn",
+			"nameTranslations": []string{"eng", "fra"}})
+	}
+	fake.paths["/series/1/translations/eng"] = func(w http.ResponseWriter, r *http.Request) {
+		writeData(w, map[string]any{"name": "One Piece"})
+	}
+	fake.paths["/series/1/episodes/default/eng"] = func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		writeData(w, map[string]any{"episodes": []any{
+			map[string]any{"id": 11, "seasonNumber": 1, "number": 1, "name": "I'm Luffy!"},
+			map[string]any{"id": 12, "seasonNumber": 1, "number": 2, "name": nil},
+		}})
+	}
+	fake.paths["/series/1/episodes/default"] = func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		writeData(w, map[string]any{"episodes": []any{
+			map[string]any{"id": 11, "seasonNumber": 1, "number": 1, "name": "俺はルフィ！"},
+			map[string]any{"id": 12, "seasonNumber": 1, "number": 2, "name": "大剣豪現る！"},
+		}})
+	}
+
+	client := fake.provider()
+	client.language = theTVDBLanguage("en")
+	series, err := client.Series(context.Background(), "1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if series.Name != "One Piece" || series.Episodes[0].Name != "I'm Luffy!" || series.Episodes[1].Name != "大剣豪現る！" {
+		t.Errorf("got %q with episodes %q and %q", series.Name, series.Episodes[0].Name, series.Episodes[1].Name)
+	}
+
+	// A series already in the configured language costs no extra requests.
+	paths = nil
+	fake.paths["/series/1/extended"] = func(w http.ResponseWriter, r *http.Request) {
+		writeData(w, map[string]any{"id": 1, "name": "Dexter", "originalLanguage": "eng", "nameTranslations": []string{"eng"}})
+	}
+	if _, err := client.Series(context.Background(), "1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(paths) != "[/series/1/episodes/default]" {
+		t.Errorf("same-language series fetched %v", paths)
+	}
+}
+
+func TestTheTVDBLanguage(t *testing.T) {
+	for in, want := range map[string]string{"en": "eng", "EN-gb": "eng", "ja": "jpn", "deu": "deu", "xx": "", "": ""} {
+		if got := theTVDBLanguage(in); got != want {
+			t.Errorf("theTVDBLanguage(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

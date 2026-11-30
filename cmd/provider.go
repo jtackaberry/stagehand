@@ -145,7 +145,7 @@ func newProviderRegistry(cfg config.Root) (*provider.Registry, error) {
 	registry, err := provider.NewRegistry(provider.Options{
 		Enabled: cfg.Providers.Enabled,
 		Client:  client,
-		TheTVDB: provider.TheTVDBOptions{PIN: cfg.Providers.TheTVDB.PIN},
+		TheTVDB: provider.TheTVDBOptions{PIN: cfg.Providers.TheTVDB.PIN, Language: cfg.Misc.Language},
 	})
 	if err != nil {
 		return nil, usageErrorf("%v", err)

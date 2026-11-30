@@ -43,8 +43,9 @@ func NewRegistry(opts Options) (*Registry, error) {
 		switch strings.ToLower(strings.TrimSpace(name)) {
 		case theTVDBName:
 			registry.providers = append(registry.providers, NewTheTVDB(TheTVDBOptions{
-				Client: opts.Client,
-				PIN:    opts.TheTVDB.PIN,
+				Client:   opts.Client,
+				PIN:      opts.TheTVDB.PIN,
+				Language: opts.TheTVDB.Language,
 			}))
 		case "":
 			continue
