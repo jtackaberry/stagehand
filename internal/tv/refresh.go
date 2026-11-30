@@ -11,6 +11,12 @@ import "time"
 // then if the preferred provider changed in the meantime, and since the preferred provider
 // defines episode numbering, a stale merge renumbers the series wrongly.
 type SeriesRefresh struct {
+	// Preferred is the provider the refresh was built around: the one whose episodes everything
+	// else was reconciled against, fetched with the series' ordering. The store refuses the
+	// refresh if the series' preferred provider has changed since, because both the grouping
+	// and the numbering would be from the wrong point of view.
+	Preferred string
+
 	// Sources holds one entry per provider that took part in this refresh, in configured
 	// provider order. That order breaks ties between non-preferred providers when merging.
 	//

@@ -21,7 +21,7 @@ type epSpec struct {
 // refresh builds a single-provider refresh from "a" for a series named name, with one
 // episode per spec.
 func refresh(name string, eps ...epSpec) tv.SeriesRefresh {
-	r := tv.SeriesRefresh{Sources: []tv.SeriesSource{{
+	r := tv.SeriesRefresh{Preferred: "a", Sources: []tv.SeriesSource{{
 		Provider: "a", ID: "100", Info: tv.SeriesInfo{Name: name, Genres: []string{"Drama"}},
 		Refs: map[tv.RefKind]string{tv.RefKindIMDB: "tt1"},
 	}}}
@@ -161,6 +161,15 @@ func testRefreshRefusals(t *testing.T, name string, new backendFunc) {
 	if _, err := st.ApplyRefresh(ctx, id, partial); !errors.Is(err, store.ErrPreferredMissing) {
 		t.Errorf("refresh without the preferred provider = %v, want ErrPreferredMissing", err)
 	}
+
+	// A refresh built around another provider has the wrong numbering, even if it includes
+	// the preferred one.
+	stale := refresh("Renamed")
+	stale.Preferred = "b"
+	stale.Sources = append(stale.Sources, tv.SeriesSource{Provider: "b", ID: "200", Info: tv.SeriesInfo{Name: "Renamed"}})
+	if _, err := st.ApplyRefresh(ctx, id, stale); !errors.Is(err, store.ErrPreferredChanged) {
+		t.Errorf("refresh built for another provider = %v, want ErrPreferredChanged", err)
+	}
 	if sr, _ := st.Series(ctx, id); sr.Name != "Some Show" {
 		t.Errorf("refused refresh renamed the series to %q", sr.Name)
 	}
@@ -201,6 +210,7 @@ func testConvergedOrphanReleasesIDs(t *testing.T, name string, new backendFunc) 
 	b := tv.ProviderEpisode{Provider: "b", ProviderID: "X", Season: 1, Episode: 2}
 	both := func(groups ...tv.EpisodeGroup) tv.SeriesRefresh {
 		return tv.SeriesRefresh{
+			Preferred: "a",
 			Sources: []tv.SeriesSource{
 				{Provider: "a", ID: "100", Info: tv.SeriesInfo{Name: "Show"}},
 				{Provider: "b", ID: "200", Info: tv.SeriesInfo{Name: "Show"}},

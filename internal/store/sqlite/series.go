@@ -86,6 +86,9 @@ func (s *Store) ApplyRefresh(ctx context.Context, seriesID int64, r tv.SeriesRef
 }
 
 func checkPreferred(preferred string, r tv.SeriesRefresh) error {
+	if r.Preferred != preferred {
+		return fmt.Errorf("%w: built for %q, series prefers %s", store.ErrPreferredChanged, r.Preferred, preferred)
+	}
 	if !slices.ContainsFunc(r.Sources, func(src tv.SeriesSource) bool { return src.Provider == preferred }) {
 		return fmt.Errorf("%w: %s", store.ErrPreferredMissing, preferred)
 	}

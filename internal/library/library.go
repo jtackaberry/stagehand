@@ -262,7 +262,19 @@ func (l *Library) RefreshAll() *task.Handle {
 // and double episodes all the time.
 const conflictThreshold = 0.10
 
+// refresh refreshes a series, building the refresh again if the preferred provider changed
+// while it was being fetched. Once is enough: losing that race twice in a row takes a user
+// changing provider back and forth, and the next refresh will catch up anyway.
 func (l *Library) refresh(ctx context.Context, seriesID int64) error {
+	err := l.refreshOnce(ctx, seriesID)
+	if errors.Is(err, store.ErrPreferredChanged) {
+		log.Debug("preferred provider changed during refresh, retrying", "series", seriesID)
+		err = l.refreshOnce(ctx, seriesID)
+	}
+	return err
+}
+
+func (l *Library) refreshOnce(ctx context.Context, seriesID int64) error {
 	s, err := l.store.Series(ctx, seriesID)
 	if err != nil {
 		return err
@@ -405,7 +417,7 @@ func (l *Library) fetch(ctx context.Context, providerName, id, ordering string) 
 // result as a refresh, without a verdict: whether one is warranted is the caller's call. The
 // reconciler's result comes back too, for reporting.
 func buildRefresh(preferred string, sources []source) (tv.SeriesRefresh, reconcile.Result) {
-	var r tv.SeriesRefresh
+	r := tv.SeriesRefresh{Preferred: preferred}
 	in := reconcile.Input{Preferred: preferred, Providers: []string{preferred}, Episodes: map[string][]reconcile.Episode{}}
 	// The reconciler hands back pointers into its input, so this finds the full episode each
 	// one was converted from.

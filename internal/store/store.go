@@ -55,6 +55,11 @@ var (
 	// Episode numbering comes from that provider, so without it every episode would look
 	// unlisted and be orphaned or deleted.
 	ErrPreferredMissing = errors.New("refresh does not include the preferred provider")
+
+	// ErrPreferredChanged means a refresh was built around a provider that's no longer the
+	// series' preferred one, typically because the user changed it while the refresh was
+	// fetching. Building the refresh again is the fix.
+	ErrPreferredChanged = errors.New("preferred provider changed during refresh")
 )
 
 // ProviderIDClaimedError names the series that already owns a provider id.

@@ -371,3 +371,58 @@ func TestReconciledSetSplitsAmbiguousGroups(t *testing.T) {
 		t.Errorf("groups %v, want %s", got, want)
 	}
 }
+
+// flipStore changes a series' preferred provider just before the first refresh is applied, as
+// a user would by changing it while the refresh was fetching.
+type flipStore struct {
+	store.Store
+	to      string
+	applied []string
+}
+
+func (f *flipStore) ApplyRefresh(ctx context.Context, id int64, r tv.SeriesRefresh) (tv.EpisodePlan, error) {
+	if len(f.applied) == 0 {
+		s, err := f.Store.Series(ctx, id)
+		if err != nil {
+			return tv.EpisodePlan{}, err
+		}
+		s.Subscription.Preferred = f.to
+		if err := f.Store.UpdateSubscription(ctx, id, s.Subscription); err != nil {
+			return tv.EpisodePlan{}, err
+		}
+	}
+	f.applied = append(f.applied, r.Preferred)
+	return f.Store.ApplyRefresh(ctx, id, r)
+}
+
+// A refresh that loses a race with a change of preferred provider is rebuilt around the new
+// one rather than failing or, worse, being stored from the old point of view.
+func TestRefreshRetriesWhenPreferredChanges(t *testing.T) {
+	st, err := sqlite.Open(sqlite.Options{Path: filepath.Join(t.TempDir(), "tv.db"),
+		OpenOptions: store.OpenOptions{Migrate: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+	a := &fakeProvider{name: "a", series: map[string]*provider.Series{"1": show("1", "Show")}}
+	b := &fakeProvider{name: "b", series: map[string]*provider.Series{"x": show("x", "Show")}}
+	fs := &flipStore{Store: st, to: "b"}
+	lib := New(fs, fakeProviders{a, b}, task.NewRegistry(ctx), Options{Separator: "_"})
+
+	id, err := lib.Add(AddRequest{Provider: "a", ID: "1"}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := buildRefresh("a", []source{{"a", a.series["1"]}, {"b", b.series["x"]}})
+	if _, err := st.ApplyRefresh(ctx, id, r); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := wait(t, lib.Refresh(id)); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if got, want := fmt.Sprint(fs.applied), "[a b]"; got != want {
+		t.Errorf("refreshes applied for %s, want %s", got, want)
+	}
+}
