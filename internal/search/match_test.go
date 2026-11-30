@@ -98,6 +98,12 @@ func TestMatchCandidate(t *testing.T) {
 			"The Office (2005) S02E01 (1080p).mkv", "", []int64{1}, 1, true},
 		{"subject's quoted filename", SeriesRef{Name: "Archer (2009)"}, []EpisodeRef{ep(1, 2, 13, 0, "")},
 			"0c718b55.mkv", `"0c718b55211dd96b2c79766f.80aa4" yEnc (01/92) (tvr-archer-s02e13-1080p.mkv AutoUnRAR) 822.0 MB`, []int64{1}, 1, false},
+		{"short spelling", SeriesRef{Name: "Frieren: Beyond Journey's End", SearchString: "frieren"}, []EpisodeRef{ep(1, 1, 5, 5, "")},
+			"[Group] Frieren - S01E05 [1080p].mkv", "", []int64{1}, 1, true},
+		{"name still counts beside a spelling", SeriesRef{Name: "Frieren: Beyond Journey's End", SearchString: "frieren"}, []EpisodeRef{ep(1, 1, 5, 5, "")},
+			"[MALD] Frieren Beyond Journey's End (2023) S01E05 (1080p WEB-DL).mkv", "", []int64{1}, 1, true},
+		{"second spelling", SeriesRef{Name: "Frieren: Beyond Journey's End", SearchString: "frieren, Sousou no Frieren"}, []EpisodeRef{ep(1, 1, 5, 5, "")},
+			"[Judas] Sousou no Frieren - S01E05.mkv", "", []int64{1}, 1, true},
 		{"numeric title", SeriesRef{Name: "24"}, []EpisodeRef{ep(1, 1, 2, 0, "")},
 			"24.S01E02.mkv", "", []int64{1}, 1, true},
 

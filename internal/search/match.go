@@ -30,8 +30,11 @@ type Match struct {
 // MatchCandidate works out which of the requested episodes a candidate holds, from its filename
 // or, failing that, its post subject. It reports false when neither names one of them.
 func MatchCandidate(s SeriesRef, eps []EpisodeRef, c tv.Candidate) (Match, bool) {
-	title := parseTitle(s.Title())
-	m, found := matchName(title, s, eps, c.Filename)
+	var titles []titleSpec
+	for _, t := range s.MatchTitles() {
+		titles = append(titles, parseTitle(t))
+	}
+	m, found := matchName(titles, s, eps, c.Filename)
 	if found {
 		// The tokenization is the same one scoring will do, so the index carries over.
 		// A filename naming some other episode settles it. Falling back to the subject then
@@ -40,7 +43,7 @@ func MatchCandidate(s SeriesRef, eps []EpisodeRef, c tv.Candidate) (Match, bool)
 		return m, len(m.Episodes) > 0
 	}
 	if c.Subject != "" {
-		m, _ := matchName(title, s, eps, c.Subject)
+		m, _ := matchName(titles, s, eps, c.Subject)
 		m.TagsFrom = 0
 		return m, len(m.Episodes) > 0
 	}
@@ -54,10 +57,10 @@ func MatchCandidate(s SeriesRef, eps []EpisodeRef, c tv.Candidate) (Match, bool)
 // Scanning on past a code the title doesn't lead up to is what lets a numeric title like "24"
 // or "1923" match: its own token is tried as a code first, fails the title test, and the real
 // code further along wins.
-func matchName(title titleSpec, s SeriesRef, eps []EpisodeRef, name string) (Match, bool) {
+func matchName(titles []titleSpec, s SeriesRef, eps []EpisodeRef, name string) (Match, bool) {
 	toks := tokenize(name)
 	for i := range toks {
-		if !title.names(toks[:i]) {
+		if !slices.ContainsFunc(titles, func(t titleSpec) bool { return t.names(toks[:i]) }) {
 			continue
 		}
 		// A bare number is only ever read as absolute here, straight after the title (and

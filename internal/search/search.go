@@ -35,7 +35,8 @@ type Request struct {
 // SeriesRef is what searching needs to know about a series.
 type SeriesRef struct {
 	Name string
-	// SearchString replaces Name for both querying and title matching.
+	// SearchString is the user's own spellings of the title, comma-separated. When set, they
+	// replace Name for querying, and are accepted alongside it for matching; see Spellings.
 	SearchString string
 	// Runtime is in minutes.
 	Runtime    int
@@ -49,12 +50,32 @@ type SeriesRef struct {
 	LastEpisode map[int]int
 }
 
-// Title is the name the series is searched and matched under.
-func (s SeriesRef) Title() string {
-	if s.SearchString != "" {
-		return s.SearchString
+// Spellings are the user's own spellings of the title, from SearchString.
+func (s SeriesRef) Spellings() []string {
+	var out []string
+	for _, part := range strings.Split(s.SearchString, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
 	}
-	return s.Name
+	return out
+}
+
+// QueryTitles are the titles a searcher queries under: the user's spellings if there are any,
+// otherwise the name. A spelling is often there to widen a query the name makes too narrow
+// ("frieren" for "Frieren: Beyond Journey's End"), or to narrow one it makes too vague.
+func (s SeriesRef) QueryTitles() []string {
+	if sp := s.Spellings(); len(sp) > 0 {
+		return sp
+	}
+	return []string{s.Name}
+}
+
+// MatchTitles are the titles a release name may use: the name and every spelling, each held
+// to the same title rule. The name always counts, so a shorter spelling widens matching
+// ("Frieren - S01E05") without losing the releases that spell the title out in full.
+func (s SeriesRef) MatchTitles() []string {
+	return append([]string{s.Name}, s.Spellings()...)
 }
 
 // EpisodeRef is what searching needs to know about an episode.

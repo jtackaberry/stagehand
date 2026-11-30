@@ -16,6 +16,7 @@ import (
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/provider"
 	"go.urandom.ca/stagehand/internal/reconcile"
+	"go.urandom.ca/stagehand/internal/search"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
 )
@@ -62,6 +63,9 @@ var (
 		Short: "Change subscription settings",
 		Long: "Keys: provider, ordering, quality, path, flat, paused, identifier, search_string, " +
 			"language, warn_conflicts. An empty value clears ordering, search_string and language.\n\n" +
+			"search_string is the title spelled your own way, or several ways separated by commas. " +
+			"Searches query those instead of the series name, and releases may use any of them or " +
+			"the name.\n\n" +
 			"provider switches the preferred provider, finding the series there first if need be, " +
 			"and renumbers the episodes to that provider's codes. It clears the ordering, and can't " +
 			"be combined with other keys. Downloaded files keep their names, so with any downloads " +
@@ -112,7 +116,7 @@ func init() {
 	f.StringVar(&seriesFlags.path, "path", "", `series directory (default: derived from the series name)`)
 	f.BoolVar(&seriesFlags.flat, "flat", false, `put episodes directly in the series directory, without season directories`)
 	f.StringVar(&seriesFlags.identifier, "identifier", "epcode", `how releases name episodes: epcode or date`)
-	f.StringVar(&seriesFlags.searchString, "search-string", "", `search for this instead of the series name`)
+	f.StringVar(&seriesFlags.searchString, "search-string", "", `query these comma-separated spellings instead of the series name, and accept them in release names`)
 	f.StringVar(&seriesFlags.language, "language", "", `language to prefer, overriding misc.language`)
 	f.StringVar(&seriesFlags.catalogue, "catalogue", "none", `episodes already aired: none or aired`)
 	f.BoolVar(&seriesFlags.paused, "paused", false, `subscribe paused`)
@@ -297,6 +301,9 @@ func printSeries(cmd *cobra.Command, s *tv.Series) {
 	if s.SearchString != "" {
 		row("search_string", s.SearchString)
 	}
+	ref := search.SeriesRef{Name: s.Name, SearchString: s.SearchString}
+	row("queried as", strings.Join(ref.QueryTitles(), "; "))
+	row("matched as", strings.Join(ref.MatchTitles(), "; "))
 	if s.Language != "" {
 		row("language", s.Language)
 	}

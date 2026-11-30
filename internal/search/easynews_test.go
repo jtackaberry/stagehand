@@ -148,6 +148,25 @@ func TestEasynewsFollowsUpFullPage(t *testing.T) {
 	}
 }
 
+// Each of the user's spellings is its own query, and the name isn't asked about at all.
+func TestEasynewsQueriesEachSpelling(t *testing.T) {
+	srv, seen := easynewsServer(t, http.StatusOK)
+	req := Request{
+		Series:   SeriesRef{Name: "Frieren: Beyond Journey's End", SearchString: "frieren, Sousou no Frieren"},
+		Episodes: []EpisodeRef{{ID: 1, Season: 1, Episode: 5}},
+	}
+	if _, err := newTestEasynews(t, srv).Search(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	var gps []string
+	for _, r := range *seen {
+		gps = append(gps, r.URL.Query().Get("gps"))
+	}
+	if want := []string{"frieren", "sousou no frieren"}; !slices.Equal(gps, want) {
+		t.Errorf("queried %q, want %q", gps, want)
+	}
+}
+
 func TestEasynewsErrors(t *testing.T) {
 	req := Request{Series: SeriesRef{Name: "Archer"}, Episodes: []EpisodeRef{{ID: 1, Season: 1, Episode: 2}}}
 	srv, _ := easynewsServer(t, http.StatusUnauthorized)

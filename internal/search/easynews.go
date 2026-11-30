@@ -87,9 +87,9 @@ func (e *Easynews) Name() string { return EasynewsName }
 // incomplete in a way the caller couldn't see, and an episode whose query failed would look
 // like one whose candidates have all vanished.
 func (e *Easynews) Search(ctx context.Context, req Request) ([]tv.Candidate, error) {
-	keywords := strings.Join(TitleTokens(req.Series.Title()), " ")
-	title := parseTitle(req.Series.Title())
-	qualifier := cmp.Or(title.year, title.country)
+	// A spelling without its own year or country borrows the name's, so the follow-up
+	// phrases still find "archer 2009 s01e02" when the user spelled it plain "archer".
+	nameQualifier := qualifierOf(parseTitle(req.Series.Name))
 	seen := make(map[string]bool)
 	var out []tv.Candidate
 	for _, ep := range req.Episodes {
@@ -101,25 +101,15 @@ func (e *Easynews) Search(ctx context.Context, req Request) ([]tv.Candidate, err
 			continue
 		}
 		floor := episodeFloor(ep, req.NotBefore)
-		found, full, err := e.query(ctx, keywords, aliases, floor, req.MinSize)
-		if err != nil {
-			return nil, err
-		}
-		if full {
-			log.Debug("easynews page full, asking for title phrases too", "keywords", keywords, "aliases", aliases)
-			for _, alias := range aliases {
-				for _, phrase := range titlePhrases(keywords, qualifier, alias) {
-					more, full, err := e.query(ctx, "", []string{phrase}, floor, req.MinSize)
-					if err != nil {
-						return nil, err
-					}
-					if full {
-						log.Warn("easynews returned a full page, so some results were probably cut off",
-							"subject", phrase)
-					}
-					found = append(found, more...)
-				}
+		var found []tv.Candidate
+		for _, title := range req.Series.QueryTitles() {
+			keywords := strings.Join(TitleTokens(title), " ")
+			qualifier := cmp.Or(qualifierOf(parseTitle(title)), nameQualifier)
+			more, err := e.queryEpisode(ctx, keywords, qualifier, aliases, floor, req.MinSize)
+			if err != nil {
+				return nil, err
 			}
+			found = append(found, more...)
 		}
 		for _, c := range found {
 			// The same file turns up for each alias that names it, and for each episode of a
@@ -132,6 +122,31 @@ func (e *Easynews) Search(ctx context.Context, req Request) ([]tv.Candidate, err
 	}
 	return out, nil
 }
+
+// queryEpisode asks for one episode under one title, following a full page up with phrases.
+func (e *Easynews) queryEpisode(ctx context.Context, keywords, qualifier string, aliases []string, floor time.Time,
+	minSize int64) ([]tv.Candidate, error) {
+	found, full, err := e.query(ctx, keywords, aliases, floor, minSize)
+	if err != nil || !full {
+		return found, err
+	}
+	log.Debug("easynews page full, asking for title phrases too", "keywords", keywords, "aliases", aliases)
+	for _, alias := range aliases {
+		for _, phrase := range titlePhrases(keywords, qualifier, alias) {
+			more, full, err := e.query(ctx, "", []string{phrase}, floor, minSize)
+			if err != nil {
+				return nil, err
+			}
+			if full {
+				log.Warn("easynews returned a full page, so some results were probably cut off", "subject", phrase)
+			}
+			found = append(found, more...)
+		}
+	}
+	return found, nil
+}
+
+func qualifierOf(t titleSpec) string { return cmp.Or(t.year, t.country) }
 
 // titlePhrases are the phrases a full page is retried with: the title and alias together, and
 // with the title's qualifier between them when it has one.
