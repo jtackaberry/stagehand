@@ -19,7 +19,17 @@ func TestNormalize(t *testing.T) {
 		{"Law & Order", "lawandorder", "lawandorder"},
 		{"Café Society", "cafésociety", "cafésociety"},
 		{"進撃の巨人", "進撃の巨人", "進撃の巨人"},
-		{"Episode 3 (Part 1)", "episode3part1", "episode3"},
+		// Every way of numbering a part comes out as the bare number, which is a deliberate
+		// departure from the reference: providers disagree about this pattern constantly.
+		{"Episode 3 (Part 1)", "episode31", "episode3"},
+		{"Stan of Arabia (1)", "stanofarabia1", "stanofarabia"},
+		{"Stan of Arabia: Part 1", "stanofarabia1", "stanofarabia1"},
+		{"Heart of Archness: Part III", "heartofarchness3", "heartofarchness3"},
+		{"The Final Page: Part Two", "finalpage2", "finalpage2"},
+		{"Finale Pt. 1", "finale1", "finale1"},
+		// Only after "part", and only as a whole word.
+		{"Part of the Problem", "partofproblem", "partofproblem"},
+		{"Departure 2", "departure2", "departure2"},
 		{"Season 1, Episode 7", "season1episode7", "season1episode7"},
 		{"  The  ", "", ""},
 		// Dated shows sometimes lead with the air date. Only the aggressive form drops it.

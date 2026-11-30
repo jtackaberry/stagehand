@@ -6,13 +6,19 @@ import (
 )
 
 // The cutoffs are calibrated against Similarity, so changing the metric means recalibrating
-// them, by comparing above-or-below classifications against the previous metric across the
-// golden corpus. The relationship between them matters more than either value: the rescue
-// cutoff is looser because the episodes it compares already agree on code and air date, leaving
-// the name as the only doubt.
+// them. The relationship between them matters more than either value: the rescue cutoff is
+// looser because the episodes it compares already agree on code and air date, leaving the name
+// as the only doubt.
+//
+// Calibrated 2026-11-29 over every name pair the stages compared across seventeen real series,
+// about 6,000 pairs. Dice agreed with the Ratcliff/Obershelp ratio the original cutoffs of 0.80
+// and 0.70 were tuned with on 98% of them, and runs a little stricter on the rest: name
+// variants ("Jim Belushi" and "James Belushi"), retranslated titles, and prefixes such as
+// "Junior Edition" that one provider adds. Every pair the lowered cutoffs newly admit was, by
+// inspection, the same episode, and the same-date cutoff still has headroom to 0.70.
 const (
-	cutoffSameDate = 0.80 // names of episodes sharing an air date
-	cutoffRescue   = 0.70 // names of episodes sharing an air date and a code
+	cutoffSameDate = 0.75 // names of episodes sharing an air date
+	cutoffRescue   = 0.60 // names of episodes sharing an air date and a code
 )
 
 // Similarity returns how alike two names are, from 0 to 1, as the Sørensen-Dice coefficient
