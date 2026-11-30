@@ -93,11 +93,9 @@ func (t *TheTVDB) translatedEpisodes(ctx context.Context, id, ordering string) (
 			missing++
 		}
 	}
-	if missing == 0 {
-		return episodes, nil
-	}
 
-	// Only fetched when something needs it, since it doubles the requests for the series.
+	// The original-language list fills untranslated names, and also supplies each translated
+	// episode's original title, which another provider may be using instead.
 	original, err := t.episodes(ctx, id, ordering, "")
 	if err != nil {
 		return nil, err
@@ -110,12 +108,16 @@ func (t *TheTVDB) translatedEpisodes(ctx context.Context, id, ordering string) (
 		if o, ok := byID[episodes[i].ID]; ok {
 			if episodes[i].Name == "" {
 				episodes[i].Name = o.Name
+			} else if o.Name != episodes[i].Name {
+				episodes[i].OriginalName = o.Name
 			}
 			if episodes[i].Overview == "" {
 				episodes[i].Overview = o.Overview
 			}
 		}
 	}
-	log.Debug("thetvdb translation incomplete, original names used", "id", id, "language", t.language, "untranslated", missing)
+	if missing > 0 {
+		log.Debug("thetvdb translation incomplete, original names used", "id", id, "language", t.language, "untranslated", missing)
+	}
 	return episodes, nil
 }

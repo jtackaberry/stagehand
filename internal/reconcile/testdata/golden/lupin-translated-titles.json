@@ -1,0 +1,49 @@
+{
+  "comment": "A French series. TheTVDB returns English titles (\"Chapter 6\") with the French original alongside, and TVmaze keeps the French (\"Chapitre 6\"), so matching uses the original. TVmaze also makes Part 2 a second season, which shows as conflicts in codes alone.",
+  "source": "thetvdb:375921 tvmaze:50701, captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"8072765","season":1,"episode":1,"name":"Chapter 1","original_name":"Chapitre 1","airdate":"2021-01-08"},
+        {"id":"8072773","season":1,"episode":2,"name":"Chapter 2","original_name":"Chapitre 2","airdate":"2021-01-08"},
+        {"id":"8072774","season":1,"episode":3,"name":"Chapter 3","original_name":"Chapitre 3","airdate":"2021-01-08"},
+        {"id":"8072775","season":1,"episode":4,"name":"Chapter 4","original_name":"Chapitre 4","airdate":"2021-01-08"},
+        {"id":"8072776","season":1,"episode":5,"name":"Chapter 5","original_name":"Chapitre 5","airdate":"2021-01-08"},
+        {"id":"8421450","season":1,"episode":6,"name":"Chapter 6","original_name":"Chapitre 6","airdate":"2021-06-11"},
+        {"id":"8421451","season":1,"episode":7,"name":"Chapter 7","original_name":"Chapitre 7","airdate":"2021-06-11"},
+        {"id":"8421452","season":1,"episode":8,"name":"Chapter 8","original_name":"Chapitre 8","airdate":"2021-06-11"},
+        {"id":"8421453","season":1,"episode":9,"name":"Chapter 9","original_name":"Chapitre 9","airdate":"2021-06-11"},
+        {"id":"8421454","season":1,"episode":10,"name":"Chapter 10","original_name":"Chapitre 10","airdate":"2021-06-11"}
+      ],
+      "tvmaze": [
+        {"id":"1978490","season":1,"episode":1,"name":"Chapitre 1","airdate":"2021-01-08"},
+        {"id":"1979435","season":1,"episode":2,"name":"Chapitre 2","airdate":"2021-01-08"},
+        {"id":"1979436","season":1,"episode":3,"name":"Chapitre 3","airdate":"2021-01-08"},
+        {"id":"1979437","season":1,"episode":4,"name":"Chapitre 4","airdate":"2021-01-08"},
+        {"id":"1979438","season":1,"episode":5,"name":"Chapitre 5","airdate":"2021-01-08"},
+        {"id":"2087968","season":2,"episode":1,"name":"Chapitre 6","airdate":"2021-06-11"},
+        {"id":"2091467","season":2,"episode":2,"name":"Chapitre 7","airdate":"2021-06-11"},
+        {"id":"2091468","season":2,"episode":3,"name":"Chapitre 8","airdate":"2021-06-11"},
+        {"id":"2091469","season":2,"episode":4,"name":"Chapitre 9","airdate":"2021-06-11"},
+        {"id":"2091470","season":2,"episode":5,"name":"Chapitre 10","airdate":"2021-06-11"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "MATCH thetvdb:8072765 tvmaze:1978490",
+      "MATCH thetvdb:8072773 tvmaze:1979435",
+      "MATCH thetvdb:8072774 tvmaze:1979436",
+      "MATCH thetvdb:8072775 tvmaze:1979437",
+      "MATCH thetvdb:8072776 tvmaze:1979438",
+      "CONFLICT* thetvdb:8421450 tvmaze:2087968",
+      "CONFLICT* thetvdb:8421451 tvmaze:2091467",
+      "CONFLICT* thetvdb:8421452 tvmaze:2091468",
+      "CONFLICT* thetvdb:8421453 tvmaze:2091469",
+      "CONFLICT* thetvdb:8421454 tvmaze:2091470"
+    ],
+    "ratio": "0.500"
+  }
+}

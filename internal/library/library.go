@@ -399,7 +399,7 @@ func ReconcileEpisodes(s *provider.Series) []reconcile.Episode {
 	out := make([]reconcile.Episode, len(s.Episodes))
 	for i, e := range s.Episodes {
 		out[i] = reconcile.Episode{ProviderID: e.ID, Season: e.Season, Episode: e.Episode,
-			AbsoluteNumber: e.AbsoluteNumber, Name: e.Name, Airdate: e.Airdate}
+			AbsoluteNumber: e.AbsoluteNumber, Name: e.Name, OriginalName: e.OriginalName, Airdate: e.Airdate}
 	}
 	return out
 }

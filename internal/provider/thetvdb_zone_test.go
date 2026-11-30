@@ -90,6 +90,10 @@ func TestTheTVDBTranslates(t *testing.T) {
 	if series.Name != "One Piece" || series.Episodes[0].Name != "I'm Luffy!" || series.Episodes[1].Name != "大剣豪現る！" {
 		t.Errorf("got %q with episodes %q and %q", series.Name, series.Episodes[0].Name, series.Episodes[1].Name)
 	}
+	// A translated episode keeps its original title too, which another provider may be using.
+	if series.Episodes[0].OriginalName != "俺はルフィ！" || series.Episodes[1].OriginalName != "" {
+		t.Errorf("original names %q and %q", series.Episodes[0].OriginalName, series.Episodes[1].OriginalName)
+	}
 
 	// A series already in the configured language costs no extra requests.
 	paths = nil

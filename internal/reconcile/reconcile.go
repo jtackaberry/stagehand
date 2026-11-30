@@ -17,7 +17,11 @@ type Episode struct {
 	Episode        int    `json:"episode"`
 	AbsoluteNumber int    `json:"absolute,omitempty"` // zero when the provider doesn't supply one
 	Name           string `json:"name,omitempty"`
-	Airdate        string `json:"airdate,omitempty"` // YYYY-MM-DD, empty when unknown
+	// OriginalName is the title in the series' own language when Name is a translation, for
+	// providers that offer both. Comparisons by similarity try it as well, since another provider
+	// may use the original.
+	OriginalName string `json:"original_name,omitempty"`
+	Airdate      string `json:"airdate,omitempty"` // YYYY-MM-DD, empty when unknown
 }
 
 // Ref identifies one provider's episode. Episode is a pointer because the algorithm compares
@@ -81,10 +85,20 @@ func (k groupKey) compare(o groupKey) int {
 		compareBool(k.hasDate, o.hasDate), cmp.Compare(k.date, o.date))
 }
 
-// entry is a ref with its normalized name, for the index and unmatched list.
+// entry is a ref with its normalized name, for the index and unmatched list. alt is the
+// normalized original-language name, when the episode has one that differs.
 type entry struct {
 	Ref
-	nn string
+	nn  string
+	alt string
+}
+
+// words lists the names an entry can be compared by, its own first.
+func (e entry) words() []string {
+	if e.alt != "" {
+		return []string{e.nn, e.alt}
+	}
+	return []string{e.nn}
 }
 
 // building is a group under construction.
@@ -166,6 +180,9 @@ func (s *state) index() {
 				continue
 			}
 			e := entry{Ref: ref, nn: Normalize(eps[i].Name)}
+			if alt := Normalize(eps[i].OriginalName); alt != "" && alt != e.nn {
+				e.alt = alt
+			}
 			s.names[e.nn] = append(s.names[e.nn], e)
 			s.dates[eps[i].Airdate] = append(s.dates[eps[i].Airdate], e)
 		}
@@ -201,9 +218,22 @@ func (s *state) sameNameDifferentDates() {
 
 // Stage 3: episodes sharing an air date match when their names are similar, and conflict when
 // no name on that date resembles theirs. An episode alone on its date is unmatched for now.
+//
+// One exception: when nothing on a date matched by name, and each provider has exactly one
+// episode on it, those episodes are paired anyway. Names only need to choose between episodes
+// on a date, and with one each there's no choice to make, while titles that share nothing are
+// common: independent translations, one provider's original language, a topic list against
+// "Episode 12". Pairing doesn't hide disagreement, since stage 5 still finds codes that differ.
 func (s *state) sameDate() {
 	for _, date := range sortedKeys(s.dates) {
 		group := s.dates[date]
+		type outcome struct {
+			e         entry
+			canonical string
+			matched   bool
+			alone     bool
+		}
+		var outcomes []outcome
 		for _, e := range group {
 			if s.placedInStage2(e) {
 				continue
@@ -211,25 +241,60 @@ func (s *state) sameDate() {
 			var others []string
 			for _, o := range group {
 				if o.Provider != e.Provider {
-					others = append(others, o.nn)
+					others = append(others, o.words()...)
 				}
 			}
 			if len(others) == 0 {
-				s.unmatched = append(s.unmatched, e)
+				outcomes = append(outcomes, outcome{e: e, alone: true})
 				continue
 			}
-			if hits := CloseMatches(e.nn, others, 10, cutoffSameDate); len(hits) > 0 {
-				// The matched name may differ from ours, and both sides must land in one
-				// group, so the key takes the lesser of the two, which both compute alike.
-				canonical := min(hits[0], e.nn)
-				s.add(s.matches, groupKey{name: canonical, hasName: true, date: date, hasDate: true},
-					3, "similar names on the same air date", e.Ref)
-			} else {
+			canonical, ok := closest(e, others, cutoffSameDate)
+			outcomes = append(outcomes, outcome{e: e, canonical: canonical, matched: ok})
+		}
+
+		anyMatched := slices.ContainsFunc(outcomes, func(o outcome) bool { return o.matched })
+		var pending []Ref
+		for _, o := range outcomes {
+			if !o.alone && !o.matched {
+				pending = append(pending, o.e.Ref)
+			}
+		}
+		if !anyMatched && len(pending) > 1 && onePerProvider(pending) {
+			// A name that can't occur, so the key is shared by exactly this date's pair.
+			s.add(s.matches, groupKey{name: "\x00only", hasName: true, date: date, hasDate: true},
+				3, "the only episode each provider has on this air date", pending...)
+			continue
+		}
+
+		for _, o := range outcomes {
+			switch {
+			case o.alone:
+				s.unmatched = append(s.unmatched, o.e)
+			case o.matched:
+				s.add(s.matches, groupKey{name: o.canonical, hasName: true, date: date, hasDate: true},
+					3, "similar names on the same air date", o.e.Ref)
+			default:
 				// No name in the key is how stage 6 recognizes these.
-				s.add(s.conflicts, groupKey{date: date, hasDate: true}, 3, "same air date, no similar name", e.Ref)
+				s.add(s.conflicts, groupKey{date: date, hasDate: true}, 3, "same air date, no similar name", o.e.Ref)
 			}
 		}
 	}
+}
+
+// closest finds the best name match for e among others, trying its own name and then its
+// original-language one. The canonical name is the lesser of the matched name and the one
+// that matched it, which both sides of a pair compute alike, so they land in one group.
+func closest(e entry, others []string, cutoff float64) (string, bool) {
+	for _, w := range e.words() {
+		if hits := CloseMatches(w, others, 10, cutoff); len(hits) > 0 {
+			return min(hits[0], w), true
+		}
+	}
+	return "", false
+}
+
+func onePerProvider(refs []Ref) bool {
+	return len(providersOf(refs)) == len(refs)
 }
 
 func (s *state) placedInStage2(e entry) bool {
@@ -353,8 +418,12 @@ func (s *state) rescue(k groupKey, b *building) {
 			continue
 		}
 		nnames := make([]string, len(members))
+		alts := make([]string, len(members))
 		for i, r := range members {
 			nnames[i] = NormalizeAggressive(r.Episode.Name)
+			if alt := NormalizeAggressive(r.Episode.OriginalName); alt != "" && alt != nnames[i] {
+				alts[i] = alt
+			}
 		}
 		// Placeholder names stand in for the first real name, so an untitled episode can match
 		// a titled one when date and code already agree. Kludgy, and it works.
@@ -371,12 +440,30 @@ func (s *state) rescue(k groupKey, b *building) {
 			}
 		}
 		for i, r := range members {
-			rest := slices.Concat(nnames[:i], nnames[i+1:])
-			hits := CloseMatches(nnames[i], rest, 10, cutoffRescue)
+			var rest []string
+			for j := range members {
+				if j != i {
+					rest = append(rest, nnames[j])
+					if alts[j] != "" {
+						rest = append(rest, alts[j])
+					}
+				}
+			}
+			words := []string{nnames[i]}
+			if alts[i] != "" {
+				words = append(words, alts[i])
+			}
+			var hits []string
+			var word string
+			for _, word = range words {
+				if hits = CloseMatches(word, rest, 10, cutoffRescue); len(hits) > 0 {
+					break
+				}
+			}
 			if len(hits) == 0 {
 				continue
 			}
-			canonical := slices.Min(append(hits, nnames[i]))
+			canonical := slices.Min(append(hits, word))
 			// The code in the key keeps subgroups that share an air date apart.
 			s.add(s.matches, groupKey{name: canonical, hasName: true, date: fmt.Sprintf("%s#%d.%d", k.date, code[0], code[1]), hasDate: true},
 				6, "same air date and code, loosely similar names", r)

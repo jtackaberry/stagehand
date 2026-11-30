@@ -152,6 +152,54 @@ func TestReconcileCases(t *testing.T) {
 			want: "M[a:a1 b:b1]",
 		},
 		{
+			// One provider translates, the other keeps the original language, which the
+			// translating provider supplies alongside.
+			name: "original-language title matches",
+			in: input([]Episode{{ProviderID: "a1", Season: 1, Episode: 1, Name: "Chapter 1", OriginalName: "Chapitre 1", Airdate: "2021-01-08"},
+				{ProviderID: "a2", Season: 1, Episode: 2, Name: "Chapter 2", OriginalName: "Chapitre 2", Airdate: "2021-01-08"}},
+				[]Episode{ep("b2", 1, 2, "Chapitre 2", "2021-01-08"), ep("b1", 1, 1, "Chapitre 1", "2021-01-08")}),
+			want: "M[a:a1 b:b1] M[a:a2 b:b2]",
+		},
+		{
+			// Too loose a likeness for a shared date alone, but enough once the code agrees too,
+			// and only through the original-language title.
+			name: "original-language title rescued",
+			in: input([]Episode{{ProviderID: "a1", Season: 2, Episode: 1, Name: "The Big Departure",
+				OriginalName: "Le Grand Départ: Deuxième Partie", Airdate: "2022-01-01"},
+				ep("a2", 2, 2, "Zeta", "2022-01-01")},
+				[]Episode{ep("b1", 2, 1, "Le Grand Départ", "2022-01-01"), ep("b2", 2, 2, "Theta", "2022-01-01")}),
+			want:  "M[a:a1 b:b1] C![a:a2 b:b2]",
+			ratio: 0.5,
+		},
+		{
+			// One episode each on a date, titles with nothing in common: paired anyway, and the
+			// codes still decide whether it's a conflict.
+			name: "the only episodes on a date pair",
+			in: input([]Episode{ep("a1", 17, 29, "The Strongest Warrior! Logan vs. Rebecca", "2014-08-17"),
+				ep("a2", 3, 1, "Alpha", "2014-08-24")},
+				[]Episode{ep("b1", 17, 29, "The Most Violent Fighter!", "2014-08-17"),
+					ep("b2", 4, 1, "Omega", "2014-08-24")}),
+			want:  "M[a:a1 b:b1] C![a:a2 b:b2]",
+			ratio: 0.5,
+		},
+		{
+			// Two episodes from one provider on the date is a choice the names can't make, so
+			// nothing is paired.
+			name: "no pairing when a provider has two on the date",
+			in: input([]Episode{ep("a1", 1, 1, "Alpha", "2020-01-01"), ep("a2", 0, 1, "Behind the Scenes", "2020-01-01")},
+				[]Episode{ep("b1", 1, 1, "Omega", "2020-01-01")}),
+			want:  "C![a:a2 a:a1 b:b1]",
+			ratio: 1,
+		},
+		{
+			// If anything on the date matched by name, the rest are left to the usual rules.
+			name: "no pairing when names matched on the date",
+			in: input([]Episode{ep("a1", 1, 1, "Pilot", "2020-01-01"), ep("a2", 1, 2, "Alpha", "2020-01-01")},
+				[]Episode{ep("b1", 1, 1, "Pilot", "2020-01-01"), ep("b2", 1, 3, "Omega", "2020-01-01")}),
+			want:  "M[a:a1 b:b1] C![a:a2 b:b2]",
+			ratio: 0.5,
+		},
+		{
 			name: "unnamed joins an existing match group",
 			in: Input{Preferred: "a", Providers: []string{"a", "b", "c"}, Episodes: map[string][]Episode{
 				"a": {ep("a1", 1, 1, "Pilot", "2020-01-01")},

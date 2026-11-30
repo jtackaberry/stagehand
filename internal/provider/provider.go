@@ -107,7 +107,10 @@ type Episode struct {
 	Episode        int    `json:"episode"`
 	AbsoluteNumber int    `json:"absolute_number,omitempty"`
 	Name           string `json:"name,omitempty"`
-	Overview       string `json:"overview,omitempty"`
+	// OriginalName is the title in the series' own language, when Name is a translation of it.
+	// Another provider may use either, so matching episodes across providers tries both.
+	OriginalName string `json:"original_name,omitempty"`
+	Overview     string `json:"overview,omitempty"`
 	// Airdate is YYYY-MM-DD, empty when the provider does not know yet.
 	Airdate string `json:"airdate,omitempty"`
 	// AirsAt is the exact moment with its offset, for providers that publish one. Nil is

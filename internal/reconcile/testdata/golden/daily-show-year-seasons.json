@@ -57,11 +57,11 @@
       "MATCH thetvdb:355183 tvmaze:19766",
       "MATCH thetvdb:355184 tvmaze:19767",
       "MATCH thetvdb:355185 tvmaze:19768",
+      "MATCH thetvdb:355186 tvmaze:19769",
       "MATCH thetvdb:355194 tvmaze:19770",
       "MATCH thetvdb:355196 tvmaze:19771",
-      "MATCH thetvdb:355198 tvmaze:19772",
-      "CONFLICT* thetvdb:355186 tvmaze:19769"
+      "MATCH thetvdb:355198 tvmaze:19772"
     ],
-    "ratio": "0.062"
+    "ratio": "0.000"
   }
 }

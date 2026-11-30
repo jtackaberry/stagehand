@@ -1,5 +1,5 @@
 {
-  "comment": "Anime titles translated independently by each provider, with TVmaze numbering seasons by year. A known weakness, pinned so a fix shows as a deliberate change: most pairs fall below the same-date cutoff, and the rescue stage groups by episode code, which year-numbered seasons never share, so the same episodes count as real conflicts.",
+  "comment": "Anime titles translated independently by each provider, so most pairs share too little to match by name, with TVmaze numbering seasons by year. Where each provider has one episode on a date they pair regardless. On the date TheTVDB also lists a special there is a real choice to make and no name to make it with, so that one stays a conflict.",
   "source": "thetvdb:81797 tvmaze:1505, captured 2026-11-29",
   "input": {
     "preferred": "thetvdb",
@@ -33,15 +33,15 @@
   "expect": {
     "groups": [
       "MATCH thetvdb:4940295 tvmaze:256778",
+      "MATCH thetvdb:4940296 tvmaze:256779",
+      "MATCH thetvdb:4963228 tvmaze:256780",
+      "MATCH thetvdb:4963229 tvmaze:256781",
+      "MATCH thetvdb:4963638 tvmaze:256783",
       "MATCH thetvdb:4992339 tvmaze:256784",
-      "CONFLICT* thetvdb:4980555 thetvdb:4963230 tvmaze:256782",
-      "CONFLICT* thetvdb:4940296 tvmaze:256779",
-      "CONFLICT* thetvdb:4963228 tvmaze:256780",
-      "CONFLICT* thetvdb:4963229 tvmaze:256781",
-      "CONFLICT* thetvdb:4963638 tvmaze:256783",
-      "CONFLICT* thetvdb:4992340 tvmaze:256785",
-      "CONFLICT* thetvdb:4992341 tvmaze:256786"
+      "MATCH thetvdb:4992340 tvmaze:256785",
+      "MATCH thetvdb:4992341 tvmaze:256786",
+      "CONFLICT* thetvdb:4980555 thetvdb:4963230 tvmaze:256782"
     ],
-    "ratio": "0.778"
+    "ratio": "0.111"
   }
 }
