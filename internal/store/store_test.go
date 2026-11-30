@@ -62,6 +62,9 @@ func TestContract(t *testing.T) {
 			t.Run("path in use", func(t *testing.T) { testPathInUse(t, name, new) })
 			t.Run("provider repoint refused", func(t *testing.T) { testProviderRepointRefused(t, name, new) })
 			t.Run("converged orphan releases ids", func(t *testing.T) { testConvergedOrphanReleasesIDs(t, name, new) })
+			t.Run("candidate refresh", func(t *testing.T) { testCandidateRefresh(t, name, new) })
+			t.Run("candidate selection", func(t *testing.T) { testCandidateSelection(t, name, new) })
+			t.Run("claim concurrency", func(t *testing.T) { testClaimConcurrency(t, name, new) })
 		})
 	}
 }

@@ -61,6 +61,14 @@ var (
 	// series' preferred one, typically because the user changed it while the refresh was
 	// fetching. Building the refresh again is the fix.
 	ErrPreferredChanged = errors.New("preferred provider changed during refresh")
+
+	// ErrNoCandidate means an episode has no candidate that may be selected, or that another
+	// claim already holds one.
+	ErrNoCandidate = errors.New("no selectable candidate")
+
+	// ErrCandidateActive means a candidate is being retrieved, and its disposition belongs to
+	// the retrieval until that finishes.
+	ErrCandidateActive = errors.New("candidate is being retrieved")
 )
 
 // ProviderIDClaimedError names the series that already owns a provider id.
@@ -182,6 +190,56 @@ type Store interface {
 	// SetEpisodeStatus sets the status of several episodes at once. If any id doesn't exist,
 	// none are changed.
 	SetEpisodeStatus(ctx context.Context, episodeIDs []int64, status tv.Status) error
+
+	// ReplaceCandidates records a search's results, atomically. Each set is everything one
+	// searcher returned for one episode it was asked about, which may be nothing.
+	//
+	// Candidates are upserted on (episode, searcher, dedup key), refreshing what the searcher
+	// and ranking own and leaving disposition, reason, attempts and pinning alone. Earlier
+	// candidates from that searcher that weren't returned become unavailable, and those that
+	// are also still pending and unpinned are deleted. Anything with a history is kept, so a
+	// known-bad file isn't taken again if it reappears.
+	ReplaceCandidates(ctx context.Context, sets []CandidateSet) (CandidateStats, error)
+
+	// ListCandidates returns an episode's candidates in selection order: pinned first, then
+	// by score and size.
+	ListCandidates(ctx context.Context, episodeID int64) ([]*tv.Candidate, error)
+
+	// Candidate returns one candidate.
+	Candidate(ctx context.Context, candidateID int64) (*tv.Candidate, error)
+
+	// SetCandidateDisposition records what became of a candidate, with an optional reason. It
+	// refuses to make a candidate active, which only a claim does, and fails with
+	// ErrCandidateActive for one that's being retrieved.
+	SetCandidateDisposition(ctx context.Context, candidateID int64, d tv.Disposition, reason string) error
+
+	// ReleaseCandidate ends a claim, recording its outcome. It fails if the candidate isn't
+	// active, so a stale retrieval can't overwrite what happened since.
+	ReleaseCandidate(ctx context.Context, candidateID int64, d tv.Disposition, reason string) error
+
+	// PinCandidate pins a candidate, unpinning the episode's others, or unpins it.
+	PinCandidate(ctx context.Context, candidateID int64, pinned bool) error
+
+	// ClaimCandidate selects an episode's best selectable candidate and marks it active,
+	// counting the attempt, in one transaction. Selectable means available, not
+	// disqualified, pending or failed, and attempted fewer than maxAttempts times. It fails
+	// with ErrNoCandidate when there's none, or when the episode already has an active one.
+	ClaimCandidate(ctx context.Context, episodeID int64, maxAttempts int) (*tv.Candidate, error)
+}
+
+// CandidateSet is what one searcher returned for one episode.
+type CandidateSet struct {
+	EpisodeID  int64
+	Searcher   string
+	Candidates []tv.Candidate
+}
+
+// CandidateStats counts what ReplaceCandidates did.
+type CandidateStats struct {
+	Inserted    int `json:"inserted"`
+	Updated     int `json:"updated"`
+	Unavailable int `json:"unavailable"`
+	Deleted     int `json:"deleted"`
 }
 
 // EpisodeFilter narrows ListEpisodes. Every field set must match, and the zero value

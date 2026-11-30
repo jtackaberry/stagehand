@@ -19,7 +19,7 @@ const episodeColumns = `id, series_id, season, episode, absolute_number, name, o
 func loadExisting(ctx context.Context, tx *sql.Tx, seriesID int64) ([]tv.ExistingEpisode, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT e.id, e.season, e.episode, e.status, e.filename, e.orphaned,
-			EXISTS (SELECT 1 FROM episode_candidates c WHERE c.episode_id = e.id AND c.disposition != 'pending')
+			EXISTS (SELECT 1 FROM episode_candidates c WHERE c.episode_id = e.id AND (c.disposition != 'pending' OR c.pinned = 1))
 		FROM episodes e WHERE e.series_id = ? ORDER BY e.id`, seriesID)
 	if err != nil {
 		return nil, fmt.Errorf("reading episodes of series %d: %w", seriesID, err)

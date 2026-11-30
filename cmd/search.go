@@ -21,15 +21,15 @@ var (
 	searchCmd = &cobra.Command{
 		Use:   "search <series> [<code>...]",
 		Short: "Search for a series' wanted episodes, or the given ones, and rank what's found",
-		Long: "Runs the real search pipeline and prints ranked candidates per episode. It changes " +
-			"nothing.\n\n" + episodeCodesHelp,
+		Long: "Runs the real search pipeline and prints ranked candidates per episode. Without " +
+			"--save it changes nothing.\n\n" + episodeCodesHelp,
 		Args: cobra.MinimumNArgs(1),
 		RunE: runSearch,
 	}
 
 	searchFlags struct {
-		explain, all bool
-		limit        int
+		explain, all, save bool
+		limit              int
 	}
 )
 
@@ -38,6 +38,7 @@ func init() {
 	f.BoolVar(&searchFlags.explain, "explain", false, `show each candidate's score breakdown`)
 	f.BoolVar(&searchFlags.all, "all", false, `include disqualified candidates`)
 	f.IntVar(&searchFlags.limit, "limit", 10, `candidates to show per episode, 0 for all`)
+	f.BoolVar(&searchFlags.save, "save", false, `record the candidates found, for candidates list and selection`)
 	rootCmd.AddCommand(searchCmd)
 }
 
@@ -117,11 +118,51 @@ func runSearch(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(cmd.ErrOrStderr(), "searcher %s failed: %v\n", name, ferr)
 	}
 
+	var stats *store.CandidateStats
+	if searchFlags.save {
+		saved, err := stagehand.Store.ReplaceCandidates(ctx, candidateSets(res))
+		if err != nil {
+			return err
+		}
+		log.Info("candidates saved", "series", s.Name, "inserted", saved.Inserted, "updated", saved.Updated,
+			"unavailable", saved.Unavailable, "deleted", saved.Deleted)
+		stats = &saved
+	}
+
 	if rootFlags.json {
-		return printJSON(searchReport(wanted, res))
+		if stats == nil {
+			return printJSON(searchReport(wanted, res))
+		}
+		return printJSON(struct {
+			Episodes []episodeReport       `json:"episodes"`
+			Saved    *store.CandidateStats `json:"saved,omitempty"`
+		}{searchReport(wanted, res), stats})
 	}
 	printSearch(stdout(cmd), wanted, res)
+	if stats != nil {
+		fmt.Fprintf(stdout(cmd), "\nsaved: %d new, %d updated, %d gone unavailable, %d deleted\n",
+			stats.Inserted, stats.Updated, stats.Unavailable, stats.Deleted)
+	}
 	return nil
+}
+
+// candidateSets turns a search result into what the store records: for every episode each
+// searcher answered about, everything it found, which may be nothing. Episodes a searcher
+// wasn't asked about, or failed on, get no set, since that says nothing about what vanished.
+func candidateSets(res search.Result) []store.CandidateSet {
+	var sets []store.CandidateSet
+	for name, ids := range res.Asked {
+		for _, id := range ids {
+			set := store.CandidateSet{EpisodeID: id, Searcher: name}
+			for _, c := range res.Ranked[id] {
+				if c.Searcher == name {
+					set.Candidates = append(set.Candidates, c.Candidate)
+				}
+			}
+			sets = append(sets, set)
+		}
+	}
+	return sets
 }
 
 // newSearchers builds the enabled searchers in configured order, sharing one client.

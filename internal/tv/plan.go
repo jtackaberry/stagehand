@@ -15,8 +15,8 @@ type ExistingEpisode struct {
 	// Providers maps provider name to that provider's episode id.
 	Providers map[string]string
 	// HasCandidateState is set when any of the episode's candidates has a disposition other
-	// than pending. A rejected candidate is knowledge: forgetting it means downloading the same
-	// wrong file again.
+	// than pending, or is pinned. A rejected candidate is knowledge: forgetting it means
+	// downloading the same wrong file again. A pin is the user's choice.
 	HasCandidateState bool
 }
 
