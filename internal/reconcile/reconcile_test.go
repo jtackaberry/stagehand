@@ -144,6 +144,14 @@ func TestReconcileCases(t *testing.T) {
 			want: "M[a:a1 b:b1]",
 		},
 		{
+			// A talk show where one provider titles every episode "Episode N" and the other lists
+			// the segments. Code and date agree, so the generic title is no obstacle.
+			name: "generic episode title rescued",
+			in: input([]Episode{ep("a1", 1, 1, "Episode 1", "2014-04-27")},
+				[]Episode{ep("b1", 1, 1, "Indian General Election, NSA's New Image", "2014-04-27")}),
+			want: "M[a:a1 b:b1]",
+		},
+		{
 			name: "unnamed joins an existing match group",
 			in: Input{Preferred: "a", Providers: []string{"a", "b", "c"}, Episodes: map[string][]Episode{
 				"a": {ep("a1", 1, 1, "Pilot", "2020-01-01")},

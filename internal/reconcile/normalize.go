@@ -28,6 +28,9 @@ var (
 	// classes rather than RE2's ASCII \W, so a title in Japanese or with accents keeps its
 	// letters instead of normalizing to nothing, and so to the same thing as every other.
 	nonWord = regexp.MustCompile(`[^\p{L}\p{N}_]`)
+	// datePrefix removes a leading air date, as in "February 14, 2021: Next Pandemic", which is
+	// how some providers title episodes of dated shows while others use only the topic.
+	datePrefix = regexp.MustCompile(`(?i)^\s*(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? +\d{1,2},? +\d{4}|\d{4}-\d{2}-\d{2})\s*[:\-–—]\s*`)
 )
 
 // Normalize reduces a name to a comparison token: lowercase, no punctuation, no stop words, no
@@ -50,10 +53,11 @@ func Normalize(name string) string {
 	return strings.Join(kept, "")
 }
 
-// NormalizeAggressive is Normalize after also removing parenthesized text and a "with Two
-// Words" suffix. It's for the looser comparison used once episodes already agree on code and
-// air date.
+// NormalizeAggressive is Normalize after also removing parenthesized text, a "with Two Words"
+// suffix and a leading air date. It's for the looser comparison used once episodes already
+// agree on code and air date, which is also what makes discarding a date in the title safe.
 func NormalizeAggressive(name string) string {
+	name = datePrefix.ReplaceAllString(name, "")
 	name = parenthesized.ReplaceAllString(name, "")
 	name = hostSuffix.ReplaceAllString(name, "")
 	return Normalize(name)

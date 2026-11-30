@@ -22,6 +22,11 @@ func TestNormalize(t *testing.T) {
 		{"Episode 3 (Part 1)", "episode3part1", "episode3"},
 		{"Season 1, Episode 7", "season1episode7", "season1episode7"},
 		{"  The  ", "", ""},
+		// Dated shows sometimes lead with the air date. Only the aggressive form drops it.
+		{"February 14, 2021: Next Pandemic", "february142021nextpandemic", "nextpandemic"},
+		{"Sept. 5 2021 - Raids", "sept52021raids", "raids"},
+		{"2021-02-14: Meatpacking", "20210214meatpacking", "meatpacking"},
+		{"May Day: A Story", "maydaystory", "maydaystory"},
 		// The host suffix match is case-sensitive, as it always was.
 		{"Daily Show With Jon Stewart", "dailyshowwithjonstewart", "dailyshowwithjonstewart"},
 	} {

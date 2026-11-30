@@ -298,9 +298,11 @@ func (s *state) codeDisagreements() {
 	}
 }
 
-// placeholder matches the normalized forms of names providers use for episodes they haven't
-// titled yet, such as "Season 3, Episode 7".
-var placeholder = regexp.MustCompile(`^season\d+episode\d+`)
+// placeholder matches the normalized forms of names that don't really name an episode: "Season
+// 3, Episode 7" for one not titled yet, and "Episode 7", which some providers use for every
+// episode of a talk show. Treated as placeholders, they can only stand in for another name in
+// stage 6, where code and air date already agree, so they can't cause a match on their own.
+var placeholder = regexp.MustCompile(`^(season\d+)?episode\d+`)
 
 func isPlaceholder(nn string) bool { return nn == "tba" || placeholder.MatchString(nn) }
 
