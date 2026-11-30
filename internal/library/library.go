@@ -34,8 +34,7 @@ import (
 type Store interface {
 	AddSeries(ctx context.Context, sub tv.Subscription, r tv.SeriesRefresh) (int64, error)
 	ApplyRefresh(ctx context.Context, seriesID int64, r tv.SeriesRefresh) (tv.EpisodePlan, error)
-	SwitchPreferred(ctx context.Context, seriesID int64, r tv.SeriesRefresh) (tv.EpisodePlan, error)
-	AckConflicts(ctx context.Context, seriesID int64, acked bool) error
+	SwitchPreferred(ctx context.Context, seriesID int64, from string, r tv.SeriesRefresh) (tv.EpisodePlan, error)
 	ListEpisodes(ctx context.Context, f store.EpisodeFilter) ([]*tv.Episode, error)
 	Series(ctx context.Context, seriesID int64) (*tv.Series, error)
 	SeriesByProviderID(ctx context.Context, provider, providerID string) (*tv.Series, error)
@@ -290,10 +289,11 @@ type SwitchRequest struct {
 // Downloaded files keep their names, so any episode the switch renumbers ends up with a file
 // named for its old code. That's why a series with downloads needs the request confirmed.
 func (l *Library) SwitchPreferred(req SwitchRequest) *task.Future[tv.EpisodePlan] {
-	// Deliberately not the refresh's key: a switch and a refresh of one series are different
-	// operations, and joining one to the other would hand the caller the wrong result. The
-	// store refuses whichever refresh loses the race, and the refresh retries.
-	key := fmt.Sprintf("preferred:%d", req.SeriesID)
+	// Only an identical request may join one in flight, since anything else would hand the
+	// caller a result for something it didn't ask: a refresh, a switch to another provider, or
+	// an unconfirmed switch's refusal. Switches that differ race in the store instead, which
+	// refuses whichever loses.
+	key := fmt.Sprintf("preferred:%d:%s:%t", req.SeriesID, req.Provider, req.Confirmed)
 	return task.Start(l.tasks, task.KindRefresh, key, func(ctx context.Context, em task.Emitter) (tv.EpisodePlan, error) {
 		return l.switchPreferred(ctx, em, req)
 	})
@@ -338,13 +338,14 @@ func (l *Library) switchPreferred(ctx context.Context, em task.Emitter, req Swit
 	}
 
 	// From here on the series is seen from the new provider, with its default ordering.
+	from := s.Preferred
 	s.Preferred, s.Ordering = req.Provider, ""
 	em.Progress(0, 0, fmt.Sprintf("refreshing %s from %s", s.Name, req.Provider))
 	refresh, _, err := l.collect(ctx, s)
 	if err != nil {
 		return tv.EpisodePlan{}, err
 	}
-	plan, err := l.store.SwitchPreferred(ctx, s.ID, refresh)
+	plan, err := l.store.SwitchPreferred(ctx, s.ID, from, refresh)
 	if err != nil {
 		return tv.EpisodePlan{}, fmt.Errorf("storing %s: %w", s.Name, err)
 	}
@@ -362,13 +363,6 @@ const ConflictThreshold = 0.10
 // above the threshold, the user hasn't acknowledged them, and hasn't turned warnings off.
 func WarnsOfConflicts(s *tv.Series) bool {
 	return s.WarnConflicts && !s.ConflictAcked && s.ConflictRatio > ConflictThreshold
-}
-
-// AckConflicts records that the user has seen a series' conflicts, or withdraws that. A refresh
-// that finds the disagreement subsided withdraws it too, so a conflict that comes back later
-// warns afresh.
-func (l *Library) AckConflicts(ctx context.Context, seriesID int64, acked bool) error {
-	return l.store.AckConflicts(ctx, seriesID, acked)
 }
 
 // refresh refreshes a series, building the refresh again if the preferred provider changed

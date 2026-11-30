@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -346,7 +347,7 @@ func TestRefreshReconcilesProviders(t *testing.T) {
 	// With b down, the comparison can't be made, so the verdict stands. Content is merged
 	// from whoever took part, so b's overview is gone until b is back. The user's
 	// acknowledgement stands too.
-	if err := lib.AckConflicts(ctx, id, true); err != nil {
+	if err := st.AckConflicts(ctx, id, true); err != nil {
 		t.Fatal(err)
 	}
 	b.err = errors.New("b is down")
@@ -367,6 +368,19 @@ func TestRefreshReconcilesProviders(t *testing.T) {
 	refresh()
 	if got, want := conflicts(), `0.00 s01e01:"From b." s01e02:"" s01e03:""`; got != want {
 		t.Errorf("providers agreeing: %s, want %s", got, want)
+	}
+
+	// An episode the providers disagreed about that a then drops is orphaned, its status
+	// being worth keeping. No provider lists it, so none disagrees about it any more.
+	b.series["x"].Episodes[1].Season, b.series["x"].Episodes[1].Episode = 2, 1
+	refresh()
+	if got := conflicts(); got != disagree {
+		t.Errorf("disagreeing again: %s, want %s", got, disagree)
+	}
+	a.series["1"].Episodes = slices.Delete(a.series["1"].Episodes, 1, 2)
+	refresh()
+	if got, want := conflicts(), `0.00 s01e01:"From b." s01e02:"" s01e03:""`; got != want {
+		t.Errorf("conflicted episode orphaned: %s, want %s", got, want)
 	}
 
 	// The preferred provider failing fails the refresh, since it defines the numbering.

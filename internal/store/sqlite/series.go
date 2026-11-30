@@ -92,15 +92,26 @@ func (s *Store) ApplyRefresh(ctx context.Context, seriesID int64, r tv.SeriesRef
 // Doing both at once matters because the preferred provider decides numbering. Switched
 // without the refresh, the stored episodes would sit under the old numbering until the next
 // refresh renumbered them, and anything matching releases in between would match wrongly.
-func (s *Store) SwitchPreferred(ctx context.Context, seriesID int64, r tv.SeriesRefresh) (tv.EpisodePlan, error) {
+//
+// from is the preferred provider the caller saw when it decided to switch. If it's changed
+// since, another switch got there first, and this one is refused with ErrPreferredChanged
+// rather than silently overriding it.
+func (s *Store) SwitchPreferred(ctx context.Context, seriesID int64, from string, r tv.SeriesRefresh) (tv.EpisodePlan, error) {
 	var plan tv.EpisodePlan
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE series SET preferred = ?, ordering = NULL WHERE id = ?`, r.Preferred, seriesID)
-		if err != nil {
-			return fmt.Errorf("switching series %d to %s: %w", seriesID, r.Preferred, err)
+		var current string
+		err := tx.QueryRowContext(ctx, `SELECT preferred FROM series WHERE id = ?`, seriesID).Scan(&current)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("series %d: %w", seriesID, store.ErrNotFound)
 		}
-		if err := requireRow(res, "series", seriesID); err != nil {
-			return err
+		if err != nil {
+			return fmt.Errorf("reading series %d: %w", seriesID, err)
+		}
+		if current != from {
+			return fmt.Errorf("%w: expected %s, series prefers %s", store.ErrPreferredChanged, from, current)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE series SET preferred = ?, ordering = NULL WHERE id = ?`, r.Preferred, seriesID); err != nil {
+			return fmt.Errorf("switching series %d to %s: %w", seriesID, r.Preferred, err)
 		}
 		if err := checkPreferred(r.Preferred, r); err != nil {
 			return err

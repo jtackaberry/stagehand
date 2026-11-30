@@ -152,11 +152,15 @@ func runSeriesAdd(cmd *cobra.Command, args []string) error {
 	}
 	defer stagehand.Close()
 
+	// Only a known provider makes the argument a provider:id. Plenty of titles have a colon in
+	// them, and "Star Trek: Discovery" is a name, not an id on a provider called Star Trek.
 	name, id, err := provider.ParseQualifiedID(args[0])
-	if err != nil {
-		if name, id, err = pickSeries(ctx, cmd, registry, args[0]); err != nil {
-			return err
+	if err == nil && slices.Contains(registry.Names(), name) {
+		if seriesFlags.provider != "" && seriesFlags.provider != name {
+			return usageErrorf("--provider %s contradicts %s", seriesFlags.provider, args[0])
 		}
+	} else if name, id, err = pickSeries(ctx, cmd, registry, args[0]); err != nil {
+		return err
 	}
 
 	f := lib.Add(library.AddRequest{
@@ -315,12 +319,19 @@ func printSeries(cmd *cobra.Command, s *tv.Series) {
 
 func runSeriesSet(cmd *cobra.Command, args []string) error {
 	for _, kv := range args[1:] {
-		if key, value, _ := strings.Cut(kv, "="); strings.TrimSpace(key) == "provider" || strings.TrimSpace(key) == "preferred" {
+		key, value, ok := strings.Cut(kv, "=")
+		if !ok {
+			return usageErrorf("%q is not key=value", kv)
+		}
+		if key = strings.TrimSpace(key); key == "provider" || key == "preferred" {
 			if len(args) > 2 {
 				return usageErrorf("provider can't be combined with other settings")
 			}
 			return runSeriesSwitch(cmd, args[0], strings.TrimSpace(value))
 		}
+	}
+	if seriesFlags.yes {
+		return usageErrorf("--yes only applies to provider=")
 	}
 
 	ctx := context.Background()
@@ -525,8 +536,7 @@ func nonNil[T any](s []T) []T {
 var yearInName = regexp.MustCompile(`\((\d{4})\)`)
 
 // pickSeries searches a provider for a series by name and returns the one result that's
-// plainly it: the same name once normalized, and the same start year if the query gave one.
-// Anything else is a choice for the user, so the candidates are listed and it fails.
+// plainly it. Anything else is a choice for the user, so the candidates are listed and it fails.
 func pickSeries(ctx context.Context, cmd *cobra.Command, registry *provider.Registry, query string) (string, string, error) {
 	name := seriesFlags.provider
 	if name == "" {
@@ -541,49 +551,20 @@ func pickSeries(ctx context.Context, cmd *cobra.Command, registry *provider.Regi
 		return "", "", usageErrorf("%v", err)
 	}
 
-	var year string
-	if m := yearInName.FindStringSubmatch(query); m != nil {
-		year = m[1]
-	}
 	base := strings.TrimSpace(yearInName.ReplaceAllString(query, ""))
 	results, err := p.Search(ctx, base)
 	if err != nil {
 		return "", "", fmt.Errorf("searching %s: %w", name, err)
 	}
-
-	nn := reconcile.Normalize(base)
-	var exact []provider.SeriesSummary
-	for _, r := range results {
-		if year != "" && r.Year != year {
-			continue
-		}
-		if slices.ContainsFunc(r.Names, func(n string) bool {
-			return reconcile.Normalize(yearInName.ReplaceAllString(n, "")) == nn
-		}) {
-			exact = append(exact, r)
-		}
-	}
+	exact, candidates, year := matchSeries(results, query)
 	if len(exact) == 1 {
 		log.Info("series picked by name", "provider", name, "id", exact[0].ID, "name", exact[0].Names[0], "year", exact[0].Year)
 		return name, exact[0].ID, nil
 	}
-
-	candidates := exact
-	if len(candidates) == 0 {
-		// Nothing has the exact name, so show what's left, narrowed to the year if one was
-		// given and anything has it. "The Office (2005)" is "The Office (US)" on one provider.
-		for _, r := range results {
-			if r.Year == year {
-				candidates = append(candidates, r)
-			}
-		}
-		if len(candidates) == 0 {
-			candidates = results
-		}
-	}
 	if len(candidates) == 0 {
 		return "", "", exitWith(exitNotFound, fmt.Errorf("%s has no series matching %q", name, query))
 	}
+
 	const shown = 10
 	w := tabwriter.NewWriter(cmd.ErrOrStderr(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "ID\tNAME\tYEAR")
@@ -600,4 +581,41 @@ func pickSeries(ctx context.Context, cmd *cobra.Command, registry *provider.Regi
 		hint = "add one by provider:id"
 	}
 	return "", "", exitWith(exitFailure, fmt.Errorf("%d results for %q, and %s; %s", len(results), query, what, hint))
+}
+
+// matchSeries sorts search results for a query. exact holds those with the same name once
+// normalized, and the same start year if the query gave one in parentheses. candidates is what
+// to offer the user when exact isn't a single result: exact itself if it has any, otherwise
+// the results from the year given, otherwise all of them.
+func matchSeries(results []provider.SeriesSummary, query string) (exact, candidates []provider.SeriesSummary, year string) {
+	if m := yearInName.FindStringSubmatch(query); m != nil {
+		year = m[1]
+	}
+	nn := reconcile.Normalize(yearInName.ReplaceAllString(query, ""))
+	for _, r := range results {
+		if year != "" && r.Year != year {
+			continue
+		}
+		if slices.ContainsFunc(r.Names, func(n string) bool {
+			return reconcile.Normalize(yearInName.ReplaceAllString(n, "")) == nn
+		}) {
+			exact = append(exact, r)
+		}
+	}
+	if len(exact) > 0 {
+		return exact, exact, year
+	}
+	// "The Office (2005)" is "The Office (US)" on one provider, so the year alone still
+	// narrows things usefully.
+	if year != "" {
+		for _, r := range results {
+			if r.Year == year {
+				candidates = append(candidates, r)
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		candidates = results
+	}
+	return exact, candidates, year
 }

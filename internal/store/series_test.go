@@ -170,6 +170,13 @@ func testRefreshRefusals(t *testing.T, name string, new backendFunc) {
 	if _, err := st.ApplyRefresh(ctx, id, stale); !errors.Is(err, store.ErrPreferredChanged) {
 		t.Errorf("refresh built for another provider = %v, want ErrPreferredChanged", err)
 	}
+
+	// A switch decided against a preferred provider that has since changed lost a race with
+	// another switch, and mustn't override it.
+	switched := stale
+	if _, err := st.SwitchPreferred(ctx, id, "c", switched); !errors.Is(err, store.ErrPreferredChanged) {
+		t.Errorf("switch from the wrong provider = %v, want ErrPreferredChanged", err)
+	}
 	if sr, _ := st.Series(ctx, id); sr.Name != "Some Show" {
 		t.Errorf("refused refresh renamed the series to %q", sr.Name)
 	}

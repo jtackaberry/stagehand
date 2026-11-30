@@ -123,6 +123,12 @@ func applyPlan(ctx context.Context, tx *sql.Tx, seriesID int64, plan tv.EpisodeP
 				return err
 			}
 		}
+		// No provider lists an orphan, so no provider disagrees about it either.
+		for _, id := range plan.Orphan {
+			if _, err := tx.ExecContext(ctx, `UPDATE episodes SET conflicted = 0 WHERE id = ?`, id); err != nil {
+				return fmt.Errorf("clearing conflict of orphan %d: %w", id, err)
+			}
+		}
 	}
 
 	written := map[[2]string]int64{}
