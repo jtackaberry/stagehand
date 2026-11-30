@@ -1,0 +1,49 @@
+{
+  "comment": "One provider prefixes titles with \"Junior Edition\", and The Road to the Finale is a special on TheTVDB but a regular episode on TVmaze.",
+  "source": "thetvdb:271863 tvmaze:417, captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"6665743","season":0,"episode":2,"name":"The Road to the Finale (Season 6)","airdate":"2018-05-15"},
+        {"id":"6623501","season":6,"episode":10,"absolute":59,"name":"Crackin' Under Pressure","airdate":"2018-04-20"},
+        {"id":"6623502","season":6,"episode":11,"absolute":60,"name":"A Can Do Attitude","airdate":"2018-04-20"},
+        {"id":"6645062","season":6,"episode":12,"absolute":61,"name":"Pop Up Restaurant","airdate":"2018-05-04"},
+        {"id":"6645061","season":6,"episode":13,"absolute":62,"name":"Grandma Gordon","airdate":"2018-05-04"},
+        {"id":"8972947","season":8,"episode":1,"name":"Punch and Munch","airdate":"2022-03-17"},
+        {"id":"9049685","season":8,"episode":2,"name":"Taste It, Make It","airdate":"2022-03-24"},
+        {"id":"9049687","season":8,"episode":3,"name":"All's Fair at Ren Faire","airdate":"2022-03-31"},
+        {"id":"9060154","season":8,"episode":4,"name":"Donut Holes \u0026 Hold Your Nose","airdate":"2022-04-07"},
+        {"id":"9097644","season":8,"episode":5,"name":"Daphne's Baby Shower","airdate":"2022-04-14"}
+      ],
+      "tvmaze": [
+        {"id":"1436332","season":6,"episode":10,"name":"Under Pressure","airdate":"2018-04-20"},
+        {"id":"1436333","season":6,"episode":11,"name":"A Can Do Attitude","airdate":"2018-04-20"},
+        {"id":"1445133","season":6,"episode":12,"name":"Pop Up Restaurant","airdate":"2018-05-04"},
+        {"id":"1445134","season":6,"episode":13,"name":"Grandma Gordon","airdate":"2018-05-04"},
+        {"id":"1457965","season":6,"episode":14,"name":"The Road to the Finale","airdate":"2018-05-15"},
+        {"id":"2266012","season":8,"episode":1,"name":"Junior Edition: Punch and Munch","airdate":"2022-03-17"},
+        {"id":"2288733","season":8,"episode":2,"name":"Junior Edition: Taste It, Make It","airdate":"2022-03-24"},
+        {"id":"2291806","season":8,"episode":3,"name":"Junior Edition: All's Fair At Ren Faire","airdate":"2022-03-31"},
+        {"id":"2296836","season":8,"episode":4,"name":"Junior Edition: Donut Holes \u0026 Hold Your Nose","airdate":"2022-04-07"},
+        {"id":"2301729","season":8,"episode":5,"name":"Junior Edition: Daphne's Baby Shower","airdate":"2022-04-14"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "MATCH thetvdb:6623501 tvmaze:1436332",
+      "MATCH thetvdb:6623502 tvmaze:1436333",
+      "MATCH thetvdb:6645062 tvmaze:1445133",
+      "MATCH thetvdb:6645061 tvmaze:1445134",
+      "MATCH thetvdb:8972947 tvmaze:2266012",
+      "MATCH thetvdb:9049685 tvmaze:2288733",
+      "MATCH thetvdb:9049687 tvmaze:2291806",
+      "MATCH thetvdb:9060154 tvmaze:2296836",
+      "MATCH thetvdb:9097644 tvmaze:2301729",
+      "CONFLICT* thetvdb:6665743 tvmaze:1457965"
+    ],
+    "ratio": "0.100"
+  }
+}

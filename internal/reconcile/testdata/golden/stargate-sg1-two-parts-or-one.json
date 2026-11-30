@@ -1,0 +1,38 @@
+{
+  "comment": "The inverse of The Office: TheTVDB splits the pilot into two parts and TVmaze has it as one, with titles numbering the parts differently.",
+  "source": "thetvdb:72449 tvmaze:204, captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"295696","season":1,"episode":1,"name":"Children of the Gods (1)","airdate":"1997-07-27"},
+        {"id":"85751","season":1,"episode":2,"name":"Children of the Gods (2)","airdate":"1997-07-27"},
+        {"id":"85752","season":1,"episode":3,"absolute":2,"name":"The Enemy Within","airdate":"1997-08-01"},
+        {"id":"85753","season":1,"episode":4,"absolute":3,"name":"Emancipation","airdate":"1997-08-08"},
+        {"id":"85754","season":1,"episode":5,"absolute":4,"name":"The Broca Divide","airdate":"1997-08-15"},
+        {"id":"85755","season":1,"episode":6,"absolute":5,"name":"The First Commandment","airdate":"1997-08-22"},
+        {"id":"85756","season":1,"episode":7,"absolute":6,"name":"Cold Lazarus","airdate":"1997-08-29"}
+      ],
+      "tvmaze": [
+        {"id":"13436","season":1,"episode":1,"name":"Children of the Gods","airdate":"1997-07-27"},
+        {"id":"13438","season":1,"episode":2,"name":"The Enemy Within","airdate":"1997-08-01"},
+        {"id":"13439","season":1,"episode":3,"name":"Emancipation","airdate":"1997-08-08"},
+        {"id":"13440","season":1,"episode":4,"name":"The Broca Divide","airdate":"1997-08-15"},
+        {"id":"13441","season":1,"episode":5,"name":"The First Commandment","airdate":"1997-08-22"},
+        {"id":"13442","season":1,"episode":6,"name":"Cold Lazarus","airdate":"1997-08-29"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "CONFLICT* thetvdb:295696 thetvdb:85751 tvmaze:13436",
+      "CONFLICT* thetvdb:85752 tvmaze:13438",
+      "CONFLICT* thetvdb:85753 tvmaze:13439",
+      "CONFLICT* thetvdb:85754 tvmaze:13440",
+      "CONFLICT* thetvdb:85755 tvmaze:13441",
+      "CONFLICT* thetvdb:85756 tvmaze:13442"
+    ],
+    "ratio": "1.000"
+  }
+}

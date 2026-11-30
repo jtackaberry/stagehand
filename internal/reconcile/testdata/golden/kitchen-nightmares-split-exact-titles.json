@@ -1,0 +1,34 @@
+{
+  "comment": "TVmaze starts a second season where TheTVDB carries on with the first, with titles agreeing exactly, so the conflicts come from the codes alone.",
+  "source": "thetvdb:80552 tvmaze:805, captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"385522","season":1,"episode":11,"name":"Revisited: Gordon Returns","airdate":"2008-09-04"},
+        {"id":"386278","season":1,"episode":12,"name":"Handlebar","airdate":"2008-09-11"},
+        {"id":"388861","season":1,"episode":13,"name":"Giuseppi's","airdate":"2008-09-18"},
+        {"id":"390353","season":1,"episode":14,"name":"Trobiano's","airdate":"2008-09-25"},
+        {"id":"390354","season":1,"episode":15,"name":"Black Pearl","airdate":"2008-09-25"}
+      ],
+      "tvmaze": [
+        {"id":"72361","season":2,"episode":1,"name":"Revisited: Gordon Returns","airdate":"2008-09-04"},
+        {"id":"72362","season":2,"episode":2,"name":"Handlebar","airdate":"2008-09-11"},
+        {"id":"72363","season":2,"episode":3,"name":"Giuseppi's","airdate":"2008-09-18"},
+        {"id":"72364","season":2,"episode":4,"name":"Trobiano's","airdate":"2008-09-25"},
+        {"id":"72365","season":2,"episode":5,"name":"Black Pearl","airdate":"2008-09-25"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "CONFLICT* thetvdb:385522 tvmaze:72361",
+      "CONFLICT* thetvdb:386278 tvmaze:72362",
+      "CONFLICT* thetvdb:388861 tvmaze:72363",
+      "CONFLICT* thetvdb:390353 tvmaze:72364",
+      "CONFLICT* thetvdb:390354 tvmaze:72365"
+    ],
+    "ratio": "1.000"
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "comment": "A dated show. TheTVDB titles early episodes \"Episode N\" and later ones with a leading air date, where TVmaze lists the topics. Codes and dates agree, so the rescue stage matches them.",
+  "source": "thetvdb:278518 tvmaze:263, captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"4868821","season":0,"episode":1,"name":"General Keith Alexander Extended Interview","airdate":"2014-04-27"},
+        {"id":"5079932","season":0,"episode":2,"name":"President Obama Meets a Robot","airdate":"2014-04-27"},
+        {"id":"4874964","season":0,"episode":3,"name":"Simon Ostrovsky Interview","airdate":"2014-05-04"},
+        {"id":"4875026","season":0,"episode":4,"name":"Letter of the Week: POM Wonderful","airdate":"2014-05-04"},
+        {"id":"4887093","season":0,"episode":5,"name":"Fareed Zakaria Interview (Part 2)","airdate":"2014-05-18"},
+        {"id":"4798244","season":1,"episode":1,"absolute":1,"name":"Episode 1","airdate":"2014-04-27"},
+        {"id":"4865497","season":1,"episode":2,"absolute":2,"name":"Episode 2","airdate":"2014-05-04"},
+        {"id":"4865498","season":1,"episode":3,"absolute":3,"name":"Episode 3","airdate":"2014-05-11"},
+        {"id":"4876102","season":1,"episode":4,"absolute":4,"name":"Episode 4","airdate":"2014-05-18"},
+        {"id":"8141488","season":8,"episode":1,"absolute":210,"name":"February 14, 2021: Next Pandemic","airdate":"2021-02-14"},
+        {"id":"8145790","season":8,"episode":2,"absolute":211,"name":"February 21, 2021: Meatpacking","airdate":"2021-02-21"},
+        {"id":"8145793","season":8,"episode":3,"absolute":212,"name":"February 28, 2021: Raids","airdate":"2021-02-28"}
+      ],
+      "tvmaze": [
+        {"id":"22159","season":1,"episode":1,"name":"Indian General Election, NSA's New Image, POM Wonderful LLC v. Coca-Cola Co.","airdate":"2014-04-27"},
+        {"id":"22160","season":1,"episode":2,"name":"Death Penalty, François Hollande, the Sultan of Brunei","airdate":"2014-05-04"},
+        {"id":"22161","season":1,"episode":3,"name":"Bill Nye, the U.S. Senate Election in Kentucky, Global Warming Controversy","airdate":"2014-05-11"},
+        {"id":"22162","season":1,"episode":4,"name":"Fareed Zakaria, General Motors, Right to Be Forgotten","airdate":"2014-05-18"},
+        {"id":"2009205","season":8,"episode":1,"name":"The Next Pandemic","airdate":"2021-02-14"},
+        {"id":"2017234","season":8,"episode":2,"name":"Meatpacking","airdate":"2021-02-21"},
+        {"id":"2017235","season":8,"episode":3,"name":"Raids","airdate":"2021-02-28"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "MATCH thetvdb:4798244 tvmaze:22159",
+      "MATCH thetvdb:4865497 tvmaze:22160",
+      "MATCH thetvdb:4865498 tvmaze:22161",
+      "MATCH thetvdb:4876102 tvmaze:22162",
+      "MATCH thetvdb:8141488 tvmaze:2009205",
+      "MATCH thetvdb:8145790 tvmaze:2017234",
+      "MATCH thetvdb:8145793 tvmaze:2017235",
+      "UNMATCHED thetvdb:4868821",
+      "UNMATCHED thetvdb:5079932",
+      "UNMATCHED thetvdb:4874964",
+      "UNMATCHED thetvdb:4875026",
+      "UNMATCHED thetvdb:4887093"
+    ],
+    "ratio": "0.000"
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "comment": "TVmaze numbers seasons by year, which the year-season rule keeps from counting as conflicts, alongside TheTVDB specials on the same dates.",
+  "source": "thetvdb:326124 tvmaze:25960, captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"9398795","season":0,"episode":6,"name":"A Royal Visit","airdate":"2022-10-26"},
+        {"id":"9551021","season":0,"episode":10,"name":"Children in Need Special 2022","airdate":"2022-11-18"},
+        {"id":"9398796","season":9,"episode":21,"name":"Episode 21","airdate":"2022-10-24"},
+        {"id":"9398797","season":9,"episode":22,"name":"Episode 22","airdate":"2022-10-25"},
+        {"id":"9398798","season":9,"episode":23,"name":"Episode 23","airdate":"2022-10-26"},
+        {"id":"9398799","season":9,"episode":24,"name":"Episode 24","airdate":"2022-10-27"},
+        {"id":"9398800","season":9,"episode":25,"name":"Episode 25","airdate":"2022-10-28"},
+        {"id":"9419958","season":9,"episode":26,"name":"Episode 26","airdate":"2022-10-31"},
+        {"id":"9419959","season":9,"episode":27,"name":"Episode 27","airdate":"2022-11-01"},
+        {"id":"9419960","season":9,"episode":28,"name":"Episode 28","airdate":"2022-11-02"},
+        {"id":"9419961","season":9,"episode":29,"name":"Episode 29","airdate":"2022-11-03"},
+        {"id":"9419962","season":9,"episode":30,"name":"Episode 30","airdate":"2022-11-04"},
+        {"id":"9434033","season":9,"episode":31,"name":"Episode 31","airdate":"2022-11-07"},
+        {"id":"9434034","season":9,"episode":32,"name":"Episode 32","airdate":"2022-11-08"},
+        {"id":"9434035","season":9,"episode":33,"name":"Episode 33","airdate":"2022-11-09"},
+        {"id":"9434036","season":9,"episode":34,"name":"Episode 34","airdate":"2022-11-10"},
+        {"id":"9434037","season":9,"episode":35,"name":"Episode 35","airdate":"2022-11-11"},
+        {"id":"9446510","season":9,"episode":36,"name":"Episode 36","airdate":"2022-11-14"},
+        {"id":"9446511","season":9,"episode":37,"name":"Episode 37","airdate":"2022-11-15"},
+        {"id":"9446512","season":9,"episode":38,"name":"Episode 38","airdate":"2022-11-16"},
+        {"id":"9446513","season":9,"episode":39,"name":"Episode 39","airdate":"2022-11-17"},
+        {"id":"9446514","season":9,"episode":40,"name":"Episode 40","airdate":"2022-11-18"}
+      ],
+      "tvmaze": [
+        {"id":"2413896","season":2022,"episode":38,"name":"Episode 38","airdate":"2022-10-24"},
+        {"id":"2413897","season":2022,"episode":39,"name":"Episode 39","airdate":"2022-10-25"},
+        {"id":"2413898","season":2022,"episode":40,"name":"Episode 40","airdate":"2022-10-26"},
+        {"id":"2413899","season":2022,"episode":41,"name":"Episode 41","airdate":"2022-10-27"},
+        {"id":"2413900","season":2022,"episode":42,"name":"Episode 42","airdate":"2022-10-28"},
+        {"id":"2417555","season":2022,"episode":43,"name":"Episode 43","airdate":"2022-10-31"},
+        {"id":"2417556","season":2022,"episode":44,"name":"Episode 44","airdate":"2022-11-01"},
+        {"id":"2417557","season":2022,"episode":45,"name":"Episode 45","airdate":"2022-11-02"},
+        {"id":"2417558","season":2022,"episode":46,"name":"Episode 46","airdate":"2022-11-03"},
+        {"id":"2417559","season":2022,"episode":47,"name":"Episode 47","airdate":"2022-11-04"},
+        {"id":"2421334","season":2022,"episode":48,"name":"Episode 48","airdate":"2022-11-07"},
+        {"id":"2421335","season":2022,"episode":49,"name":"Episode 49","airdate":"2022-11-08"},
+        {"id":"2421336","season":2022,"episode":50,"name":"Episode 50","airdate":"2022-11-09"},
+        {"id":"2421337","season":2022,"episode":51,"name":"Episode 51","airdate":"2022-11-10"},
+        {"id":"2421338","season":2022,"episode":52,"name":"Episode 52","airdate":"2022-11-11"},
+        {"id":"2425047","season":2022,"episode":53,"name":"Episode 53","airdate":"2022-11-14"},
+        {"id":"2425048","season":2022,"episode":54,"name":"Episode 54","airdate":"2022-11-15"},
+        {"id":"2425049","season":2022,"episode":55,"name":"Episode 55","airdate":"2022-11-16"},
+        {"id":"2425050","season":2022,"episode":56,"name":"Episode 56","airdate":"2022-11-17"},
+        {"id":"2425051","season":2022,"episode":57,"name":"Episode 57","airdate":"2022-11-18"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "MATCH thetvdb:9398796 tvmaze:2413896",
+      "MATCH thetvdb:9398797 tvmaze:2413897",
+      "MATCH thetvdb:9398798 tvmaze:2413898",
+      "MATCH thetvdb:9398799 tvmaze:2413899",
+      "MATCH thetvdb:9398800 tvmaze:2413900",
+      "MATCH thetvdb:9419958 tvmaze:2417555",
+      "MATCH thetvdb:9419959 tvmaze:2417556",
+      "MATCH thetvdb:9419960 tvmaze:2417557",
+      "MATCH thetvdb:9419961 tvmaze:2417558",
+      "MATCH thetvdb:9419962 tvmaze:2417559",
+      "MATCH thetvdb:9434033 tvmaze:2421334",
+      "MATCH thetvdb:9434034 tvmaze:2421335",
+      "MATCH thetvdb:9434035 tvmaze:2421336",
+      "MATCH thetvdb:9434036 tvmaze:2421337",
+      "MATCH thetvdb:9434037 tvmaze:2421338",
+      "MATCH thetvdb:9446510 tvmaze:2425047",
+      "MATCH thetvdb:9446511 tvmaze:2425048",
+      "MATCH thetvdb:9446512 tvmaze:2425049",
+      "MATCH thetvdb:9446513 tvmaze:2425050",
+      "MATCH thetvdb:9446514 tvmaze:2425051",
+      "UNMATCHED thetvdb:9398795",
+      "UNMATCHED thetvdb:9551021"
+    ],
+    "ratio": "0.000"
+  }
+}

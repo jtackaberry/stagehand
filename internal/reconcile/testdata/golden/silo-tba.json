@@ -1,0 +1,40 @@
+{
+  "comment": "An announced season with every episode titled TBA. TheTVDB lists ten and TVmaze one.",
+  "source": "thetvdb:403245 tvmaze:38052, captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"11962822","season":4,"episode":1,"name":"TBA","airdate":"2027-07-09"},
+        {"id":"12074963","season":4,"episode":2,"name":"TBA","airdate":"2027-07-16"},
+        {"id":"12074964","season":4,"episode":3,"name":"TBA","airdate":"2027-07-23"},
+        {"id":"12074965","season":4,"episode":4,"name":"TBA","airdate":"2027-07-30"},
+        {"id":"12074966","season":4,"episode":5,"name":"TBA","airdate":"2027-08-06"},
+        {"id":"12074967","season":4,"episode":6,"name":"TBA","airdate":"2027-08-13"},
+        {"id":"12074968","season":4,"episode":7,"name":"TBA","airdate":"2027-08-20"},
+        {"id":"12074969","season":4,"episode":8,"name":"TBA","airdate":"2027-08-27"},
+        {"id":"12074970","season":4,"episode":9,"name":"TBA","airdate":"2027-09-03"},
+        {"id":"12074971","season":4,"episode":10,"name":"TBA","airdate":"2027-09-10"}
+      ],
+      "tvmaze": [
+        {"id":"3726616","season":4,"episode":1,"name":"TBA","airdate":"2027-07-09"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "MATCH thetvdb:11962822 tvmaze:3726616",
+      "UNMATCHED thetvdb:12074963",
+      "UNMATCHED thetvdb:12074964",
+      "UNMATCHED thetvdb:12074965",
+      "UNMATCHED thetvdb:12074966",
+      "UNMATCHED thetvdb:12074967",
+      "UNMATCHED thetvdb:12074968",
+      "UNMATCHED thetvdb:12074969",
+      "UNMATCHED thetvdb:12074970",
+      "UNMATCHED thetvdb:12074971"
+    ],
+    "ratio": "0.000"
+  }
+}

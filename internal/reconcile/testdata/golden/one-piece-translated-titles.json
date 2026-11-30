@@ -1,0 +1,47 @@
+{
+  "comment": "Anime titles translated independently by each provider, with TVmaze numbering seasons by year. A known weakness, pinned so a fix shows as a deliberate change: most pairs fall below the same-date cutoff, and the rescue stage groups by episode code, which year-numbered seasons never share, so the same episodes count as real conflicts.",
+  "source": "thetvdb:81797 tvmaze:1505, captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"4980555","season":0,"episode":29,"name":"One Piece “3D2Y” Overcoming Ace’s Death! The Oath with Luffy’s Crewmates!","airdate":"2014-08-31"},
+        {"id":"4940295","season":17,"episode":27,"absolute":655,"name":"The Great Clash! Sanji vs. Doflamingo","airdate":"2014-08-03"},
+        {"id":"4940296","season":17,"episode":28,"absolute":656,"name":"Rebecca's Sword of Death! Backwater Sword Dance","airdate":"2014-08-10"},
+        {"id":"4963228","season":17,"episode":29,"absolute":657,"name":"The Strongest Warrior! Logan vs. Rebecca","airdate":"2014-08-17"},
+        {"id":"4963229","season":17,"episode":30,"absolute":658,"name":"Shock! The Toy Soldier's True Identity","airdate":"2014-08-24"},
+        {"id":"4963230","season":17,"episode":31,"absolute":659,"name":"A Chilling Past! The Secret Behind Dressrosa","airdate":"2014-08-31"},
+        {"id":"4963638","season":17,"episode":32,"absolute":660,"name":"Nightmare! That One Tragic Evening in Dressrosa","airdate":"2014-09-07"},
+        {"id":"4992339","season":17,"episode":33,"absolute":661,"name":"A Showdown Between the Warlords! Law vs. Doflamingo!","airdate":"2014-09-14"},
+        {"id":"4992340","season":17,"episode":34,"absolute":662,"name":"Two Great Forces Face Off! Straw Hat and Heavenly Yaksha","airdate":"2014-09-21"},
+        {"id":"4992341","season":17,"episode":35,"absolute":663,"name":"Luffy, Startled! The Man Who Will Inherit Ace’s Will","airdate":"2014-09-28"}
+      ],
+      "tvmaze": [
+        {"id":"256778","season":2014,"episode":29,"name":"A Big Clash! Sanji vs. Doflamingo!","airdate":"2014-08-03"},
+        {"id":"256779","season":2014,"episode":30,"name":"Rebecca's Special Attack! Back - To - The Water Dance!","airdate":"2014-08-10"},
+        {"id":"256780","season":2014,"episode":31,"name":"The Most Violent Fighter! Logan vs. Rebecca!","airdate":"2014-08-17"},
+        {"id":"256781","season":2014,"episode":32,"name":"A Big Surprise! A True Identity Of The Toy Soldier!","airdate":"2014-08-24"},
+        {"id":"256782","season":2014,"episode":33,"name":"A Horrible Past! The Secret Of Dressrosa!","airdate":"2014-08-31"},
+        {"id":"256783","season":2014,"episode":34,"name":"A Nightmare! The Tragic Night Of Dressrosa!","airdate":"2014-09-07"},
+        {"id":"256784","season":2014,"episode":35,"name":"A Showdown Between the Warlords! Law vs. Doflamingo!","airdate":"2014-09-14"},
+        {"id":"256785","season":2014,"episode":36,"name":"Two Great Rivals Meet Each Other! Straw Hat and Heavenly Demon!","airdate":"2014-09-21"},
+        {"id":"256786","season":2014,"episode":37,"name":"Luffy Astonished! The Man Who Inherit's Ace's Will!","airdate":"2014-09-28"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "MATCH thetvdb:4940295 tvmaze:256778",
+      "MATCH thetvdb:4992339 tvmaze:256784",
+      "CONFLICT* thetvdb:4980555 thetvdb:4963230 tvmaze:256782",
+      "CONFLICT* thetvdb:4940296 tvmaze:256779",
+      "CONFLICT* thetvdb:4963228 tvmaze:256780",
+      "CONFLICT* thetvdb:4963229 tvmaze:256781",
+      "CONFLICT* thetvdb:4963638 tvmaze:256783",
+      "CONFLICT* thetvdb:4992340 tvmaze:256785",
+      "CONFLICT* thetvdb:4992341 tvmaze:256786"
+    ],
+    "ratio": "0.778"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "comment": "TVmaze has a season released on one day and TheTVDB spreads it weekly. Names and codes agree, so this is not a real conflict.",
+  "source": "thetvdb:421654 tvmaze:46251, captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"12052525","season":2,"episode":1,"name":"Why Did You Have to Ruin Everything?","airdate":"2026-11-26"},
+        {"id":"12063013","season":2,"episode":2,"name":"I've Been Doing This a Lot Longer Than You","airdate":"2026-12-03"},
+        {"id":"12063014","season":2,"episode":3,"name":"Was I Always Weird?","airdate":"2026-12-10"},
+        {"id":"12063015","season":2,"episode":4,"name":"No Mess, No Fuss","airdate":"2026-12-17"},
+        {"id":"12063016","season":2,"episode":5,"name":"Are You Up to Anything Dodgy?","airdate":"2026-12-24"},
+        {"id":"12063017","season":2,"episode":6,"name":"Nobody's Perfect","airdate":"2026-12-31"}
+      ],
+      "tvmaze": [
+        {"id":"3801669","season":2,"episode":1,"name":"Why Did You Have to Ruin Everything?","airdate":"2026-11-26"},
+        {"id":"3835017","season":2,"episode":2,"name":"I've Been Doing This a Lot Longer Than You","airdate":"2026-11-26"},
+        {"id":"3835018","season":2,"episode":3,"name":"Was I Always Weird?","airdate":"2026-11-26"},
+        {"id":"3835019","season":2,"episode":4,"name":"No Mess, No Fuss","airdate":"2026-11-26"},
+        {"id":"3835020","season":2,"episode":5,"name":"Are You Up to Anything Dodgy?","airdate":"2026-11-26"},
+        {"id":"3835021","season":2,"episode":6,"name":"Nobody's Perfect","airdate":"2026-11-26"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "MATCH thetvdb:12052525 tvmaze:3801669",
+      "CONFLICT thetvdb:12063013 tvmaze:3835017",
+      "CONFLICT thetvdb:12063014 tvmaze:3835018",
+      "CONFLICT thetvdb:12063015 tvmaze:3835019",
+      "CONFLICT thetvdb:12063016 tvmaze:3835020",
+      "CONFLICT thetvdb:12063017 tvmaze:3835021"
+    ],
+    "ratio": "0.000"
+  }
+}

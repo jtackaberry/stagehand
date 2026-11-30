@@ -1,0 +1,62 @@
+{
+  "comment": "TheTVDB ends season 1 after seven episodes and TVmaze after thirteen, so from the eighth episode on every code disagrees while names and dates agree. The disagreement the conflict ratio exists to surface.",
+  "source": "thetvdb:73141 tvmaze:215, captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"302986","season":0,"episode":2,"name":"American Dad: The New CIA","airdate":"2005-04-08"},
+        {"id":"1159541","season":0,"episode":3,"name":"How's Your Aspen?: American Dad! Live at the 2005 U.S Comedy Arts Festival","airdate":"2005-02-12"},
+        {"id":"108299","season":1,"episode":1,"absolute":1,"name":"Pilot","airdate":"2005-02-06"},
+        {"id":"108300","season":1,"episode":2,"absolute":2,"name":"Threat Levels","airdate":"2005-05-01"},
+        {"id":"108301","season":1,"episode":3,"absolute":3,"name":"Stan Knows Best","airdate":"2005-05-08"},
+        {"id":"108302","season":1,"episode":4,"absolute":4,"name":"Francine's Flashback","airdate":"2005-05-15"},
+        {"id":"108303","season":1,"episode":5,"absolute":5,"name":"Roger Codger","airdate":"2005-06-05"},
+        {"id":"108304","season":1,"episode":6,"absolute":6,"name":"Homeland Insecurity","airdate":"2005-06-12"},
+        {"id":"108305","season":1,"episode":7,"absolute":7,"name":"Deacon Stan, Jesus Man","airdate":"2005-06-19"},
+        {"id":"306168","season":2,"episode":1,"absolute":8,"name":"Bullocks to Stan","airdate":"2005-09-11"},
+        {"id":"306169","season":2,"episode":2,"absolute":9,"name":"A Smith in the Hand","airdate":"2005-09-18"},
+        {"id":"306167","season":2,"episode":3,"absolute":10,"name":"All About Steve","airdate":"2005-09-25"},
+        {"id":"306170","season":2,"episode":4,"absolute":11,"name":"Con Heir","airdate":"2005-10-02"},
+        {"id":"306171","season":2,"episode":5,"absolute":12,"name":"Stan of Arabia (1)","airdate":"2005-11-06"},
+        {"id":"306172","season":2,"episode":6,"absolute":13,"name":"Stan of Arabia (2)","airdate":"2005-11-13"}
+      ],
+      "tvmaze": [
+        {"id":"14127","season":1,"episode":1,"name":"Pilot","airdate":"2005-02-06"},
+        {"id":"14128","season":1,"episode":2,"name":"Threat Levels","airdate":"2005-05-01"},
+        {"id":"14129","season":1,"episode":3,"name":"Stan Knows Best","airdate":"2005-05-08"},
+        {"id":"14130","season":1,"episode":4,"name":"Francine's Flashback","airdate":"2005-05-15"},
+        {"id":"14131","season":1,"episode":5,"name":"Roger Codger","airdate":"2005-06-05"},
+        {"id":"14132","season":1,"episode":6,"name":"Homeland Insecurity","airdate":"2005-06-12"},
+        {"id":"14133","season":1,"episode":7,"name":"Deacon Stan, Jesus Man","airdate":"2005-06-19"},
+        {"id":"14134","season":1,"episode":8,"name":"Bullocks to Stan","airdate":"2005-09-11"},
+        {"id":"14135","season":1,"episode":9,"name":"A Smith in Hand","airdate":"2005-09-18"},
+        {"id":"14136","season":1,"episode":10,"name":"All About Steve","airdate":"2005-09-25"},
+        {"id":"14137","season":1,"episode":11,"name":"Con Heir","airdate":"2005-10-02"},
+        {"id":"14138","season":1,"episode":12,"name":"Stan of Arabia: Part 1","airdate":"2005-11-06"},
+        {"id":"14139","season":1,"episode":13,"name":"Stan of Arabia: Part 2","airdate":"2005-11-13"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "MATCH thetvdb:108299 tvmaze:14127",
+      "MATCH thetvdb:108300 tvmaze:14128",
+      "MATCH thetvdb:108301 tvmaze:14129",
+      "MATCH thetvdb:108302 tvmaze:14130",
+      "MATCH thetvdb:108303 tvmaze:14131",
+      "MATCH thetvdb:108304 tvmaze:14132",
+      "MATCH thetvdb:108305 tvmaze:14133",
+      "CONFLICT* thetvdb:306168 tvmaze:14134",
+      "CONFLICT* thetvdb:306169 tvmaze:14135",
+      "CONFLICT* thetvdb:306167 tvmaze:14136",
+      "CONFLICT* thetvdb:306170 tvmaze:14137",
+      "CONFLICT* thetvdb:306171 tvmaze:14138",
+      "CONFLICT* thetvdb:306172 tvmaze:14139",
+      "UNMATCHED thetvdb:302986",
+      "UNMATCHED thetvdb:1159541"
+    ],
+    "ratio": "0.462"
+  }
+}

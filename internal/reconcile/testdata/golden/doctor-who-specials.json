@@ -1,0 +1,47 @@
+{
+  "comment": "Season 0 is where providers disagree most. TheTVDB lists specials TVmaze does not, and they must not raise the ratio.",
+  "source": "thetvdb:78804 tvmaze:210, captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"373854","season":0,"episode":9,"absolute":56,"name":"The Next Doctor","airdate":"2008-12-25"},
+        {"id":"426871","season":0,"episode":10,"name":"Christmas Moments","airdate":"2008-12-26"},
+        {"id":"420646","season":0,"episode":11,"name":"Doctor Who at the Proms","airdate":"2009-01-01"},
+        {"id":"419742","season":0,"episode":12,"name":"Proms Special: Behind the Scenes","airdate":"2009-01-01"},
+        {"id":"450701","season":0,"episode":13,"absolute":57,"name":"Planet of the Dead","airdate":"2009-04-11"},
+        {"id":"533011","season":0,"episode":14,"absolute":58,"name":"The Waters of Mars","airdate":"2009-11-15"},
+        {"id":"1317171","season":0,"episode":15,"name":"Dreamland","airdate":"2009-12-24"},
+        {"id":"6101698","season":0,"episode":16,"absolute":59,"name":"The End of Time (1)","airdate":"2009-12-25"},
+        {"id":"1247711","season":0,"episode":17,"absolute":60,"name":"The End of Time (2)","airdate":"2010-01-01"},
+        {"id":"4760042","season":0,"episode":102,"name":"Tonight's the Night","airdate":"2009-05-23"},
+        {"id":"10604146","season":0,"episode":171,"name":"A Ghost Story for Christmas","airdate":"2009-12-25"},
+        {"id":"1452891","season":5,"episode":1,"absolute":61,"name":"The Eleventh Hour","airdate":"2010-04-03"},
+        {"id":"1452901","season":5,"episode":2,"absolute":62,"name":"The Beast Below","airdate":"2010-04-10"}
+      ],
+      "tvmaze": [
+        {"id":"13909","season":5,"episode":1,"name":"The Eleventh Hour","airdate":"2010-04-03"},
+        {"id":"13910","season":5,"episode":2,"name":"The Beast Below","airdate":"2010-04-10"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "MATCH thetvdb:1452891 tvmaze:13909",
+      "MATCH thetvdb:1452901 tvmaze:13910",
+      "UNMATCHED thetvdb:373854",
+      "UNMATCHED thetvdb:426871",
+      "UNMATCHED thetvdb:420646",
+      "UNMATCHED thetvdb:419742",
+      "UNMATCHED thetvdb:450701",
+      "UNMATCHED thetvdb:533011",
+      "UNMATCHED thetvdb:1317171",
+      "UNMATCHED thetvdb:6101698",
+      "UNMATCHED thetvdb:1247711",
+      "UNMATCHED thetvdb:4760042",
+      "UNMATCHED thetvdb:10604146"
+    ],
+    "ratio": "0.000"
+  }
+}

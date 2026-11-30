@@ -1,0 +1,35 @@
+{
+  "comment": "TheTVDB counts the hour-long A Benihana Christmas as one episode and TVmaze as two, shifting every later code in the season by one.",
+  "source": "thetvdb:73244 tvmaze:526, captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"312505","season":3,"episode":9,"absolute":37,"name":"The Convict","airdate":"2006-11-30"},
+        {"id":"323326","season":3,"episode":10,"name":"A Benihana Christmas","airdate":"2006-12-14"},
+        {"id":"316739","season":3,"episode":11,"absolute":40,"name":"Back from Vacation","airdate":"2007-01-04"},
+        {"id":"316740","season":3,"episode":12,"absolute":41,"name":"Traveling Salesmen","airdate":"2007-01-11"},
+        {"id":"316741","season":3,"episode":13,"absolute":42,"name":"The Return","airdate":"2007-01-18"}
+      ],
+      "tvmaze": [
+        {"id":"47676","season":3,"episode":9,"name":"The Convict","airdate":"2006-11-30"},
+        {"id":"47677","season":3,"episode":10,"name":"A Benihana Christmas (1)","airdate":"2006-12-14"},
+        {"id":"47678","season":3,"episode":11,"name":"A Benihana Christmas (2)","airdate":"2006-12-14"},
+        {"id":"47679","season":3,"episode":12,"name":"Back from Vacation","airdate":"2007-01-04"},
+        {"id":"47680","season":3,"episode":13,"name":"Traveling Salesmen","airdate":"2007-01-11"},
+        {"id":"47681","season":3,"episode":14,"name":"The Return","airdate":"2007-01-18"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "MATCH thetvdb:312505 tvmaze:47676",
+      "CONFLICT* thetvdb:323326 tvmaze:47677 tvmaze:47678",
+      "CONFLICT* thetvdb:316739 tvmaze:47679",
+      "CONFLICT* thetvdb:316740 tvmaze:47680",
+      "CONFLICT* thetvdb:316741 tvmaze:47681"
+    ],
+    "ratio": "0.800"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "comment": "Two parts airing the same night, numbered \"Part One\" by one provider and \"(1)\" by the other.",
+  "source": "thetvdb:75760 tvmaze:171, captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"4415788","season":8,"episode":8,"absolute":168,"name":"Twelve Horny Women","airdate":"2012-11-26"},
+        {"id":"4422621","season":8,"episode":9,"absolute":169,"name":"Lobster Crawl","airdate":"2012-12-03"},
+        {"id":"4422622","season":8,"episode":10,"absolute":170,"name":"The Over-Correction","airdate":"2012-12-10"},
+        {"id":"4440720","season":8,"episode":11,"absolute":171,"name":"The Final Page: Part One","airdate":"2012-12-17"},
+        {"id":"4440721","season":8,"episode":12,"absolute":172,"name":"The Final Page: Part Two","airdate":"2012-12-17"},
+        {"id":"4443834","season":8,"episode":13,"absolute":173,"name":"Band or DJ?","airdate":"2013-01-14"}
+      ],
+      "tvmaze": [
+        {"id":"12452","season":8,"episode":8,"name":"Twelve Horny Women","airdate":"2012-11-26"},
+        {"id":"12453","season":8,"episode":9,"name":"Lobster Crawl","airdate":"2012-12-03"},
+        {"id":"12454","season":8,"episode":10,"name":"The Over-Correction","airdate":"2012-12-10"},
+        {"id":"12455","season":8,"episode":11,"name":"The Final Page (1)","airdate":"2012-12-17"},
+        {"id":"12456","season":8,"episode":12,"name":"The Final Page (2)","airdate":"2012-12-17"},
+        {"id":"12457","season":8,"episode":13,"name":"Band or DJ?","airdate":"2013-01-14"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "MATCH thetvdb:4415788 tvmaze:12452",
+      "MATCH thetvdb:4422621 tvmaze:12453",
+      "MATCH thetvdb:4422622 tvmaze:12454",
+      "MATCH thetvdb:4440720 tvmaze:12455",
+      "MATCH thetvdb:4440721 tvmaze:12456",
+      "MATCH thetvdb:4443834 tvmaze:12457"
+    ],
+    "ratio": "0.000"
+  }
+}

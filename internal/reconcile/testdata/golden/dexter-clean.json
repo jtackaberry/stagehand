@@ -1,0 +1,40 @@
+{
+  "comment": "The baseline: two providers that agree.",
+  "source": "thetvdb:79349 tvmaze:161, captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"307473","season":1,"episode":1,"absolute":1,"name":"Dexter","airdate":"2006-10-01"},
+        {"id":"308834","season":1,"episode":2,"absolute":2,"name":"Crocodile","airdate":"2006-10-08"},
+        {"id":"310842","season":1,"episode":3,"absolute":3,"name":"Popping Cherry","airdate":"2006-10-15"},
+        {"id":"310843","season":1,"episode":4,"absolute":4,"name":"Let's Give the Boy a Hand","airdate":"2006-10-22"},
+        {"id":"310844","season":1,"episode":5,"absolute":5,"name":"Love American Style","airdate":"2006-10-29"},
+        {"id":"310845","season":1,"episode":6,"absolute":6,"name":"Return to Sender","airdate":"2006-11-05"},
+        {"id":"310846","season":1,"episode":7,"absolute":7,"name":"Circle of Friends","airdate":"2006-11-12"}
+      ],
+      "tvmaze": [
+        {"id":"11596","season":1,"episode":1,"name":"Dexter","airdate":"2006-10-01"},
+        {"id":"11597","season":1,"episode":2,"name":"Crocodile","airdate":"2006-10-08"},
+        {"id":"11598","season":1,"episode":3,"name":"Popping Cherry","airdate":"2006-10-15"},
+        {"id":"11599","season":1,"episode":4,"name":"Let's Give the Boy a Hand","airdate":"2006-10-22"},
+        {"id":"11600","season":1,"episode":5,"name":"Love American Style","airdate":"2006-10-29"},
+        {"id":"11601","season":1,"episode":6,"name":"Return to Sender","airdate":"2006-11-05"},
+        {"id":"11602","season":1,"episode":7,"name":"Circle of Friends","airdate":"2006-11-12"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "MATCH thetvdb:307473 tvmaze:11596",
+      "MATCH thetvdb:308834 tvmaze:11597",
+      "MATCH thetvdb:310842 tvmaze:11598",
+      "MATCH thetvdb:310843 tvmaze:11599",
+      "MATCH thetvdb:310844 tvmaze:11600",
+      "MATCH thetvdb:310845 tvmaze:11601",
+      "MATCH thetvdb:310846 tvmaze:11602"
+    ],
+    "ratio": "0.000"
+  }
+}
