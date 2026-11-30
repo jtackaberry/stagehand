@@ -1,0 +1,140 @@
+package search
+
+import (
+	"slices"
+	"testing"
+
+	"go.urandom.ca/stagehand/internal/tv"
+)
+
+func TestMatchCandidate(t *testing.T) {
+	ep := func(id int64, season, episode, absolute int, airdate string) EpisodeRef {
+		return EpisodeRef{ID: id, Season: season, Episode: episode, Absolute: absolute, Airdate: airdate}
+	}
+	greys := SeriesRef{Name: "Grey's Anatomy"}
+	greysEps := []EpisodeRef{ep(2, 1, 2, 0, ""), ep(3, 1, 3, 0, ""), ep(5, 1, 5, 0, "")}
+
+	tests := []struct {
+		name     string
+		series   SeriesRef
+		eps      []EpisodeRef
+		filename string
+		subject  string
+		want     []int64
+		span     int
+		byName   bool
+	}{
+		{"plain", greys, greysEps, "Greys.Anatomy.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP.mkv", "", []int64{2}, 1, true},
+		{"apostrophe kept", greys, greysEps, "Grey's Anatomy - S01E02 - Something.mkv", "", []int64{2}, 1, true},
+		{"underscores", greys, greysEps, "Greys_Anatomy_S01E02_720p.mkv", "", []int64{2}, 1, true},
+		{"title order is free", greys, greysEps, "Anatomy.Greys.S01E02.mkv", "", []int64{2}, 1, true},
+		{"repack suffix", greys, greysEps, "Greys.Anatomy.s01e02v2.mkv", "", []int64{2}, 1, true},
+		{"split season and episode", greys, greysEps, "Greys.Anatomy.S01.E02.mkv", "", []int64{2}, 1, true},
+		{"double in one token", greys, greysEps, "Greys.Anatomy.S01E02E03.mkv", "", []int64{2, 3}, 2, true},
+		{"double with dash", greys, greysEps, "Greys.Anatomy.S01E02-E03.mkv", "", []int64{2, 3}, 2, true},
+		{"double bare", greys, greysEps, "Greys.Anatomy.S01E02-03.mkv", "", []int64{2, 3}, 2, true},
+		{"spaced range", greys, greysEps, "Greys Anatomy S01E02 - E05.mkv", "", []int64{2, 3, 5}, 4, true},
+		{"descending list", greys, greysEps, "Greys.Anatomy.S01E03.E02.mkv", "", []int64{3}, 1, true},
+		{"range", greys, greysEps, "Greys.Anatomy.S01E02-E05.mkv", "", []int64{2, 3, 5}, 4, true},
+		{"range too wide", greys, greysEps, "Greys.Anatomy.S01E02-E30.mkv", "", []int64{2}, 1, true},
+		{"backwards range", greys, greysEps, "Greys.Anatomy.S01E03-E02.mkv", "", []int64{3}, 1, true},
+		{"double, one requested", greys, greysEps[:1], "Greys.Anatomy.S01E02E03.mkv", "", []int64{2}, 2, true},
+		{"numeric episode title", greys, greysEps, "Grey's Anatomy - S01E02 - 5 Days.mkv", "", []int64{2}, 1, true},
+		{"repeated season", greys, greysEps, "Greys.Anatomy.S01E02-S01E03.mkv", "", []int64{2, 3}, 2, true},
+		{"ep prefix", greys, greysEps, "Greys.Anatomy.S01EP02.mkv", "", []int64{2}, 1, true},
+		{"split ep prefix", greys, greysEps, "Greys.Anatomy.S01.EP02.mkv", "", []int64{2}, 1, true},
+		{"year season", SeriesRef{Name: "Jeopardy"}, []EpisodeRef{ep(1, 2024, 45, 0, "")},
+			"Jeopardy.S2024E45.mkv", "", []int64{1}, 1, true},
+		{"unrequested filename beats pack subject", greys, greysEps[:1], "Greys.Anatomy.S01E07.720p.mkv",
+			`Greys.Anatomy.S01E01-E09.720p [07/09] - "Greys.Anatomy.S01E07.720p.mkv" yEnc`, nil, 0, false},
+		{"resolution after dash", greys, greysEps, "Greys.Anatomy.S01E02-720p.mkv", "", []int64{2}, 1, true},
+		{"year after code", greys, greysEps, "Greys.Anatomy.S01E02.2005.mkv", "", []int64{2}, 1, true},
+		{"cross", greys, greysEps, "Greys.Anatomy.1x02.mkv", "", []int64{2}, 1, true},
+		{"cross double", greys, greysEps, "Greys.Anatomy.1x02-03.mkv", "", []int64{2, 3}, 2, true},
+		{"cross repeated", greys, greysEps, "Greys.Anatomy.1x02-1x03.mkv", "", []int64{2, 3}, 2, true},
+		{"cross other season", greys, greysEps, "Greys.Anatomy.1x02-2x03.mkv", "", []int64{2}, 1, true},
+		{"not a cross", greys, greysEps, "Greys.Anatomy.1920x1080.mkv", "", nil, 0, false},
+		{"wrong season", greys, greysEps, "Greys.Anatomy.S02E02.mkv", "", nil, 0, false},
+		{"title after code", greys, greysEps, "S01E02.Greys.Anatomy.mkv", "", nil, 0, false},
+		{"title missing", greys, greysEps, "Private.Practice.S01E02.mkv", "", nil, 0, false},
+		{"subject fallback", greys, greysEps, "a8f3c9e1d2.mkv", `[1/1] "Greys.Anatomy.S01E02.mkv" yEnc`, []int64{2}, 1, false},
+		{"filename wins", greys, greysEps, "Greys.Anatomy.S01E03.mkv", "Greys.Anatomy.S01E02", []int64{3}, 1, true},
+		// The first code the title precedes is the file's, even if it isn't one we asked for.
+		{"first code decides", greys, greysEps, "Greys.Anatomy.S01E09.not.S01E02.mkv", "", nil, 0, false},
+
+		{"title words in episode title", SeriesRef{Name: "Archer"}, []EpisodeRef{ep(1, 1, 2, 0, "")},
+			"Bobs.Burgers.S01E02.The.Archer.mkv", "", nil, 0, false},
+		{"parenthetical dropped", SeriesRef{Name: "The Office (US)"}, []EpisodeRef{ep(1, 1, 2, 0, "")},
+			"Office.US.S01E02.mkv", "", []int64{1}, 1, true},
+		{"search string", SeriesRef{Name: "The Office (US)", SearchString: "Office US"}, []EpisodeRef{ep(1, 1, 2, 0, "")},
+			"The.Office.UK.S01E02.mkv", "", nil, 0, false},
+		{"ampersand", SeriesRef{Name: "Law & Order"}, []EpisodeRef{ep(1, 1, 2, 0, "")},
+			"Law.and.Order.S01E02.mkv", "", []int64{1}, 1, true},
+		{"numeric title", SeriesRef{Name: "24"}, []EpisodeRef{ep(1, 1, 2, 0, "")},
+			"24.S01E02.mkv", "", []int64{1}, 1, true},
+
+		{"date", SeriesRef{Name: "The Daily Show", Identifier: tv.IdentifierDate}, []EpisodeRef{ep(7, 0, 0, 0, "2024-03-05")},
+			"The.Daily.Show.2024.03.05.Guest.Name.720p.mkv", "", []int64{7}, 1, true},
+		{"date with dashes", SeriesRef{Name: "The Daily Show"}, []EpisodeRef{ep(7, 0, 0, 0, "2024-03-05")},
+			"Daily Show 2024-03-05.mkv", "", []int64{7}, 1, true},
+		{"invalid date", SeriesRef{Name: "The Daily Show"}, []EpisodeRef{ep(7, 0, 0, 0, "2024-03-05")},
+			"Daily.Show.2024.13.05.mkv", "", nil, 0, false},
+
+		{"absolute", SeriesRef{Name: "One Piece", Absolute: true}, []EpisodeRef{ep(9, 21, 50, 1050, "")},
+			"One.Piece.1050.1080p.WEB.H264.mkv", "", []int64{9}, 1, true},
+		{"absolute bracketed", SeriesRef{Name: "One Piece", Absolute: true}, []EpisodeRef{ep(9, 21, 50, 1050, "")},
+			"[Group] One Piece - 1050 [1080p][ABCD1234].mkv", "", []int64{9}, 1, true},
+		{"absolute prefixed", SeriesRef{Name: "One Piece", Absolute: true}, []EpisodeRef{ep(9, 21, 50, 1050, "")},
+			"One.Piece.E1050.mkv", "", []int64{9}, 1, true},
+		{"absolute range", SeriesRef{Name: "One Piece", Absolute: true}, []EpisodeRef{ep(9, 21, 50, 1050, "")},
+			"One.Piece.1049-1050.mkv", "", []int64{9}, 2, true},
+		{"absolute disabled", SeriesRef{Name: "One Piece"}, []EpisodeRef{ep(9, 21, 50, 1050, "")},
+			"One.Piece.1050.mkv", "", nil, 0, false},
+		{"absolute skips year", SeriesRef{Name: "One Piece", Absolute: true}, []EpisodeRef{ep(9, 21, 50, 1050, "")},
+			"One.Piece.2023.1050.mkv", "", []int64{9}, 1, true},
+		{"season-relative anime", SeriesRef{Name: "Spy x Family", Absolute: true}, []EpisodeRef{ep(1, 1, 5, 5, ""), ep(2, 2, 5, 30, "")},
+			"[SubsPlease] Spy x Family S2 - 05 (1080p) [ABCD1234].mkv", "", []int64{2}, 1, true},
+		{"season word refuses absolute", SeriesRef{Name: "Spy x Family", Absolute: true}, []EpisodeRef{ep(1, 1, 2, 2, ""), ep(2, 1, 5, 5, "")},
+			"[Group] Spy x Family Season 2 - 05 [1080p].mkv", "", nil, 0, false},
+		{"absolute not from audio tag", SeriesRef{Name: "Frieren", Absolute: true}, []EpisodeRef{ep(1, 1, 1, 1, "")},
+			"Frieren.Season.1.Episode.5.1080p.WEB.DDP5.1.H.264-GRP.mkv", "", nil, 0, false},
+		{"absolute not from season pack", SeriesRef{Name: "Frieren", Absolute: true}, []EpisodeRef{ep(1, 1, 1, 1, "")},
+			"Frieren.S01.1080p.WEB-DL.DDP5.1.H.264-GRP.mkv", "", nil, 0, false},
+		{"absolute not from part count", SeriesRef{Name: "One Piece", Absolute: true}, []EpisodeRef{ep(1, 1, 1, 1, "")},
+			"a8f3c9.mkv", `One Piece [1/45] - "a8f3c9.mkv" yEnc (1/50)`, nil, 0, false},
+		{"season code beats absolute", SeriesRef{Name: "One Piece", Absolute: true}, []EpisodeRef{ep(9, 21, 50, 1050, "")},
+			"One.Piece.S21E50.mkv", "", []int64{9}, 1, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, ok := MatchCandidate(tt.series, tt.eps, tv.Candidate{Filename: tt.filename, Subject: tt.subject})
+			if ok != (tt.want != nil) {
+				t.Fatalf("matched = %v (%+v), want %v", ok, m, tt.want != nil)
+			}
+			if !ok {
+				return
+			}
+			if !slices.Equal(m.Episodes, tt.want) || m.Span != tt.span || m.ByFilename != tt.byName {
+				t.Errorf("got %+v, want episodes %v span %d byFilename %v", m, tt.want, tt.span, tt.byName)
+			}
+		})
+	}
+}
+
+func TestAliases(t *testing.T) {
+	e := EpisodeRef{Season: 1, Episode: 2, Absolute: 52, Airdate: "2020-01-02"}
+	tests := []struct {
+		name   string
+		series SeriesRef
+		want   []string
+	}{
+		{"epcode", SeriesRef{Identifier: tv.IdentifierEpcode}, []string{"s01e02", "1x02", "2020-01-02", "2020.01.02"}},
+		{"date", SeriesRef{Identifier: tv.IdentifierDate, Absolute: true}, []string{"2020-01-02", "2020.01.02"}},
+		{"absolute", SeriesRef{Identifier: tv.IdentifierEpcode, Absolute: true}, []string{"s01e02", "1x02", "2020-01-02", "2020.01.02", "052"}},
+	}
+	for _, tt := range tests {
+		if got := Aliases(tt.series, e); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: got %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

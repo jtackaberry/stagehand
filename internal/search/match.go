@@ -1,0 +1,389 @@
+package search
+
+import (
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"go.urandom.ca/stagehand/internal/tv"
+)
+
+// Match is what a release name says about which episodes a file holds.
+type Match struct {
+	// Episodes are the ids of the requested episodes the file covers.
+	Episodes []int64
+	// Span is how many episodes the file covers in total, requested or not. A file holding
+	// e02 and e03 is a double even when only e02 was asked for.
+	Span int
+	// ByFilename is false when the filename said nothing useful and the post subject did.
+	ByFilename bool
+}
+
+// MatchCandidate works out which of the requested episodes a candidate holds, from its filename
+// or, failing that, its post subject. It reports false when neither names one of them.
+func MatchCandidate(s SeriesRef, eps []EpisodeRef, c tv.Candidate) (Match, bool) {
+	title := TitleTokens(s.Title())
+	m, found := matchName(title, s.Absolute, eps, c.Filename)
+	if found {
+		// A filename naming some other episode settles it. Falling back to the subject then
+		// would be wrong, because subjects often name a whole pack ("S01E01-E09 [07/09]").
+		m.ByFilename = true
+		return m, len(m.Episodes) > 0
+	}
+	if c.Subject != "" {
+		m, _ := matchName(title, s.Absolute, eps, c.Subject)
+		return m, len(m.Episodes) > 0
+	}
+	return Match{}, false
+}
+
+// matchName finds the first episode code in name that the whole title precedes, and maps it
+// onto the requested episodes. It reports whether it found a code at all, which the caller
+// needs to tell "names no episode" from "names one we didn't ask for".
+//
+// Scanning on past a code the title doesn't precede is what lets a numeric title like "24" or
+// "1923" match: its own token is tried as a code first, fails the title test, and the real
+// code further along wins. Requiring the title before the code at all stops a series' title
+// words matching the episode's own title.
+func matchName(title []string, absolute bool, eps []EpisodeRef, name string) (Match, bool) {
+	toks := tokenize(name)
+	for i := range toks {
+		if !containsAll(toks[:i], title) {
+			continue
+		}
+		code, ok := parseCode(toks, i, absolute && followsTitle(toks, i, title))
+		if !ok {
+			continue
+		}
+		m := Match{Span: code.span()}
+		for _, e := range eps {
+			if code.covers(e) {
+				m.Episodes = append(m.Episodes, e.ID)
+			}
+		}
+		// The first code the title precedes is the file's code, whether or not it's one we
+		// asked for. Looking further would find things like "5.1" in an audio tag.
+		return m, true
+	}
+	return Match{}, false
+}
+
+// followsTitle reports whether toks[i] comes straight after the title, allowing only a year in
+// between. That's where absolute-numbered releases put the number, and anywhere else a bare
+// number is far more likely part of a tag: "DDP5.1", "H.264", "[1/45]", or an episode number
+// within a season after "S2 -" or "Season 2".
+func followsTitle(toks []token, i int, title []string) bool {
+	last := -1
+	for _, w := range title {
+		j := slices.IndexFunc(toks[:i], func(t token) bool { return t.text == w })
+		last = max(last, j)
+	}
+	for _, t := range toks[last+1 : i] {
+		if !reYear.MatchString(t.text) {
+			return false
+		}
+	}
+	return true
+}
+
+// token is a run of letters and digits in a release name, lowercased, with the separator that
+// preceded it. The separator matters only for '-', which joins a range.
+type token struct {
+	text string
+	sep  rune // 0 at the start of the name
+	// spaced is set when whitespace surrounds the separator. A bare number continues a range
+	// only after a tight dash: "S01E02-03" is a double, but in "S01E02 - 5 Days" the 5 is
+	// the start of the episode's title.
+	spaced bool
+}
+
+// tightDash reports whether t follows a '-' with no whitespace around it.
+func (t token) tightDash() bool {
+	return t.sep == '-' && !t.spaced
+}
+
+// apostrophes are dropped rather than treated as separators, so "Grey's" and "Greys" are the
+// same word.
+func isApostrophe(r rune) bool {
+	return r == '\'' || r == '\u2019' || r == '\u2018' || r == '\u02bc'
+}
+
+func tokenize(s string) []token {
+	var toks []token
+	var b strings.Builder
+	var sep rune
+	var spaced bool
+	flush := func() {
+		if b.Len() > 0 {
+			toks = append(toks, token{text: b.String(), sep: sep, spaced: spaced})
+			b.Reset()
+			sep, spaced = 0, false
+		}
+	}
+	for _, r := range s {
+		switch {
+		case isApostrophe(r):
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			b.WriteRune(unicode.ToLower(r))
+		default:
+			flush()
+			// Keep a '-' among a run of separators, as in "E02 - E03".
+			if unicode.IsSpace(r) {
+				spaced = true
+			}
+			if sep != '-' {
+				sep = r
+			}
+		}
+	}
+	flush()
+	return toks
+}
+
+var (
+	parentheses = regexp.MustCompile(`\s*\([^)]*\)`)
+	stopWords   = map[string]bool{"a": true, "an": true, "the": true}
+)
+
+// TitleTokens normalizes a series title into the words a release name must contain.
+// Parenthesized text goes, since it's usually a year or country that releases spell
+// inconsistently or not at all, and so do the stop words.
+func TitleTokens(title string) []string {
+	var words []string
+	for _, t := range tokenize(parentheses.ReplaceAllString(title, "")) {
+		if !stopWords[t.text] {
+			words = append(words, t.text)
+		}
+	}
+	return words
+}
+
+func containsAll(toks []token, words []string) bool {
+	for _, w := range words {
+		if !slices.ContainsFunc(toks, func(t token) bool { return t.text == w }) {
+			return false
+		}
+	}
+	return true
+}
+
+type codeKind int
+
+const (
+	codeEpisode codeKind = iota
+	codeDate
+	codeAbsolute
+)
+
+// code is an episode code parsed from a release name.
+type code struct {
+	kind   codeKind
+	season int
+	// numbers are episode numbers for codeEpisode, absolute numbers for codeAbsolute.
+	numbers []int
+	date    string
+}
+
+func (c code) span() int {
+	if c.kind == codeDate {
+		return 1
+	}
+	return len(c.numbers)
+}
+
+func (c code) covers(e EpisodeRef) bool {
+	switch c.kind {
+	case codeEpisode:
+		return e.Season == c.season && slices.Contains(c.numbers, e.Episode)
+	case codeDate:
+		return e.Airdate == c.date
+	default:
+		return e.Absolute > 0 && slices.Contains(c.numbers, e.Absolute)
+	}
+}
+
+// maxRange bounds a range like E02-E05. Anything wider is more likely a misread than a file
+// holding a dozen episodes.
+const maxRange = 10
+
+var (
+	// s01e02, s01e02e03, s01ep02, s01e02v2, and a bare s01 to be followed by e02. Four-digit
+	// seasons exist where a provider numbers seasons by year.
+	reSeasonEpisode = regexp.MustCompile(`^s(\d{1,4})((?:ep?\d{1,4})*)(?:v\d)?$`)
+	// 1x02, 1x02x03, 1x02v2. The episode needs two digits so "2x4"-ish noise doesn't qualify,
+	// and the season is at most two so 1920x1080 doesn't either.
+	reCross    = regexp.MustCompile(`^(\d{1,2})((?:x\d{2,4})+)(?:v\d)?$`)
+	reEpisodes = regexp.MustCompile(`ep?(\d{1,4})`)
+	reCrossEps = regexp.MustCompile(`x(\d{2,4})`)
+	// A continuation: e03 in a list or range, or a bare 03 after a '-'.
+	reMoreEp   = regexp.MustCompile(`^ep?(\d{1,4})(?:v\d)?$`)
+	reNumber   = regexp.MustCompile(`^\d{1,4}$`)
+	reAbsolute = regexp.MustCompile(`^(?:e|ep)?(\d{1,4})(?:v\d)?$`)
+)
+
+// parseCode reads an episode code starting at toks[i], in any of the forms release names use.
+func parseCode(toks []token, i int, absolute bool) (code, bool) {
+	if c, ok := parseSeasonEpisode(toks, i); ok {
+		return c, true
+	}
+	if c, ok := parseCross(toks, i); ok {
+		return c, true
+	}
+	if c, ok := parseDate(toks, i); ok {
+		return c, true
+	}
+	if absolute {
+		return parseAbsolute(toks, i)
+	}
+	return code{}, false
+}
+
+func atoi(s string) int {
+	n, _ := strconv.Atoi(s)
+	return n
+}
+
+func parseSeasonEpisode(toks []token, i int) (code, bool) {
+	m := reSeasonEpisode.FindStringSubmatch(toks[i].text)
+	if m == nil {
+		return code{}, false
+	}
+	c := code{kind: codeEpisode, season: atoi(m[1])}
+	for _, e := range reEpisodes.FindAllStringSubmatch(m[2], -1) {
+		c.numbers = append(c.numbers, atoi(e[1]))
+	}
+	next := i + 1
+	// "S01.E02" and "S01 E02" split the code across two tokens, and anime releases often
+	// write "S2 - 05".
+	if len(c.numbers) == 0 {
+		if next >= len(toks) {
+			return code{}, false
+		}
+		e := reMoreEp.FindStringSubmatch(toks[next].text)
+		switch {
+		case e != nil:
+			c.numbers = append(c.numbers, atoi(e[1]))
+		case toks[next].sep == '-' && reNumber.MatchString(toks[next].text):
+			c.numbers = append(c.numbers, atoi(toks[next].text))
+		default:
+			return code{}, false
+		}
+		next++
+	}
+	// "S01E02-S01E03" repeats the season in the continuation, which has to agree.
+	sameSeason := func(t string) (int, bool) {
+		m := reSeasonEpisode.FindStringSubmatch(t)
+		if m == nil || atoi(m[1]) != c.season {
+			return 0, false
+		}
+		eps := reEpisodes.FindAllStringSubmatch(m[2], -1)
+		if len(eps) != 1 {
+			return 0, false
+		}
+		return atoi(eps[0][1]), true
+	}
+	c.numbers = extend(c.numbers, toks[next:], reMoreEp, sameSeason)
+	return c, true
+}
+
+func parseCross(toks []token, i int) (code, bool) {
+	m := reCross.FindStringSubmatch(toks[i].text)
+	if m == nil {
+		return code{}, false
+	}
+	season := atoi(m[1])
+	c := code{kind: codeEpisode, season: season}
+	for _, e := range reCrossEps.FindAllStringSubmatch(m[2], -1) {
+		c.numbers = append(c.numbers, atoi(e[1]))
+	}
+	// "1x02-1x03" repeats the season in the continuation, which has to agree.
+	sameSeason := func(t string) (int, bool) {
+		m := reCross.FindStringSubmatch(t)
+		if m == nil || atoi(m[1]) != season || strings.Count(m[2], "x") != 1 {
+			return 0, false
+		}
+		return atoi(m[2][1:]), true
+	}
+	c.numbers = extend(c.numbers, toks[i+1:], nil, sameSeason)
+	return c, true
+}
+
+// extend reads the continuations of an episode code: further episodes in a list (e03) or the
+// end of a range (-e05, -05). A bare number only continues after a tight '-', so neither
+// "S01E02.2020" nor "S01E02 - 5 Days" reads as a range.
+//
+// The continuation has to be the whole token, so "S01E02-720p" stops at the 720p. A range
+// that runs backwards or wider than maxRange is treated as unreadable, and the code is just
+// what came before it.
+func extend(numbers []int, rest []token, prefixed *regexp.Regexp, alt func(string) (int, bool)) []int {
+	for _, t := range rest {
+		n, ok := 0, false
+		if prefixed != nil {
+			if m := prefixed.FindStringSubmatch(t.text); m != nil {
+				n, ok = atoi(m[1]), true
+			}
+		}
+		if !ok && alt != nil {
+			n, ok = alt(t.text)
+		}
+		if !ok && t.tightDash() && reNumber.MatchString(t.text) {
+			n, ok = atoi(t.text), true
+		}
+		if !ok {
+			return numbers
+		}
+		last := numbers[len(numbers)-1]
+		if t.sep != '-' {
+			if n <= last {
+				return numbers
+			}
+			numbers = append(numbers, n)
+			continue
+		}
+		if n <= last || n-last > maxRange {
+			return numbers
+		}
+		for e := last + 1; e <= n; e++ {
+			numbers = append(numbers, e)
+		}
+	}
+	return numbers
+}
+
+var reYear = regexp.MustCompile(`^(19|20)\d\d$`)
+
+// parseDate reads year, month and day as three tokens. Day-first and month-first orders can't
+// be told apart reliably, and daily-show releases put the year first anyway.
+func parseDate(toks []token, i int) (code, bool) {
+	if i+2 >= len(toks) || !reYear.MatchString(toks[i].text) {
+		return code{}, false
+	}
+	month, day := toks[i+1].text, toks[i+2].text
+	if len(month) != 2 || len(day) != 2 {
+		return code{}, false
+	}
+	date := toks[i].text + "-" + month + "-" + day
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		return code{}, false
+	}
+	return code{kind: codeDate, date: date}, true
+}
+
+// parseAbsolute reads a bare absolute number, optionally prefixed with e or ep, and its range.
+// The caller only asks when the number directly follows the title. A year-like number is
+// refused, since release names carry years far more often than episode numbers in that range.
+func parseAbsolute(toks []token, i int) (code, bool) {
+	m := reAbsolute.FindStringSubmatch(toks[i].text)
+	if m == nil || reYear.MatchString(m[1]) {
+		return code{}, false
+	}
+	// "[1/45]" is a part count in a post subject, not an episode.
+	if i+1 < len(toks) && toks[i+1].sep == '/' {
+		return code{}, false
+	}
+	numbers := extend([]int{atoi(m[1])}, toks[i+1:], reMoreEp, nil)
+	return code{kind: codeAbsolute, numbers: numbers}, true
+}
