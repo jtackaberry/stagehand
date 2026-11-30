@@ -127,9 +127,29 @@ func matchAll(searcher string, series SeriesRef, eps []EpisodeRef, cands []tv.Ca
 			log.Trace("result matches no requested episode", "searcher", searcher, "filename", c.Filename, "subject", c.Subject)
 			continue
 		}
+		log.Info("result matches", "searcher", searcher, "filename", c.Filename, "episodes", codes(eps, m.Episodes),
+			"by", matchedBy(m))
 		out = append(out, Matched{Candidate: c, Match: m})
 	}
 	return out
+}
+
+// codes names the matched episodes for logging.
+func codes(eps []EpisodeRef, ids []int64) []string {
+	var out []string
+	for _, e := range eps {
+		if slices.Contains(ids, e.ID) {
+			out = append(out, tv.FormatCode(e.Season, e.Episode))
+		}
+	}
+	return out
+}
+
+func matchedBy(m Match) string {
+	if m.ByFilename {
+		return "filename"
+	}
+	return "subject"
 }
 
 func ids(eps []EpisodeRef) []int64 {
