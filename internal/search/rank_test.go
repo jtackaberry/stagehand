@@ -1,0 +1,258 @@
+package search
+
+import (
+	"encoding/json"
+	"math/rand/v2"
+	"slices"
+	"testing"
+	"time"
+
+	"go.urandom.ca/stagehand/internal/config"
+	"go.urandom.ca/stagehand/internal/tv"
+)
+
+func mustScoring(t *testing.T, cfg config.Scoring) *Scoring {
+	t.Helper()
+	sc, err := NewScoring(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sc
+}
+
+// sized returns a size in bytes of mbPerMin over a 60-minute runtime.
+func sized(mbPerMin float64) int64 { return int64(mbPerMin * 60 * mib) }
+
+var hour = SeriesRef{Runtime: 60, Quality: tv.QualityHD}
+
+func TestScoreFields(t *testing.T) {
+	sc := mustScoring(t, config.Scoring{})
+	tests := []struct {
+		name     string
+		filename string
+		size     int64
+		series   SeriesRef
+		check    func(Score) bool
+	}{
+		{"mkv", "Show.S01E01.1080p.mkv", sized(25), hour, func(s Score) bool { return s.Extension == 3 && s.Disqualified == "" }},
+		{"mp4", "Show.S01E01.1080p.mp4", sized(25), hour, func(s Score) bool { return s.Extension == 2 }},
+		{"avi", "Show.S01E01.1080p.avi", sized(25), hour, func(s Score) bool { return s.Extension == 1 }},
+		{"m4v", "Show.S01E01.1080p.m4v", sized(25), hour, func(s Score) bool { return s.Extension == 0 && s.Disqualified == "" }},
+		{"rar", "Show.S01E01.1080p.rar", sized(25), hour, func(s Score) bool { return s.Disqualified != "" }},
+		{"r01", "Show.S01E01.1080p.r01", sized(25), hour, func(s Score) bool { return s.Disqualified != "" }},
+		{"wmv", "Show.S01E01.1080p.WMV", sized(25), hour, func(s Score) bool { return s.Disqualified != "" }},
+		{"zero size", "Show.S01E01.1080p.mkv", 0, hour, func(s Score) bool { return s.Disqualified != "" }},
+
+		{"video and better audio", "Show.S01E01.1080p.WEB-DL.DDP5.1.H.264-GRP.mkv", sized(25), hour, func(s Score) bool { return s.AV == 6 && s.Video == "h264" }},
+		{"video only", "Show.S01E01.1080p.x265-GRP.mkv", sized(25), hour, func(s Score) bool { return s.AV == 5 && s.Video == "hevc" }},
+		{"better audio only", "Show.S01E01.1080p.DTS.mkv", sized(25), hour, func(s Score) bool { return s.AV == 4 }},
+		{"untagged", "Show.S01E01.1080p.mkv", sized(25), hour, func(s Score) bool { return s.AV == 3 }},
+		{"video and aac", "Show.S01E01.1080p.AAC2.0.HEVC.mkv", sized(25), hour, func(s Score) bool { return s.AV == 2 }},
+		{"aac only", "Show.S01E01.1080p.AAC.mkv", sized(25), hour, func(s Score) bool { return s.AV == 1 }},
+		{"aac beside better audio", "Show.S01E01.1080p.x264.AC3.AAC.mkv", sized(25), hour, func(s Score) bool { return s.AV == 6 }},
+		{"e-ac-3", "Show.S01E01.1080p.E-AC-3.mkv", sized(25), hour, func(s Score) bool { return s.AV == 4 }},
+		{"dd+", "Show.S01E01.1080p.DD+5.1.mkv", sized(25), hour, func(s Score) bool { return s.AV == 4 }},
+		{"channel counts", "Show.S01E01.1080p.TrueHD7.1.mkv", sized(25), hour, func(s Score) bool { return s.AV == 4 }},
+		{"flac", "Show.S01E01.1080p.FLAC2.0.x264.mkv", sized(25), hour, func(s Score) bool { return s.AV == 6 }},
+		{"dts channels", "Show.S01E01.1080p.DTS5.1.x264.mkv", sized(25), hour, func(s Score) bool { return s.AV == 6 }},
+		{"ddp atmos", "Show.S01E01.1080p.DDPA5.1.x264.mkv", sized(25), hour, func(s Score) bool { return s.AV == 6 }},
+		{"split archive", "Show.S01E01.1080p.mkv.001", sized(25), hour, func(s Score) bool { return s.Disqualified != "" }},
+		{"par2", "Show.S01E01.1080p.vol00+01.par2", sized(25), hour, func(s Score) bool { return s.Disqualified != "" }},
+		{"explicit resolution beats uhd", "Show.S01E01.1080p.UHD.BluRay.mkv", sized(25), hour, func(s Score) bool { return s.ResolutionName == Res1080 }},
+		{"underscore delimited", "Show_S01E01_1080p_x264_AAC.mkv", sized(25), hour, func(s Score) bool { return s.AV == 2 }},
+
+		{"highest modifier wins", "Show.S01E01.1080p.WEB-DL.PROPER.mkv", sized(25), hour, func(s Score) bool { return s.Modifier == 9 && s.ModifierName == "proper" }},
+		{"dotted modifier", "Show.S01E01.1080p.WEB.DL.mkv", sized(25), hour, func(s Score) bool { return s.ModifierName == "web-dl" }},
+		{"hyphenated webrip isn't web", "Show.S01E01.1080p.WEB-Rip.mkv", sized(25), hour, func(s Score) bool { return s.Modifier == 2 }},
+		{"bare web", "Show.S01E01.1080p.WEB.H264.mkv", sized(25), hour, func(s Score) bool { return s.Modifier == 3 }},
+		{"blu-ray", "Show.S01E01.1080p.Blu-Ray.mkv", sized(25), hour, func(s Score) bool { return s.Modifier == 10 }},
+
+		{"1080p under HD", "Show.S01E01.1080p.mkv", sized(25), hour, func(s Score) bool { return s.Resolution == 3 }},
+		{"720p under HD", "Show.S01E01.720p.mkv", sized(12), hour, func(s Score) bool { return s.Resolution == 2 }},
+		{"2160p under HD is a last resort", "Show.S01E01.2160p.mkv", sized(80), hour, func(s Score) bool { return s.Resolution == 1 && s.Disqualified == "" }},
+		{"SD under HD accepted", "Show.S01E01.mkv", sized(8), hour, func(s Score) bool { return s.Resolution == 0 && s.Disqualified == "" }},
+		{"SD under UHD refused", "Show.S01E01.480p.mkv", sized(8), SeriesRef{Runtime: 60, Quality: tv.QualityUHD}, func(s Score) bool { return s.Disqualified != "" }},
+		{"2160p under SD refused", "Show.S01E01.4K.mkv", sized(80), SeriesRef{Runtime: 60, Quality: tv.QualitySD}, func(s Score) bool { return s.Disqualified != "" }},
+		{"no quality means Any", "Show.S01E01.2160p.mkv", sized(80), SeriesRef{Runtime: 60}, func(s Score) bool { return s.Resolution == 3 }},
+
+		{"at ideal", "Show.S01E01.1080p.mkv", sized(25), hour, func(s Score) bool { return s.InBand && s.Size == 63 }},
+		{"20% over ideal", "Show.S01E01.1080p.mkv", sized(25 * 1.2), hour, func(s Score) bool { return s.InBand && s.Size == 62 }},
+		// Undersized loses faster: a 1.25x shortfall is 1.8 steps, rounding to 2. Oversized, it
+		// would be 1.2 steps, rounding to 1.
+		{"25% under ideal", "Show.S01E01.1080p.mkv", sized(25 / 1.25), hour, func(s Score) bool { return s.InBand && s.Size == 61 }},
+		{"at max", "Show.S01E01.1080p.mkv", sized(120), hour, func(s Score) bool { return s.InBand }},
+		{"over max", "Show.S01E01.1080p.mkv", sized(121), hour, func(s Score) bool { return !s.InBand && s.Size == 63 }},
+		{"20% over max", "Show.S01E01.1080p.mkv", sized(120 * 1.2), hour, func(s Score) bool { return !s.InBand && s.Size == 62 }},
+		{"at min", "Show.S01E01.1080p.mkv", sized(8), hour, func(s Score) bool { return s.InBand && s.Disqualified == "" }},
+		{"under min", "Show.S01E01.1080p.mkv", sized(7.9), hour, func(s Score) bool { return !s.InBand && s.Disqualified != "" }},
+		{"band is per resolution", "Show.S01E01.720p.mkv", sized(7.9), hour, func(s Score) bool { return s.InBand && s.Disqualified == "" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := sc.Score(tv.Candidate{Filename: tt.filename, Size: tt.size}, Match{Span: 1, ByFilename: true}, tt.series)
+			if !tt.check(s) {
+				t.Errorf("unexpected score:\n%s", s.Explain())
+			}
+		})
+	}
+}
+
+func TestScoringConfig(t *testing.T) {
+	sc := mustScoring(t, config.Scoring{
+		Modifiers: map[string]int{"PROPER": 0, "NTb": 12, "huge": 999},
+		Sizes:     map[string]config.SizeBand{"1080p": {Ideal: 40, Max: 200}},
+	})
+	score := func(name string) Score {
+		return sc.Score(tv.Candidate{Filename: name, Size: sized(40)}, Match{Span: 1}, hour)
+	}
+	if s := score("Show.S01E01.1080p.PROPER.mkv"); s.Modifier != 0 || s.ModifierName != "" {
+		t.Errorf("zero should remove a default modifier:\n%s", s.Explain())
+	}
+	if s := score("Show.S01E01.1080p.WEB-DL.NTb.mkv"); s.Modifier != 12 {
+		t.Errorf("user modifier should win:\n%s", s.Explain())
+	}
+	if s := score("Show.S01E01.1080p.huge.mkv"); s.Modifier != 255 {
+		t.Errorf("modifier should clamp to 255:\n%s", s.Explain())
+	}
+	if s := score("Show.S01E01.1080p.mkv"); s.Size != 63 || s.Ideal != 40 {
+		t.Errorf("size override should move ideal:\n%s", s.Explain())
+	}
+
+	if _, err := NewScoring(config.Scoring{Sizes: map[string]config.SizeBand{"720p": {Ideal: 100}}}); err == nil {
+		t.Error("ideal above the default max should be refused")
+	}
+	if _, err := NewScoring(config.Scoring{Sizes: map[string]config.SizeBand{"8k": {Ideal: 100}}}); err == nil {
+		t.Error("an unknown resolution should be refused")
+	}
+}
+
+func TestScoreIgnoresTitle(t *testing.T) {
+	sc := mustScoring(t, config.Scoring{})
+	series := SeriesRef{Name: "Web Therapy", Runtime: 30, Quality: tv.QualityHD}
+	eps := []EpisodeRef{{ID: 1, Season: 1, Episode: 1}}
+	c := tv.Candidate{Filename: "Web.Therapy.S01E01.720p.mkv", Size: 400 << 20}
+	m, ok := MatchCandidate(series, eps, c)
+	if !ok {
+		t.Fatal("no match")
+	}
+	if s := sc.Score(c, m, series); s.Modifier != 0 {
+		t.Errorf("the title's Web shouldn't count as a tag:\n%s", s.Explain())
+	}
+}
+
+func TestScoreSubjectMatchReadsWholeFilename(t *testing.T) {
+	sc := mustScoring(t, config.Scoring{})
+	series := SeriesRef{Name: "Show", Runtime: 30, Quality: tv.QualityHD}
+	eps := []EpisodeRef{{ID: 1, Season: 1, Episode: 1}}
+	c := tv.Candidate{Filename: "a8f3c9.1080p.mkv", Subject: "Show.S01E01.1080p", Size: 700 << 20}
+	m, ok := MatchCandidate(series, eps, c)
+	if !ok || m.ByFilename {
+		t.Fatalf("want a subject match, got %+v, %v", m, ok)
+	}
+	if s := sc.Score(c, m, series); s.ResolutionName != Res1080 {
+		t.Errorf("tags in an obfuscated filename should still count:\n%s", s.Explain())
+	}
+}
+
+func TestScoreDetailRoundTrip(t *testing.T) {
+	sc := mustScoring(t, config.Scoring{})
+	c := tv.Candidate{Filename: "Show.S01E01.1080p.WEB-DL.DDP5.1.H.264-GRP.mkv", Size: 2 << 30, PostedAt: time.Now()}
+	s := sc.Score(c, Match{Span: 1, ByFilename: true}, hour)
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Score
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back != s {
+		t.Errorf("round trip changed the score:\n%+v\n%+v", s, back)
+	}
+}
+
+func TestMinSize(t *testing.T) {
+	sc := mustScoring(t, config.Scoring{})
+	if got, want := sc.MinSize(tv.QualityUHD, 60), int64(4*60*mib); got != want {
+		t.Errorf("UHD floor = %d, want %d (720p's min)", got, want)
+	}
+	if got, want := sc.MinSize(tv.QualityHD, 0), int64(2*30*mib); got != want {
+		t.Errorf("HD floor = %d, want %d (SD's min over the default runtime)", got, want)
+	}
+}
+
+func TestPackOrdersByField(t *testing.T) {
+	// Each case pits the smallest win in one field against every lower field at its maximum,
+	// so a field spilling into its neighbour would show.
+	tests := []struct {
+		name string
+		high Score
+		low  Score
+	}{
+		{"size", Score{Size: 1}, Score{Recency: 65535}},
+		{"modifier", Score{Modifier: 1}, Score{Size: 63, Recency: 65535}},
+		{"av", Score{AV: 1}, Score{Modifier: 255, Size: 63, Recency: 65535}},
+		{"resolution", Score{Resolution: 1}, Score{AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"band", Score{InBand: true}, Score{Resolution: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"extension", Score{Extension: 1}, Score{InBand: true, Resolution: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"filename", Score{FilenameMatch: true}, Score{Extension: 3, InBand: true, Resolution: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"single", Score{SingleEpisode: true}, Score{FilenameMatch: true, Extension: 3, InBand: true, Resolution: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+	}
+	for _, tt := range tests {
+		if tt.high.Pack() <= tt.low.Pack() {
+			t.Errorf("%s: %#x should beat %#x", tt.name, tt.high.Pack(), tt.low.Pack())
+		}
+	}
+	if (Score{AV: 99}).Pack() != (Score{AV: 15}).Pack() {
+		t.Error("an out-of-range field should clamp, not spill")
+	}
+}
+
+func TestRank(t *testing.T) {
+	sc := mustScoring(t, config.Scoring{})
+	req := Request{Series: SeriesRef{Runtime: 45, Quality: tv.QualityHD}}
+	posted := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	cand := func(name string, size int64, eps ...int64) Matched {
+		return Matched{
+			Candidate: tv.Candidate{Filename: name, Size: size, DedupKey: name, PostedAt: posted},
+			Match:     Match{Episodes: eps, Span: len(eps), ByFilename: true},
+		}
+	}
+	cands := []Matched{
+		// The absurd 1080p file loses to the sensible 720p one.
+		cand("Show.S01E01.1080p.BluRay.x264.DTS.mkv", 40<<30, 1),
+		cand("Show.S01E01.720p.WEB.x264.mkv", 750<<20, 1),
+		cand("Show.S01E01E02.1080p.WEB.x264.mkv", 2<<30, 1, 2),
+		cand("Show.S01E01.1080p.WEB.x264.rar", 2<<30, 1),
+		cand("Show.S01E02.1080p.WEB.x264.mkv", 2<<30, 2),
+		// Same score, a little bigger: size breaks the tie ahead of the dedup key.
+		cand("Show.S01E02.1080p.WEB.x264.v2.mkv", 2<<30+1<<20, 2),
+		cand("Show.S01E01.1080p.WEB.x264.mkv", 2<<30, 1),
+	}
+	want := map[int64][]string{
+		1: {
+			"Show.S01E01.1080p.WEB.x264.mkv",
+			"Show.S01E01.720p.WEB.x264.mkv",
+			"Show.S01E01.1080p.BluRay.x264.DTS.mkv",
+			"Show.S01E01.1080p.WEB.x264.rar", // disqualified, but still ranked where it scores
+			"Show.S01E01E02.1080p.WEB.x264.mkv",
+		},
+		2: {"Show.S01E02.1080p.WEB.x264.v2.mkv", "Show.S01E02.1080p.WEB.x264.mkv", "Show.S01E01E02.1080p.WEB.x264.mkv"},
+	}
+	for range 20 {
+		rand.Shuffle(len(cands), func(i, j int) { cands[i], cands[j] = cands[j], cands[i] })
+		got := Rank(cands, req, sc)
+		for id, names := range want {
+			var have []string
+			for _, s := range got[id] {
+				have = append(have, s.Filename)
+				if s.EpisodeID != id || s.Score != s.Detail.Pack() || s.Disqualified != (s.Detail.Disqualified != "") {
+					t.Fatalf("episode %d: inconsistent candidate %+v", id, s.Candidate)
+				}
+			}
+			if !slices.Equal(have, names) {
+				t.Fatalf("episode %d ranked\n%v\nwant\n%v", id, have, names)
+			}
+		}
+	}
+}

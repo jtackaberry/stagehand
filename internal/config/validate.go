@@ -29,6 +29,9 @@ func validate(cfg *Root, last Root) error {
 			return fmt.Errorf("config: searchers.hours: %d is not an hour of the day (0-23)", hour)
 		}
 	}
+	if _, err := cfg.Scoring.Bands(); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
 	for key, format := range map[string]string{
 		"naming.season_dir_format": cfg.Naming.SeasonDirFormat,
 		"naming.code_style":        cfg.Naming.CodeStyle,

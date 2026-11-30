@@ -1,6 +1,10 @@
 package config
 
-import "time"
+import (
+	"fmt"
+	"maps"
+	"time"
+)
 
 // Root is the whole configuration surface.
 //
@@ -111,6 +115,56 @@ type NamingVars struct {
 type Scoring struct {
 	// Modifiers is merged over the built-in modifier table, user values winning.
 	Modifiers map[string]int `mapstructure:"modifiers"`
+	// Sizes overrides the built-in size expectations per resolution (2160p, 1080p, 720p, sd).
+	// A zero field keeps the built-in value.
+	Sizes map[string]SizeBand `mapstructure:"sizes"`
+}
+
+// SizeBand is what a file of one resolution should weigh, in MB per minute of runtime.
+type SizeBand struct {
+	Min   float64 `mapstructure:"min"`
+	Ideal float64 `mapstructure:"ideal"`
+	Max   float64 `mapstructure:"max"`
+}
+
+// DefaultSizes are the built-in size expectations, which scoring.sizes overrides field by
+// field. They're a starting point that drifts as encoders do, which is why they're
+// configurable at all.
+var DefaultSizes = map[string]SizeBand{
+	"sd":    {Min: 2, Ideal: 8, Max: 30},
+	"720p":  {Min: 4, Ideal: 12, Max: 60},
+	"1080p": {Min: 8, Ideal: 25, Max: 120},
+	"2160p": {Min: 20, Ideal: 80, Max: 400},
+}
+
+// Bands merges scoring.sizes over DefaultSizes and checks the result, keyed by resolution.
+func (s Scoring) Bands() (map[string]SizeBand, error) {
+	bands := maps.Clone(DefaultSizes)
+	for res, over := range s.Sizes {
+		b, ok := bands[res]
+		if !ok {
+			return nil, fmt.Errorf("scoring.sizes: %q is not a resolution (2160p, 1080p, 720p, sd)", res)
+		}
+		if over.Min < 0 || over.Ideal < 0 || over.Max < 0 {
+			return nil, fmt.Errorf("scoring.sizes.%s: sizes can't be negative", res)
+		}
+		if over.Min > 0 {
+			b.Min = over.Min
+		}
+		if over.Ideal > 0 {
+			b.Ideal = over.Ideal
+		}
+		if over.Max > 0 {
+			b.Max = over.Max
+		}
+		// Merged with the defaults, so raising ideal past the built-in max needs max too.
+		if !(b.Min <= b.Ideal && b.Ideal <= b.Max) {
+			return nil, fmt.Errorf("scoring.sizes.%s: need min <= ideal <= max, but with defaults filled in that's %g, %g, %g",
+				res, b.Min, b.Ideal, b.Max)
+		}
+		bands[res] = b
+	}
+	return bands, nil
 }
 
 type Providers struct {

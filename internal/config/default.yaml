@@ -62,6 +62,11 @@ scoring:
   # Merged over the built-in modifier table, user values winning. The built-in table lives
   # in Go, so there's nothing to default here.
   modifiers: {}
+  # Size expectations per resolution in MB per minute of runtime, overriding the built-in
+  # table. Keys are 2160p, 1080p, 720p and sd, each with any of min, ideal and max, e.g.
+  #   1080p: {ideal: 40, max: 200}
+  # Raise ideal and max to prefer bigger files at the cost of bandwidth and disk.
+  sizes: {}
 
 providers:
   # Also defines the default preference order.

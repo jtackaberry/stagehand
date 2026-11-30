@@ -1,0 +1,476 @@
+package search
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"math"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"go.urandom.ca/stagehand/internal/config"
+	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/tv"
+)
+
+// Resolution is a release's resolution class, as its name declares it.
+type Resolution int
+
+const (
+	// ResSD covers 480p, 576p and anything that doesn't say.
+	ResSD Resolution = iota
+	Res720
+	Res1080
+	Res2160
+)
+
+var resolutionNames = [...]string{"sd", "720p", "1080p", "2160p"}
+
+func (r Resolution) String() string { return resolutionNames[r] }
+
+// MarshalText writes the name, so score details stay readable when stored.
+func (r Resolution) MarshalText() ([]byte, error) { return []byte(r.String()), nil }
+
+// UnmarshalText reads what MarshalText writes.
+func (r *Resolution) UnmarshalText(b []byte) error {
+	i := slices.Index(resolutionNames[:], string(b))
+	if i < 0 {
+		return fmt.Errorf("search: %q is not a resolution", b)
+	}
+	*r = Resolution(i)
+	return nil
+}
+
+// defaultModifiers are release tags worth preferring. Keys are matched as token sequences, so
+// "web-dl" matches WEB-DL, WEB.DL and WEB DL alike.
+var defaultModifiers = map[string]int{
+	"bluray":  10,
+	"blu-ray": 10,
+	"bdrip":   10,
+	"proper":  9,
+	"repack":  7,
+	"re-pack": 7,
+	"web-dl":  3,
+	"webdl":   3,
+	"web":     3,
+	"webrip":  2,
+	"web-rip": 2,
+}
+
+// resolutionFit is how well each resolution suits each quality, 3 best. Under HD a 2160p
+// release is a last resort rather than refused, so an episode only out in 4K still gets got.
+var resolutionFit = map[tv.Quality][4]int{
+	//               SD 720 1080 2160
+	tv.QualityUHD: {0, 1, 2, 3},
+	tv.QualityHD:  {0, 2, 3, 1},
+	tv.QualitySD:  {3, 2, 1, 0},
+	tv.QualityAny: {0, 1, 2, 3},
+}
+
+// refused reports the resolutions a quality won't take at all. A zero fit alone isn't refusal:
+// Any and HD both rank SD last but accept it.
+func refused(q tv.Quality, r Resolution) bool {
+	return (q == tv.QualityUHD && r == ResSD) || (q == tv.QualitySD && r == Res2160)
+}
+
+type modifier struct {
+	name  string
+	toks  []string
+	score int
+}
+
+// Scoring holds the ranking tables with the user's configuration merged in.
+type Scoring struct {
+	sizes     [4]config.SizeBand
+	modifiers []modifier
+}
+
+// NewScoring merges the user's scoring config over the built-in tables. Config loading has
+// already validated it, so an error here means a config that skipped loading.
+func NewScoring(cfg config.Scoring) (*Scoring, error) {
+	bands, err := cfg.Bands()
+	if err != nil {
+		return nil, fmt.Errorf("search: %w", err)
+	}
+	sc := &Scoring{}
+	for r := ResSD; r <= Res2160; r++ {
+		sc.sizes[r] = bands[r.String()]
+	}
+
+	merged := maps.Clone(defaultModifiers)
+	for k, v := range cfg.Modifiers {
+		merged[strings.ToLower(k)] = v
+	}
+	for name, score := range merged {
+		if score < 0 || score > 255 {
+			clamped := min(max(score, 0), 255)
+			log.Warn("scoring modifier out of range, clamped", "modifier", name, "score", score, "clamped", clamped)
+			score = clamped
+		}
+		if score == 0 {
+			continue
+		}
+		var toks []string
+		for _, t := range tokenize(name) {
+			toks = append(toks, t.text)
+		}
+		if len(toks) == 0 {
+			log.Warn("scoring modifier has no letters or digits, ignored", "modifier", name)
+			continue
+		}
+		sc.modifiers = append(sc.modifiers, modifier{name: name, toks: toks, score: score})
+	}
+	// Sorted so ties between equal scores resolve the same way every run.
+	slices.SortFunc(sc.modifiers, func(a, b modifier) int {
+		if a.score != b.score {
+			return b.score - a.score
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	return sc, nil
+}
+
+// MinSize is the smallest file worth asking a searcher for, in bytes: the lowest size floor
+// among the resolutions the quality accepts.
+func (sc *Scoring) MinSize(q tv.Quality, runtime int) int64 {
+	floor := math.Inf(1)
+	for r := ResSD; r <= Res2160; r++ {
+		if !refused(q, r) {
+			floor = min(floor, sc.sizes[r].Min)
+		}
+	}
+	return int64(floor * float64(runtimeOr(runtime)) * mib)
+}
+
+const mib = 1 << 20
+
+// runtimeOr gives unknown runtimes the length of a half-hour show, the commonest case.
+func runtimeOr(minutes int) int {
+	if minutes <= 0 {
+		return 30
+	}
+	return minutes
+}
+
+// Score is a candidate's ranking, field by field. The fields are compared in declaration
+// order, which Pack encodes; the rest of the struct explains how each value was arrived at.
+type Score struct {
+	// SingleEpisode beats a file holding several, which would have to be stored twice.
+	SingleEpisode bool `json:"single_episode"`
+	// FilenameMatch beats a match by post subject, since the filename is what we'll get.
+	FilenameMatch bool `json:"filename_match"`
+	// Extension is mkv 3, mp4 2, avi 1, other 0. A container we'd have to remux is a real cost,
+	// so it outranks quality.
+	Extension int    `json:"extension"`
+	Ext       string `json:"ext"`
+	// InBand is set when the size is sensible for the file's resolution. It outranks
+	// resolution so that a 40 GB 1080p file loses to a reasonable 720p one.
+	InBand bool `json:"in_band"`
+	// Resolution is how well the resolution suits the subscription's quality, 3 best.
+	Resolution     int        `json:"resolution"`
+	ResolutionName Resolution `json:"resolution_name"`
+	Quality        tv.Quality `json:"quality"`
+	// AV scores the codec tags; see avScore.
+	AV    int    `json:"av"`
+	Video string `json:"video,omitempty"`
+	Audio string `json:"audio,omitempty"`
+	// Modifier is the best release tag's score. It outranks size so that a PROPER or Blu-ray
+	// release isn't beaten by one that's merely somewhat bigger.
+	Modifier     int    `json:"modifier"`
+	ModifierName string `json:"modifier_name,omitempty"`
+	// Size is how close the size is to ideal, 63 best; see sizeBucket.
+	Size     int     `json:"size"`
+	MBPerMin float64 `json:"mb_per_min"`
+	Ideal    float64 `json:"ideal"`
+	// Recency is days since 2000-01-01, the last tie-break: a newer post of the same thing is
+	// more likely to be complete.
+	Recency int `json:"recency"`
+
+	// Disqualified says why the candidate must never be selected, empty if it may be.
+	Disqualified string `json:"disqualified,omitempty"`
+}
+
+func bit(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// Pack folds the score into one integer that orders candidates the way the fields do, for the
+// store to persist and sort by. Each field is clamped to its width, so one can never spill into
+// the next.
+func (s Score) Pack() int64 {
+	field := func(v, width int) int64 { return int64(min(max(v, 0), 1<<width-1)) }
+	return bit(s.SingleEpisode)<<40 |
+		bit(s.FilenameMatch)<<39 |
+		field(s.Extension, 2)<<37 |
+		bit(s.InBand)<<36 |
+		field(s.Resolution, 2)<<34 |
+		field(s.AV, 4)<<30 |
+		field(s.Modifier, 8)<<22 |
+		field(s.Size, 6)<<16 |
+		field(s.Recency, 16)
+}
+
+// Matched is a candidate with what MatchCandidate learned about it.
+type Matched struct {
+	Candidate tv.Candidate
+	Match     Match
+}
+
+// Scored is a candidate for one episode, ranked.
+type Scored struct {
+	tv.Candidate
+	Detail Score
+}
+
+// Rank scores each candidate and returns them per episode, best first.
+//
+// Each candidate's score depends on nothing but the candidate itself, so the order is total
+// and can't depend on the order candidates arrived in. A pairwise comparator can't promise
+// that: with rules like "within 20% counts as equal", three files can each beat the next.
+func Rank(cands []Matched, req Request, sc *Scoring) map[int64][]Scored {
+	out := make(map[int64][]Scored)
+	for _, m := range cands {
+		s := sc.Score(m.Candidate, m.Match, req.Series)
+		detail, _ := json.Marshal(s)
+		for _, id := range m.Match.Episodes {
+			c := m.Candidate
+			c.EpisodeID = id
+			c.Score = s.Pack()
+			c.ScoreDetail = detail
+			c.Disqualified = s.Disqualified != ""
+			out[id] = append(out[id], Scored{Candidate: c, Detail: s})
+		}
+	}
+	for _, list := range out {
+		slices.SortStableFunc(list, func(a, b Scored) int {
+			switch {
+			case a.Score != b.Score:
+				return cmp.Compare(b.Score, a.Score)
+			case a.Size != b.Size:
+				return cmp.Compare(b.Size, a.Size)
+			}
+			return strings.Compare(a.DedupKey, b.DedupKey)
+		})
+	}
+	return out
+}
+
+var (
+	extensions = map[string]int{"mkv": 3, "mp4": 2, "avi": 1}
+	// Containers we won't take, archives and split files (".r01", ".mkv.001"), and the
+	// non-video files that travel with posts.
+	disqualified = regexp.MustCompile(`^(wmv|mpe?g|ts|rar|r\d\d|\d{3}|zip|7z|iso|exe|par2|nfo|sfv)$`)
+)
+
+// epoch is where Recency counts from. Sixteen bits of days from here lasts until 2179.
+var epoch = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// Score rates a candidate, given how it matched.
+func (sc *Scoring) Score(c tv.Candidate, m Match, series SeriesRef) Score {
+	s := Score{
+		Quality:       series.Quality,
+		SingleEpisode: m.Span == 1,
+		FilenameMatch: m.ByFilename,
+	}
+	if s.Quality == "" {
+		s.Quality = tv.QualityAny
+	}
+	toks := tokenize(c.Filename)
+	toks = toks[min(m.TagsFrom, len(toks)):]
+
+	s.Ext = strings.ToLower(strings.TrimPrefix(filepath.Ext(c.Filename), "."))
+	s.Extension = extensions[s.Ext]
+	if disqualified.MatchString(s.Ext) {
+		s.Disqualified = fmt.Sprintf("extension %s", s.Ext)
+	}
+
+	res := resolutionOf(toks)
+	s.ResolutionName = res
+	s.Resolution = resolutionFit[s.Quality][res]
+	if refused(s.Quality, res) && s.Disqualified == "" {
+		s.Disqualified = fmt.Sprintf("%s isn't acceptable for quality %s", res, s.Quality)
+	}
+
+	s.Video, s.Audio, s.AV = avScore(toks)
+	s.ModifierName, s.Modifier = sc.modifierOf(toks)
+
+	band := sc.sizes[res]
+	s.Ideal = band.Ideal
+	if c.Size <= 0 {
+		if s.Disqualified == "" {
+			s.Disqualified = "size unknown"
+		}
+	} else {
+		s.MBPerMin = float64(c.Size) / mib / float64(runtimeOr(series.Runtime))
+		s.InBand, s.Size = sizeBucket(s.MBPerMin, band)
+		if s.MBPerMin < band.Min && s.Disqualified == "" {
+			s.Disqualified = fmt.Sprintf("%.1f MB/min is below the %s minimum of %g", s.MBPerMin, res, band.Min)
+		}
+	}
+
+	if !c.PostedAt.IsZero() {
+		s.Recency = min(max(int(c.PostedAt.Sub(epoch).Hours()/24), 0), math.MaxUint16)
+	}
+	return s
+}
+
+// sizeBucket places a size relative to its resolution's band, in steps of 20%.
+//
+// In band, the score falls with distance from ideal, faster below it than above: given two
+// files equally far from ideal, the bigger one is probably the better encode. Out of band, it
+// falls with distance from the edge, so the least extreme oversized file wins among those.
+//
+// Bucketing means two sizes either side of a boundary compare as different even when they're
+// nearly equal, where a "within 20% is equal" pairwise test would call them the same. That's
+// deliberate: the pairwise test isn't transitive, and a sort built on it orders by accident.
+// Don't turn this into a pairwise comparison.
+func sizeBucket(mb float64, b config.SizeBand) (inBand bool, bucket int) {
+	var d float64
+	switch {
+	case mb > b.Max:
+		d = math.Log(mb / b.Max)
+	case mb < b.Min:
+		d = math.Log(b.Min / mb)
+	default:
+		inBand = true
+		d = math.Log(mb / b.Ideal)
+		if d < 0 {
+			d *= -1.5
+		}
+	}
+	return inBand, min(max(63-int(math.Round(d/math.Log(1.2))), 0), 63)
+}
+
+// resolutionOf reads the resolution tag. An explicit line count beats "4K" or "UHD", which also
+// turn up describing the source: "1080p.UHD.BluRay" is a 1080p encode of a UHD disc.
+func resolutionOf(toks []token) Resolution {
+	explicit, loose := ResSD, ResSD
+	for _, t := range toks {
+		switch t.text {
+		case "2160p":
+			explicit = max(explicit, Res2160)
+		case "1080p", "1080i":
+			explicit = max(explicit, Res1080)
+		case "720p":
+			explicit = max(explicit, Res720)
+		case "4k", "uhd":
+			loose = Res2160
+		}
+	}
+	if explicit != ResSD {
+		return explicit
+	}
+	return loose
+}
+
+var (
+	reVideo      = regexp.MustCompile(`^(?:[xh]26[45]|avc|hevc|av1)$`)
+	reVideoSplit = regexp.MustCompile(`^26[45]$`) // the 264 of "H.264"
+	// Channel counts stick to the codec when tokenized: "DTS5.1" is "dts5", "1".
+	reBetterAudio = regexp.MustCompile(`^(?:e?ac3|ddpa?\d?|dd\d?|dts(?:hd)?\d?|truehd\d?|atmos|flac\d?)$`)
+	reAAC         = regexp.MustCompile(`^aac\d?$`)
+)
+
+// avScore rates the codec tags.
+//
+//	video  better audio  6     no video  better audio  4
+//	video  untagged      5     no video  untagged      3
+//	video  AAC only      2     no video  AAC only      1
+//
+// A release naming AAC and nothing better probably has nothing better, whereas an untagged one
+// may well carry AC3 or DTS, so AAC alone ranks below saying nothing at all. AAC alongside a
+// better tag is usually a secondary track and doesn't count against the file.
+func avScore(toks []token) (video, audio string, score int) {
+	aac := false
+	for i, t := range toks {
+		switch {
+		case reVideo.MatchString(t.text):
+			video = videoName(t.text)
+		case (t.text == "h" || t.text == "x") && i+1 < len(toks) && reVideoSplit.MatchString(toks[i+1].text):
+			video = videoName(t.text + toks[i+1].text)
+		case reBetterAudio.MatchString(t.text):
+			audio = t.text
+		case t.text == "ac" && i+1 < len(toks) && toks[i+1].text == "3":
+			// "AC-3", and the tail of "E-AC-3".
+			audio = "ac3"
+		case reAAC.MatchString(t.text):
+			aac = true
+		}
+	}
+	switch {
+	case audio != "":
+		score = 4
+	case aac:
+		audio, score = "aac", 1
+	default:
+		score = 3
+	}
+	if video != "" {
+		if audio == "aac" {
+			score = 2
+		} else {
+			score += 2
+		}
+	}
+	return video, audio, score
+}
+
+func videoName(tag string) string {
+	switch {
+	case strings.HasSuffix(tag, "264") || tag == "avc":
+		return "h264"
+	case strings.HasSuffix(tag, "265") || tag == "hevc":
+		return "hevc"
+	}
+	return tag
+}
+
+// modifierOf returns the best release tag present. The highest score wins wherever it appears,
+// not the last one found.
+//
+// A tag found only inside a longer one doesn't count: "WEB-Rip" contains "web", but it's a
+// WEBRip and must score as one, and a user who sets "web-dl" to 0 means WEB-DL files too.
+func (sc *Scoring) modifierOf(toks []token) (string, int) {
+	type hit struct {
+		mod        modifier
+		start, end int
+	}
+	var hits []hit
+	for _, m := range sc.modifiers {
+		for _, start := range seqIndexes(toks, m.toks) {
+			hits = append(hits, hit{m, start, start + len(m.toks)})
+		}
+	}
+	best := hit{}
+	for _, h := range hits {
+		inside := slices.ContainsFunc(hits, func(o hit) bool {
+			return o.start <= h.start && h.end <= o.end && o.end-o.start > h.end-h.start
+		})
+		if !inside && h.mod.score > best.mod.score {
+			best = h
+		}
+	}
+	return best.mod.name, best.mod.score
+}
+
+// seqIndexes returns where seq occurs in toks.
+func seqIndexes(toks []token, seq []string) []int {
+	var at []int
+outer:
+	for i := 0; i+len(seq) <= len(toks); i++ {
+		for j, s := range seq {
+			if toks[i+j].text != s {
+				continue outer
+			}
+		}
+		at = append(at, i)
+	}
+	return at
+}

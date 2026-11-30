@@ -1,0 +1,35 @@
+package search
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Explain renders a score as one line of field=value pairs in ranking order, each with the
+// value Pack used in parentheses, then the packed score in hex, which is what candidates are
+// sorted by. A disqualification goes on a line of its own.
+func (s Score) Explain() string {
+	yes := func(b bool) string {
+		if b {
+			return "yes"
+		}
+		return "no"
+	}
+	or := func(v, empty string) string {
+		if v == "" {
+			return empty
+		}
+		return v
+	}
+	av := or(s.Video, "-") + "+" + or(s.Audio, "-")
+	var b strings.Builder
+	fmt.Fprintf(&b, "single=%s filename=%s ext=%s(%d) band=%s res=%s/%s(%d) av=%s(%d) mod=%s(%d) ",
+		yes(s.SingleEpisode), yes(s.FilenameMatch), or(s.Ext, "-"), s.Extension, yes(s.InBand),
+		s.ResolutionName, s.Quality, s.Resolution, av, s.AV, or(s.ModifierName, "-"), s.Modifier)
+	fmt.Fprintf(&b, "size=%.1fMB/min ideal=%g(%d) posted=%d score=%#011x",
+		s.MBPerMin, s.Ideal, s.Size, s.Recency, s.Pack())
+	if s.Disqualified != "" {
+		fmt.Fprintf(&b, "\ndisqualified: %s", s.Disqualified)
+	}
+	return b.String()
+}

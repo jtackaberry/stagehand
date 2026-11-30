@@ -20,6 +20,11 @@ type Match struct {
 	Span int
 	// ByFilename is false when the filename said nothing useful and the post subject did.
 	ByFilename bool
+	// TagsFrom is the index of the first filename token after the start of the episode code,
+	// where release tags begin. Scoring ignores the tokens before it, so a series called "Web
+	// Therapy" doesn't make every release look like a WEB release. Zero for a subject match,
+	// where the filename has no code and so no known title to skip.
+	TagsFrom int
 }
 
 // MatchCandidate works out which of the requested episodes a candidate holds, from its filename
@@ -28,6 +33,7 @@ func MatchCandidate(s SeriesRef, eps []EpisodeRef, c tv.Candidate) (Match, bool)
 	title := TitleTokens(s.Title())
 	m, found := matchName(title, s.Absolute, eps, c.Filename)
 	if found {
+		// The tokenization is the same one scoring will do, so the index carries over.
 		// A filename naming some other episode settles it. Falling back to the subject then
 		// would be wrong, because subjects often name a whole pack ("S01E01-E09 [07/09]").
 		m.ByFilename = true
@@ -35,6 +41,7 @@ func MatchCandidate(s SeriesRef, eps []EpisodeRef, c tv.Candidate) (Match, bool)
 	}
 	if c.Subject != "" {
 		m, _ := matchName(title, s.Absolute, eps, c.Subject)
+		m.TagsFrom = 0
 		return m, len(m.Episodes) > 0
 	}
 	return Match{}, false
@@ -58,7 +65,7 @@ func matchName(title []string, absolute bool, eps []EpisodeRef, name string) (Ma
 		if !ok {
 			continue
 		}
-		m := Match{Span: code.span()}
+		m := Match{Span: code.span(), TagsFrom: i + 1}
 		for _, e := range eps {
 			if code.covers(e) {
 				m.Episodes = append(m.Episodes, e.ID)
