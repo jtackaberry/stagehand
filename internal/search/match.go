@@ -31,7 +31,7 @@ type Match struct {
 // or, failing that, its post subject. It reports false when neither names one of them.
 func MatchCandidate(s SeriesRef, eps []EpisodeRef, c tv.Candidate) (Match, bool) {
 	title := TitleTokens(s.Title())
-	m, found := matchName(title, s.Absolute, eps, c.Filename)
+	m, found := matchName(title, s, eps, c.Filename)
 	if found {
 		// The tokenization is the same one scoring will do, so the index carries over.
 		// A filename naming some other episode settles it. Falling back to the subject then
@@ -40,7 +40,7 @@ func MatchCandidate(s SeriesRef, eps []EpisodeRef, c tv.Candidate) (Match, bool)
 		return m, len(m.Episodes) > 0
 	}
 	if c.Subject != "" {
-		m, _ := matchName(title, s.Absolute, eps, c.Subject)
+		m, _ := matchName(title, s, eps, c.Subject)
 		m.TagsFrom = 0
 		return m, len(m.Episodes) > 0
 	}
@@ -55,19 +55,19 @@ func MatchCandidate(s SeriesRef, eps []EpisodeRef, c tv.Candidate) (Match, bool)
 // "1923" match: its own token is tried as a code first, fails the title test, and the real
 // code further along wins. Requiring the title before the code at all stops a series' title
 // words matching the episode's own title.
-func matchName(title []string, absolute bool, eps []EpisodeRef, name string) (Match, bool) {
+func matchName(title []string, s SeriesRef, eps []EpisodeRef, name string) (Match, bool) {
 	toks := tokenize(name)
 	for i := range toks {
 		if !containsAll(toks[:i], title) {
 			continue
 		}
-		code, ok := parseCode(toks, i, absolute && followsTitle(toks, i, title))
+		code, ok := parseCode(toks, i, s.Absolute && followsTitle(toks, i, title))
 		if !ok {
 			continue
 		}
 		m := Match{Span: code.span(), TagsFrom: i + 1}
 		for _, e := range eps {
-			if code.covers(e) {
+			if code.covers(e, s) {
 				m.Episodes = append(m.Episodes, e.ID)
 			}
 		}
@@ -201,10 +201,20 @@ func (c code) span() int {
 	return len(c.numbers)
 }
 
-func (c code) covers(e EpisodeRef) bool {
+// covers reports whether the code names e.
+//
+// Long-running anime is often posted as "S13E1050": the provider's season, but the absolute
+// episode. So in an absolute series, an episode number too big for the season it's paired with
+// is read as an absolute number. Only too big, and only for a season we know the length of,
+// since in a show with long seasons "S02E150" is just that.
+func (c code) covers(e EpisodeRef, s SeriesRef) bool {
 	switch c.kind {
 	case codeEpisode:
-		return e.Season == c.season && slices.Contains(c.numbers, e.Episode)
+		if e.Season == c.season && slices.Contains(c.numbers, e.Episode) {
+			return true
+		}
+		last, known := s.LastEpisode[c.season]
+		return s.Absolute && known && e.Absolute > last && slices.Contains(c.numbers, e.Absolute)
 	case codeDate:
 		return e.Airdate == c.date
 	default:

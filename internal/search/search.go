@@ -42,6 +42,9 @@ type SeriesRef struct {
 	Identifier tv.Identifier
 	// Absolute enables absolute-number aliases and matching.
 	Absolute bool
+	// LastEpisode is the highest episode number in each season, which tells an absolute
+	// number in a season code ("S13E1050") from a real one.
+	LastEpisode map[int]int
 }
 
 // Title is the name the series is searched and matched under.
@@ -64,6 +67,15 @@ type EpisodeRef struct {
 
 	// Aliases are the strings the episode may be posted under, for building queries.
 	Aliases []string
+}
+
+// LastEpisodes returns the highest episode number in each season.
+func LastEpisodes(eps []tv.Episode) map[int]int {
+	last := make(map[int]int)
+	for _, e := range eps {
+		last[e.Season] = max(last[e.Season], e.Episode)
+	}
+	return last
 }
 
 // UsesAbsolute reports whether a series' episodes should be searched and matched by absolute

@@ -102,6 +102,14 @@ func TestMatchCandidate(t *testing.T) {
 			"Frieren.S01.1080p.WEB-DL.DDP5.1.H.264-GRP.mkv", "", nil, 0, false},
 		{"absolute not from part count", SeriesRef{Name: "One Piece", Absolute: true}, []EpisodeRef{ep(1, 1, 1, 1, "")},
 			"a8f3c9.mkv", `One Piece [1/45] - "a8f3c9.mkv" yEnc (1/50)`, nil, 0, false},
+		{"absolute in a season code", SeriesRef{Name: "One Piece", Absolute: true, LastEpisode: map[int]int{13: 77}}, []EpisodeRef{ep(9, 21, 50, 1050, "")},
+			"One.Piece.S13E1050.1080p.WEB.H264-SENPAI.mkv", "", []int64{9}, 1, true},
+		{"number within the season isn't absolute", SeriesRef{Name: "Frieren", Absolute: true, LastEpisode: map[int]int{3: 12}}, []EpisodeRef{ep(9, 1, 5, 5, "")},
+			"Frieren.S03E05.mkv", "", nil, 0, false},
+		{"long seasons aren't absolute", SeriesRef{Name: "Soap", Absolute: true, LastEpisode: map[int]int{1: 250, 2: 250}}, []EpisodeRef{ep(9, 1, 150, 150, "")},
+			"Soap.S02E150.mkv", "", nil, 0, false},
+		{"unknown season isn't absolute", SeriesRef{Name: "One Piece", Absolute: true}, []EpisodeRef{ep(9, 21, 50, 1050, "")},
+			"One.Piece.S13E1050.mkv", "", nil, 0, false},
 		{"season code beats absolute", SeriesRef{Name: "One Piece", Absolute: true}, []EpisodeRef{ep(9, 21, 50, 1050, "")},
 			"One.Piece.S21E50.mkv", "", []int64{9}, 1, true},
 	}
@@ -122,15 +130,15 @@ func TestMatchCandidate(t *testing.T) {
 }
 
 func TestAliases(t *testing.T) {
-	e := EpisodeRef{Season: 1, Episode: 2, Absolute: 52, Airdate: "2020-01-02"}
+	e := EpisodeRef{Season: 1, Episode: 2, Absolute: 5, Airdate: "2020-01-02"}
 	tests := []struct {
 		name   string
 		series SeriesRef
 		want   []string
 	}{
-		{"epcode", SeriesRef{Identifier: tv.IdentifierEpcode}, []string{"s01e02", "1x02", "2020-01-02", "2020.01.02"}},
-		{"date", SeriesRef{Identifier: tv.IdentifierDate, Absolute: true}, []string{"2020-01-02", "2020.01.02"}},
-		{"absolute", SeriesRef{Identifier: tv.IdentifierEpcode, Absolute: true}, []string{"s01e02", "1x02", "2020-01-02", "2020.01.02", "052"}},
+		{"epcode", SeriesRef{Identifier: tv.IdentifierEpcode}, []string{"s01e02"}},
+		{"date", SeriesRef{Identifier: tv.IdentifierDate, Absolute: true}, []string{"2020.01.02"}},
+		{"absolute", SeriesRef{Identifier: tv.IdentifierEpcode, Absolute: true}, []string{"s01e02", "05"}},
 	}
 	for _, tt := range tests {
 		if got := Aliases(tt.series, e); !slices.Equal(got, tt.want) {
