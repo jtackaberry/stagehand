@@ -100,7 +100,7 @@ func ParseCatalogue(s string) (Catalogue, error) {
 // AddRequest describes a new subscription.
 type AddRequest struct {
 	// Provider and ID name the series to subscribe to. Provider also becomes the preferred
-	// provider, since resolving the series on any other provider isn't possible yet.
+	// provider: the user found the series there, so that's whose numbering they expect.
 	Provider string
 	ID       string
 
@@ -144,9 +144,16 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 		}
 	}
 
-	refresh, _ := buildRefresh(req.Provider, []source{{req.Provider, fetched}})
+	sources := []source{{req.Provider, fetched}}
+	em.Progress(0, 0, "looking for "+fetched.Name+" on other providers")
+	found, complete := l.resolveMissing(ctx, nil, sources, resolveBySearch)
+	sources = l.inConfiguredOrder(append(sources, found...))
+	refresh, res := buildRefresh(req.Provider, sources)
+	if complete && len(sources) > 1 {
+		refresh.Verdict = &tv.Verdict{Ratio: res.Ratio}
+	}
 	sched := tv.Schedule{Airtime: fetched.Airtime, Runtime: time.Duration(fetched.Runtime) * time.Minute}
-	counts := applyCatalogue(&refresh.Episodes, req.Catalogue, sched, l.opts.Now())
+	counts := applyCatalogue(&refresh.Episodes, req.Catalogue, sched, l.opts.Now(), req.Provider)
 
 	em.Progress(0, 0, "storing "+fetched.Name)
 	id, err := l.store.AddSeries(ctx, sub, refresh)
@@ -199,12 +206,16 @@ func (l *Library) normalizeSubscription(req AddRequest) (tv.Subscription, error)
 // Only episodes that have aired are decided here. Anything still to come, or with no known air
 // date, starts undecided and is promoted to wanted once it airs, which is the normal path for
 // every new episode of a subscription.
-func applyCatalogue(set *tv.ReconciledSet, catalogue Catalogue, sched tv.Schedule, now time.Time) map[tv.Status]int {
+func applyCatalogue(set *tv.ReconciledSet, catalogue Catalogue, sched tv.Schedule, now time.Time, preferred string) map[tv.Status]int {
 	counts := map[tv.Status]int{}
 	for i := range set.Groups {
 		g := &set.Groups[i]
-		m := g.Members[0]
-		ep := tv.Episode{Season: m.Season, Episode: m.Episode, Airdate: m.Airdate, AirsAt: m.AirsAt}
+		if !slices.ContainsFunc(g.Members, func(m tv.ProviderEpisode) bool { return m.Provider == preferred }) {
+			continue // not stored, so nothing to decide or count
+		}
+		// The merged episode, as it will be stored: the code is the preferred provider's, and
+		// the air date may come from another provider when the preferred one has none.
+		ep := tv.MergeEpisode(g.Members, preferred, nil)
 		switch {
 		case !ep.Aired(now, sched):
 			g.Status = tv.StatusNone
@@ -287,6 +298,10 @@ func (l *Library) refreshOnce(ctx context.Context, seriesID int64) error {
 	if err != nil {
 		return fmt.Errorf("fetching %s: %w", s.Name, err)
 	}
+	// Providers that don't know the series yet are looked for by reference only. Searching is
+	// guesswork best done while the user is watching, at add time.
+	found, ok := l.resolveMissing(ctx, s, preferredFirst(sources, s.Preferred), resolveByReference)
+	sources, complete = l.inConfiguredOrder(append(sources, found...)), complete && ok
 	refresh, res := buildRefresh(s.Preferred, sources)
 	// A verdict reached without every provider would compare against partial data, and could
 	// clear a warning on the strength of a provider merely being down. With only one provider

@@ -22,11 +22,15 @@ type fakeProvider struct {
 	series map[string]*provider.Series
 	// err, when set, fails every fetch, as a provider that's down.
 	err error
+	// results is what every search returns, and searches counts them.
+	results  []provider.SeriesSummary
+	searches int
 }
 
 func (f *fakeProvider) Name() string { return f.name }
 func (f *fakeProvider) Search(context.Context, string) ([]provider.SeriesSummary, error) {
-	return nil, nil
+	f.searches++
+	return f.results, nil
 }
 func (f *fakeProvider) Orderings(context.Context, string) ([]provider.Ordering, error) {
 	return nil, nil
@@ -47,12 +51,26 @@ func (f *fakeProvider) Series(_ context.Context, id, _ string) (*provider.Series
 	return &c, nil
 }
 
+// fakeResolver is a provider that can look up IMDB ids.
+type fakeResolver struct {
+	*fakeProvider
+	imdb map[string]string
+}
+
+func (f fakeResolver) Resolvable() []tv.RefKind { return []tv.RefKind{tv.RefKindIMDB} }
+func (f fakeResolver) Resolve(_ context.Context, kind tv.RefKind, value string) (string, error) {
+	if id, ok := f.imdb[value]; ok && kind == tv.RefKindIMDB {
+		return id, nil
+	}
+	return "", provider.ErrNotFound
+}
+
 // fakeProviders are the enabled providers, in configured order.
-type fakeProviders []*fakeProvider
+type fakeProviders []provider.Provider
 
 func (f fakeProviders) ByName(name string) (provider.Provider, error) {
 	for _, p := range f {
-		if p.name == name {
+		if p.Name() == name {
 			return p, nil
 		}
 	}
@@ -62,7 +80,7 @@ func (f fakeProviders) ByName(name string) (provider.Provider, error) {
 func (f fakeProviders) Names() []string {
 	var names []string
 	for _, p := range f {
-		names = append(names, p.name)
+		names = append(names, p.Name())
 	}
 	return names
 }
@@ -263,7 +281,7 @@ func TestRefreshReconcilesProviders(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
-	a := &fakeProvider{name: "a", series: map[string]*provider.Series{"1": {ID: "1", Name: "Show", Episodes: []provider.Episode{
+	a := &fakeProvider{name: "a", series: map[string]*provider.Series{"1": {ID: "1", Name: "Show", Refs: map[tv.RefKind]string{"b": "x"}, Episodes: []provider.Episode{
 		{ID: "a1", Season: 1, Episode: 1, Name: "Pilot", Airdate: "2026-01-01"},
 		{ID: "a2", Season: 1, Episode: 2, Name: "The Heist", Airdate: "2026-01-08"},
 		{ID: "a3", Season: 1, Episode: 3, Name: "Aftermath", Airdate: "2026-01-15"},
@@ -279,13 +297,6 @@ func TestRefreshReconcilesProviders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Finding the series on b is identity resolution's job. Until then, record b's id the way
-	// a refresh that included it would.
-	r, _ := buildRefresh("a", []source{{"a", a.series["1"]}, {"b", b.series["x"]}})
-	if _, err := st.ApplyRefresh(ctx, id, r); err != nil {
-		t.Fatal(err)
-	}
-
 	// conflicts renders the series as ratio plus each episode's code, flagged with * when
 	// conflicted, and its overview.
 	conflicts := func() string {
@@ -315,7 +326,7 @@ func TestRefreshReconcilesProviders(t *testing.T) {
 		}
 	}
 
-	refresh()
+	// Adding already found the series on b, by a's reference, and compared the two.
 	disagree := `0.33 s01e01:"From b." s01e02*:"" s01e03:""`
 	if got := conflicts(); got != disagree {
 		t.Errorf("providers disagreeing: %s, want %s", got, disagree)
@@ -406,6 +417,7 @@ func TestRefreshRetriesWhenPreferredChanges(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
 	a := &fakeProvider{name: "a", series: map[string]*provider.Series{"1": show("1", "Show")}}
+	a.series["1"].Refs = map[tv.RefKind]string{"b": "x"}
 	b := &fakeProvider{name: "b", series: map[string]*provider.Series{"x": show("x", "Show")}}
 	fs := &flipStore{Store: st, to: "b"}
 	lib := New(fs, fakeProviders{a, b}, task.NewRegistry(ctx), Options{Separator: "_"})
@@ -414,15 +426,203 @@ func TestRefreshRetriesWhenPreferredChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, _ := buildRefresh("a", []source{{"a", a.series["1"]}, {"b", b.series["x"]}})
-	if _, err := st.ApplyRefresh(ctx, id, r); err != nil {
-		t.Fatal(err)
-	}
-
 	if err := wait(t, lib.Refresh(id)); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
 	if got, want := fmt.Sprint(fs.applied), "[a b]"; got != want {
 		t.Errorf("refreshes applied for %s, want %s", got, want)
+	}
+}
+
+func newStore(t *testing.T) store.Store {
+	t.Helper()
+	st, err := sqlite.Open(sqlite.Options{Path: filepath.Join(t.TempDir(), "tv.db"),
+		OpenOptions: store.OpenOptions{Migrate: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// providerIDs renders a series' provider ids.
+func providerIDs(t *testing.T, st store.Store, id int64) string {
+	t.Helper()
+	s, err := st.Series(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprint(s.Providers)
+}
+
+// Adding a series finds it on the other providers, searching when nothing else works. A search
+// result with the right name and start date is taken as is. One with the right name but not the
+// right date is only taken if its episodes reconcile with the known ones, which is what stops a
+// remake from being mistaken for the original.
+func TestAddResolvesBySearch(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	eps := func(prefix, year string, names ...string) []provider.Episode {
+		var out []provider.Episode
+		for i, n := range names {
+			out = append(out, provider.Episode{ID: fmt.Sprintf("%s%d", prefix, i+1), Season: 1, Episode: i + 1,
+				Name: n, Airdate: fmt.Sprintf("%s-01-%02d", year, 1+7*i)})
+		}
+		return out
+	}
+	a := &fakeProvider{name: "a", series: map[string]*provider.Series{
+		"1": {ID: "1", Name: "Show (2020)", Started: "2020-01-01", Episodes: eps("a", "2020", "Pilot", "Second", "Third")},
+		"2": {ID: "2", Name: "Other", Started: "2021-05-01", Episodes: eps("o", "2021", "One", "Two")},
+	}}
+	b := &fakeProvider{name: "b", series: map[string]*provider.Series{
+		"remake": {ID: "remake", Name: "Show", Started: "2030-01-01", Episodes: eps("r", "2030", "New Pilot", "Reboot", "Again")},
+		"real":   {ID: "real", Name: "Show", Started: "2019-12-31", Episodes: eps("b", "2020", "Pilot", "Second", "Third")},
+	}, results: []provider.SeriesSummary{
+		{ID: "remake", Names: []string{"Show"}, Started: "2030-01-01", Year: "2030"},
+		{ID: "real", Names: []string{"Show"}, Started: "2019-12-31", Year: "2019"},
+	}}
+	lib := New(st, fakeProviders{a, b}, task.NewRegistry(ctx), Options{Separator: "_"})
+
+	id, err := lib.Add(AddRequest{Provider: "a", ID: "1"}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := providerIDs(t, st, id), "map[a:1 b:real]"; got != want {
+		t.Errorf("after add: %s, want %s", got, want)
+	}
+
+	// An exact name and start date is taken on trust, without fetching episodes to verify. Here
+	// they'd fail to, since the provider lists none yet.
+	a.series["3"] = &provider.Series{ID: "3", Name: "Bare", Started: "2022-02-02", Episodes: eps("c", "2022", "One")}
+	b.series["bare"] = &provider.Series{ID: "bare", Name: "Bare"}
+	b.results = []provider.SeriesSummary{{ID: "bare", Names: []string{"Bare"}, Started: "2022-02-02"}}
+	bare, err := lib.Add(AddRequest{Provider: "a", ID: "3"}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := providerIDs(t, st, bare), "map[a:3 b:bare]"; got != want {
+		t.Errorf("exact match: %s, want %s", got, want)
+	}
+
+	// Nothing among the results verifies against a different show, so it stays on one provider.
+	b.results = []provider.SeriesSummary{{ID: "real", Names: []string{"Other"}, Year: "2021"}}
+	other, err := lib.Add(AddRequest{Provider: "a", ID: "2"}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := providerIDs(t, st, other), "map[a:2]"; got != want {
+		t.Errorf("unrelated show: %s, want %s", got, want)
+	}
+}
+
+// Refreshes find a series on a new provider by reference, but never search: a wrong guess made
+// unattended would mix another show's episodes into the series.
+func TestRefreshResolvesByReferenceOnly(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	a := &fakeProvider{name: "a", series: map[string]*provider.Series{"1": show("1", "Show")}}
+	b := &fakeProvider{name: "b", series: map[string]*provider.Series{"x": show("x", "Show")}}
+	c := &fakeProvider{name: "c", series: map[string]*provider.Series{"y": show("y", "Show")}}
+	lib := New(st, fakeProviders{a, fakeResolver{b, map[string]string{"tt1": "x"}}, c}, task.NewRegistry(ctx),
+		Options{Separator: "_"})
+
+	id, err := lib.Add(AddRequest{Provider: "a", ID: "1"}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := providerIDs(t, st, id), "map[a:1]"; got != want {
+		t.Fatalf("after add: %s, want %s", got, want)
+	}
+
+	// a starts publishing an IMDB id that b can look up, and c starts listing the show by name.
+	a.series["1"].Refs = map[tv.RefKind]string{tv.RefKindIMDB: "tt1"}
+	c.results = []provider.SeriesSummary{{ID: "y", Names: []string{"Show"}}}
+	c.searches = 0
+	if err := wait(t, lib.Refresh(id)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := providerIDs(t, st, id), "map[a:1 b:x]"; got != want {
+		t.Errorf("after refresh: %s, want %s", got, want)
+	}
+	if c.searches != 0 {
+		t.Errorf("refresh searched c %d times", c.searches)
+	}
+}
+
+// With a third provider, tier 3 must judge the candidate on its own matches. The two known
+// providers agreeing with each other says nothing about it.
+func TestSearchCandidateJudgedAlone(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	a := &fakeProvider{name: "a", series: map[string]*provider.Series{"1": show("1", "Show")}}
+	a.series["1"].Started = "2026-01-01"
+	a.series["1"].Refs = map[tv.RefKind]string{"b": "x"}
+	b := &fakeProvider{name: "b", series: map[string]*provider.Series{"x": show("x", "Show")}}
+	c := &fakeProvider{name: "c", series: map[string]*provider.Series{"wrong": {ID: "wrong", Name: "Show", Episodes: []provider.Episode{
+		{ID: "w1", Season: 1, Episode: 1, Name: "Unrelated", Airdate: "2001-01-01"},
+	}}}, results: []provider.SeriesSummary{{ID: "wrong", Names: []string{"Show"}, Year: "2001"}}}
+	lib := New(st, fakeProviders{a, b, c}, task.NewRegistry(ctx), Options{Separator: "_"})
+
+	id, err := lib.Add(AddRequest{Provider: "a", ID: "1"}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := providerIDs(t, st, id), "map[a:1 b:x]"; got != want {
+		t.Errorf("after add: %s, want %s", got, want)
+	}
+}
+
+// A series another subscription already owns on a provider is left out rather than claimed,
+// which would make the store refuse every refresh of one or the other.
+func TestResolutionSkipsOwnedSeries(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	a := &fakeProvider{name: "a", series: map[string]*provider.Series{"1": show("1", "Show")}}
+	a.series["1"].Refs = map[tv.RefKind]string{"b": "x"}
+	b := &fakeProvider{name: "b", series: map[string]*provider.Series{"x": show("x", "Show")}}
+	lib := New(st, fakeProviders{a, b}, task.NewRegistry(ctx), Options{Separator: "_"})
+
+	first, err := lib.Add(AddRequest{Provider: "b", ID: "x", Subscription: tv.Subscription{Path: "from_b"}}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := lib.Add(AddRequest{Provider: "a", ID: "1"}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wait(t, lib.Refresh(second)); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if got, want := providerIDs(t, st, second), "map[a:1]"; got != want {
+		t.Errorf("second subscription: %s, want %s", got, want)
+	}
+	if got, want := providerIDs(t, st, first), "map[b:x]"; got != want {
+		t.Errorf("first subscription: %s, want %s", got, want)
+	}
+}
+
+// A cross-reference to a record the provider no longer has means the provider doesn't have the
+// series, not that it failed. Treated as a failure, it would withhold the verdict for good.
+func TestStaleReferenceIsNotAFailure(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	a := &fakeProvider{name: "a", series: map[string]*provider.Series{"1": show("1", "Show")}}
+	a.series["1"].Refs = map[tv.RefKind]string{"b": "gone", "c": "z"}
+	b := &fakeProvider{name: "b", series: map[string]*provider.Series{}}
+	c := &fakeProvider{name: "c", series: map[string]*provider.Series{"z": show("z", "Show")}}
+	// c numbers the aired episode differently, a real conflict.
+	c.series["z"].Episodes[0].Season = 2
+	lib := New(st, fakeProviders{a, b, c}, task.NewRegistry(ctx), Options{Separator: "_"})
+
+	id, err := lib.Add(AddRequest{Provider: "a", ID: "1"}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := st.Series(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(s.Providers) != "map[a:1 c:z]" || s.ConflictRatio == 0 {
+		t.Errorf("providers %v ratio %v, want a and c with a verdict", s.Providers, s.ConflictRatio)
 	}
 }
