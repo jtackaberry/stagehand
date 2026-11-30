@@ -152,7 +152,7 @@ func (l *Library) resolveBySearch(ctx context.Context, target provider.Provider,
 	}
 	var fetchErr error
 	for _, r := range maybe {
-		candidate, err := l.fetch(ctx, target.Name(), r.ID, "")
+		candidate, err := l.fetch(ctx, target.Name(), r.ID, "", recentWillDo)
 		if err != nil {
 			log.Debug("could not fetch search candidate", "provider", target.Name(), "id", r.ID, "error", err)
 			fetchErr = cmp.Or(fetchErr, err)
@@ -270,7 +270,7 @@ func (l *Library) resolveMissing(ctx context.Context, series *tv.Series, known [
 
 		s := res.series
 		if s == nil {
-			s, err = l.fetch(ctx, name, res.id, "")
+			s, err = l.fetch(ctx, name, res.id, "", recentWillDo)
 			if errors.Is(err, provider.ErrNotFound) {
 				// A published reference to a record that's since gone. Not a failure: the
 				// provider just doesn't have the series under that id.

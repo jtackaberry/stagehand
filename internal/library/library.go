@@ -36,6 +36,9 @@ type Store interface {
 	ApplyRefresh(ctx context.Context, seriesID int64, r tv.SeriesRefresh) (tv.EpisodePlan, error)
 	SwitchPreferred(ctx context.Context, seriesID int64, from string, r tv.SeriesRefresh) (tv.EpisodePlan, error)
 	ListEpisodes(ctx context.Context, f store.EpisodeFilter) ([]*tv.Episode, error)
+	CachedSeries(ctx context.Context, provider, providerID, ordering string) (store.CacheEntry, bool, error)
+	CacheSeries(ctx context.Context, provider, providerID, ordering string, e store.CacheEntry) error
+	PurgeCache(ctx context.Context, cutoff time.Time) (int64, error)
 	Series(ctx context.Context, seriesID int64) (*tv.Series, error)
 	SeriesByProviderID(ctx context.Context, provider, providerID string) (*tv.Series, error)
 	ListSeries(ctx context.Context) ([]*tv.Series, error)
@@ -55,6 +58,9 @@ type Options struct {
 	Separator string
 	// Now is the clock, for deciding what has already aired. Nil means time.Now.
 	Now func() time.Time
+	// CacheTTL and CacheMaxStale bound the use of cached provider data, zero meaning
+	// DefaultCacheTTL and DefaultCacheMaxStale.
+	CacheTTL, CacheMaxStale time.Duration
 }
 
 // Library manages subscriptions.
@@ -74,6 +80,8 @@ func New(st Store, providers Providers, tasks *task.Registry, opts Options) *Lib
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	opts.CacheTTL = cmp.Or(opts.CacheTTL, DefaultCacheTTL)
+	opts.CacheMaxStale = cmp.Or(opts.CacheMaxStale, DefaultCacheMaxStale)
 	return &Library{store: st, providers: providers, tasks: tasks, opts: opts}
 }
 
@@ -136,7 +144,7 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 	}
 
 	em.Progress(0, 0, fmt.Sprintf("fetching %s:%s", req.Provider, req.ID))
-	fetched, err := l.fetch(ctx, req.Provider, req.ID, sub.Ordering)
+	fetched, err := l.fetch(ctx, req.Provider, req.ID, sub.Ordering, recentWillDo)
 	if err != nil {
 		return 0, err
 	}
@@ -263,6 +271,11 @@ func (l *Library) RefreshAll() *task.Handle {
 			}
 		}
 		em.Progress(int64(len(all)), int64(len(all)), "")
+		if n, err := l.store.PurgeCache(ctx, l.opts.Now().Add(-l.opts.CacheMaxStale)); err != nil {
+			log.Warn("purging the provider cache failed", "error", err)
+		} else if n > 0 {
+			log.Debug("provider cache purged", "entries", n)
+		}
 		if len(failed) > 0 {
 			return fmt.Errorf("%d of %d series failed to refresh: %s", len(failed), len(all), strings.Join(failed, ", "))
 		}
@@ -323,7 +336,7 @@ func (l *Library) switchPreferred(ctx context.Context, em task.Emitter, req Swit
 
 	if _, ok := s.Providers[req.Provider]; !ok {
 		em.Progress(0, 0, fmt.Sprintf("looking for %s on %s", s.Name, req.Provider))
-		sources, _, err := l.fetchAll(ctx, s)
+		sources, _, err := l.fetchAll(ctx, s, recentWillDo)
 		if err != nil {
 			return tv.EpisodePlan{}, fmt.Errorf("fetching %s: %w", s.Name, err)
 		}
@@ -341,7 +354,8 @@ func (l *Library) switchPreferred(ctx context.Context, em task.Emitter, req Swit
 	from := s.Preferred
 	s.Preferred, s.Ordering = req.Provider, ""
 	em.Progress(0, 0, fmt.Sprintf("refreshing %s from %s", s.Name, req.Provider))
-	refresh, _, err := l.collect(ctx, s)
+	// A recent copy will do: switching back and forth shouldn't ask the providers each time.
+	refresh, _, err := l.collect(ctx, s, recentWillDo)
 	if err != nil {
 		return tv.EpisodePlan{}, err
 	}
@@ -386,7 +400,8 @@ func (l *Library) refreshOnce(ctx context.Context, seriesID int64) error {
 		return fmt.Errorf("series %d (%s) has no %s id to refresh from", s.ID, s.Name, s.Preferred)
 	}
 
-	refresh, res, err := l.collect(ctx, s)
+	// An explicit refresh asks every provider afresh: that's what refreshing means.
+	refresh, res, err := l.collect(ctx, s, mustAsk)
 	if err != nil {
 		return err
 	}
@@ -409,8 +424,8 @@ func (l *Library) refreshOnce(ctx context.Context, seriesID int64) error {
 
 // collect builds a refresh of s from every provider that knows it, as s describes it: its
 // preferred provider and ordering decide the point of view.
-func (l *Library) collect(ctx context.Context, s *tv.Series) (tv.SeriesRefresh, reconcile.Result, error) {
-	sources, complete, err := l.fetchAll(ctx, s)
+func (l *Library) collect(ctx context.Context, s *tv.Series, want freshness) (tv.SeriesRefresh, reconcile.Result, error) {
+	sources, complete, err := l.fetchAll(ctx, s, want)
 	if err != nil {
 		return tv.SeriesRefresh{}, reconcile.Result{}, fmt.Errorf("fetching %s: %w", s.Name, err)
 	}
@@ -439,7 +454,11 @@ type source struct {
 // returns them in configured provider order. The preferred provider failing fails the lot,
 // since it defines the numbering. Any other failing is logged and left out, and complete
 // reports whether that happened.
-func (l *Library) fetchAll(ctx context.Context, s *tv.Series) ([]source, bool, error) {
+//
+// A secondary that fails is stood in for by its cached copy, if that's no older than
+// CacheMaxStale. It still counts against completeness: the copy is good for descriptions and
+// ids, but a conflict verdict should only come from what the providers say now.
+func (l *Library) fetchAll(ctx context.Context, s *tv.Series, want freshness) ([]source, bool, error) {
 	var names []string
 	for _, name := range l.providers.Names() {
 		// A provider configured twice would otherwise be compared against itself.
@@ -468,7 +487,7 @@ func (l *Library) fetchAll(ctx context.Context, s *tv.Series) ([]source, bool, e
 		if name == s.Preferred {
 			ordering = s.Ordering
 		}
-		wg.Go(func() { fetched[i], errs[i] = l.fetch(ctx, name, s.Providers[name], ordering) })
+		wg.Go(func() { fetched[i], errs[i] = l.fetch(ctx, name, s.Providers[name], ordering, want) })
 	}
 	wg.Wait()
 
@@ -482,6 +501,12 @@ func (l *Library) fetchAll(ctx context.Context, s *tv.Series) ([]source, bool, e
 			return nil, false, errs[i]
 		default:
 			complete = false
+			if c, age, ok := l.cached(ctx, name, s.Providers[name], ""); ok && age <= l.opts.CacheMaxStale {
+				log.Warn("provider failed, using its cached copy", "series", s.Name, "provider", name,
+					"age", age.Round(time.Minute), "error", errs[i])
+				sources = append(sources, source{name, c})
+				continue
+			}
 			log.Warn("provider failed, refreshing without it", "series", s.Name, "provider", name, "error", errs[i])
 		}
 	}
@@ -510,15 +535,26 @@ func reportPlan(s *tv.Series, plan tv.EpisodePlan) {
 }
 
 // fetch gets a series from a provider, sharing the request with any identical fetch already
-// in flight.
-func (l *Library) fetch(ctx context.Context, providerName, id, ordering string) (*provider.Series, error) {
+// in flight, and keeps what it gets in the cache. With recentWillDo, a recent enough cached copy
+// answers instead.
+func (l *Library) fetch(ctx context.Context, providerName, id, ordering string, want freshness) (*provider.Series, error) {
+	if want == recentWillDo {
+		if s, age, ok := l.cached(ctx, providerName, id, ordering); ok && age < l.opts.CacheTTL {
+			log.Debug("series from cache", "provider", providerName, "id", id, "age", age.Round(time.Second))
+			return s, nil
+		}
+	}
 	p, err := l.providers.ByName(providerName)
 	if err != nil {
 		return nil, err
 	}
 	v, err, shared := l.fetches.Do(providerName+":"+id+":"+ordering, func() (any, error) {
 		log.Debug("fetching series", "provider", providerName, "id", id)
-		return p.Series(ctx, id, ordering)
+		s, err := p.Series(ctx, id, ordering)
+		if err == nil {
+			l.remember(ctx, providerName, id, ordering, s)
+		}
+		return s, err
 	})
 	if err != nil {
 		return nil, err

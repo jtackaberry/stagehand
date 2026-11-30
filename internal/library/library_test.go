@@ -26,6 +26,8 @@ type fakeProvider struct {
 	// results is what every search returns, and searches counts them.
 	results  []provider.SeriesSummary
 	searches int
+	// fetches counts calls to Series.
+	fetches int
 }
 
 func (f *fakeProvider) Name() string { return f.name }
@@ -40,6 +42,7 @@ func (f *fakeProvider) ChangedSince(context.Context, time.Time) ([]string, time.
 	return nil, time.Time{}, nil
 }
 func (f *fakeProvider) Series(_ context.Context, id, _ string) (*provider.Series, error) {
+	f.fetches++
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -344,15 +347,15 @@ func TestRefreshReconcilesProviders(t *testing.T) {
 		t.Errorf("providers disagreeing: %s, want %s", got, disagree)
 	}
 
-	// With b down, the comparison can't be made, so the verdict stands. Content is merged
-	// from whoever took part, so b's overview is gone until b is back. The user's
-	// acknowledgement stands too.
+	// With b down, its cached copy stands in for it, so its overview survives. But a verdict
+	// only comes from what the providers say now, so the old one stands, and so does the
+	// user's acknowledgement.
 	if err := st.AckConflicts(ctx, id, true); err != nil {
 		t.Fatal(err)
 	}
 	b.err = errors.New("b is down")
 	refresh()
-	if got, want := conflicts(), `0.33 acked s01e01:"" s01e02*[a2:s01e02][b2:s02e01]:"" s01e03:""`; got != want {
+	if got, want := conflicts(), "0.33 acked "+disagree[5:]; got != want {
 		t.Errorf("secondary provider down: %s, want %s", got, want)
 	}
 
@@ -700,5 +703,71 @@ func TestSwitchPreferred(t *testing.T) {
 	}
 	if got, want := statuses(t, st, id), "[s00e01:ignore s01e02:none s01e03:none s02e01:have]"; got != want {
 		t.Errorf("after switch: %s, want %s", got, want)
+	}
+}
+
+// Operations close together share what the providers said, so switching a series back and forth
+// asks nobody. An explicit refresh always asks, and a copy too old stops standing in.
+func TestCacheSparesProviders(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	a := &fakeProvider{name: "a", series: map[string]*provider.Series{"1": show("1", "Show")}}
+	a.series["1"].Refs = map[tv.RefKind]string{"b": "x"}
+	b := &fakeProvider{name: "b", series: map[string]*provider.Series{"x": show("x", "Show")}}
+	b.series["x"].Episodes[0].Overview = "From b."
+	lib := New(st, fakeProviders{a, b}, task.NewRegistry(ctx), Options{Separator: "_", Now: func() time.Time { return now }})
+
+	id, err := lib.Add(AddRequest{Provider: "a", ID: "1"}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetches := func() string { return fmt.Sprintf("a=%d b=%d", a.fetches, b.fetches) }
+	switchTo := func(p string) {
+		t.Helper()
+		if _, err := lib.SwitchPreferred(SwitchRequest{SeriesID: id, Provider: p}).Value(ctx); err != nil {
+			t.Fatalf("switch to %s: %v", p, err)
+		}
+	}
+	if got, want := fetches(), "a=1 b=1"; got != want {
+		t.Fatalf("after add: %s, want %s", got, want)
+	}
+	switchTo("b")
+	switchTo("a")
+	if got, want := fetches(), "a=1 b=1"; got != want {
+		t.Errorf("after switching back and forth: %s, want %s", got, want)
+	}
+	if err := wait(t, lib.Refresh(id)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fetches(), "a=2 b=2"; got != want {
+		t.Errorf("after refresh: %s, want %s", got, want)
+	}
+	now = now.Add(DefaultCacheTTL + time.Minute)
+	switchTo("b")
+	if got, want := fetches(), "a=3 b=3"; got != want {
+		t.Errorf("switching after the TTL: %s, want %s", got, want)
+	}
+
+	// b's overview comes from its cached copy while it's down, until the copy is too old.
+	overview := func() string {
+		eps, _ := st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &id})
+		return eps[1].Overview // s01e01
+	}
+	switchTo("a")
+	b.err = errors.New("b is down")
+	now = now.Add(DefaultCacheMaxStale - time.Hour)
+	if err := wait(t, lib.Refresh(id)); err != nil {
+		t.Fatal(err)
+	}
+	if got := overview(); got != "From b." {
+		t.Errorf("b down, recent copy: overview %q, want b's", got)
+	}
+	now = now.Add(2 * time.Hour)
+	if err := wait(t, lib.Refresh(id)); err != nil {
+		t.Fatal(err)
+	}
+	if got := overview(); got != "" {
+		t.Errorf("b down, copy too old: overview %q, want none", got)
 	}
 }

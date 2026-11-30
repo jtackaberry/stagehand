@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"go.urandom.ca/stagehand/internal/tv"
 )
@@ -171,6 +172,13 @@ type Store interface {
 	// conflicted episodes.
 	EpisodeClaims(ctx context.Context, seriesID int64) (map[int64][]tv.ProviderEpisode, error)
 
+	// CachedSeries returns the cached copy of a provider's series, if there is one.
+	CachedSeries(ctx context.Context, provider, providerID, ordering string) (CacheEntry, bool, error)
+	// CacheSeries stores a provider's series, replacing any earlier copy.
+	CacheSeries(ctx context.Context, provider, providerID, ordering string, e CacheEntry) error
+	// PurgeCache deletes cached copies fetched before cutoff.
+	PurgeCache(ctx context.Context, cutoff time.Time) (int64, error)
+
 	// SetEpisodeStatus sets the status of several episodes at once. If any id doesn't exist,
 	// none are changed.
 	SetEpisodeStatus(ctx context.Context, episodeIDs []int64, status tv.Status) error
@@ -189,6 +197,14 @@ type EpisodeFilter struct {
 	// Conflicted keeps only episodes reconciliation flagged.
 	Conflicted bool
 	Orphaned   *bool
+}
+
+// CacheEntry is a cached copy of what a provider said about a series. Data is opaque to the
+// store, and Format names its encoding, so a reader can tell an entry it can't decode.
+type CacheEntry struct {
+	Format    int
+	FetchedAt time.Time
+	Data      []byte
 }
 
 // Backupper is implemented by backends that can snapshot themselves. It's a separate
