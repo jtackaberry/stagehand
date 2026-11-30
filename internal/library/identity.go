@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -104,6 +105,48 @@ func knownRefs(known []source) map[tv.RefKind]string {
 		}
 	}
 	return refs
+}
+
+// checkRefs reports where the providers disagree about a series' identity elsewhere: two of
+// them publishing different references of one kind, or one publishing a reference to another
+// provider that doesn't match the id that provider has for the series. Either usually means one
+// of them has linked the wrong show. A provider's own id wins over what others say it is, and
+// otherwise the preferred provider's word does, as it does for the series' details. This only
+// says so.
+//
+// It warns when adding, which is when a person is looking and a mismatch can still be fixed by
+// picking differently. A refresh logs it at debug, since it would say the same thing every time.
+func checkRefs(sources []source, preferred string, warn bool) {
+	lvl := log.Debug
+	if warn {
+		lvl = log.Warn
+	}
+	ranked := preferredFirst(sources, preferred)
+	claims := map[tv.RefKind][]string{}
+	values := map[tv.RefKind]map[string]bool{}
+	var kinds []tv.RefKind
+	add := func(kind tv.RefKind, by, value string) {
+		if values[kind] == nil {
+			values[kind] = map[string]bool{}
+			kinds = append(kinds, kind)
+		}
+		values[kind][value] = true
+		claims[kind] = append(claims[kind], by+"="+value)
+	}
+	for _, src := range ranked {
+		add(tv.RefKind(src.provider), src.provider+" (its own id)", src.series.ID)
+	}
+	for _, src := range ranked {
+		for _, kind := range slices.Sorted(maps.Keys(src.series.Refs)) {
+			add(kind, src.provider, src.series.Refs[kind])
+		}
+	}
+	for _, kind := range kinds {
+		if len(values[kind]) > 1 {
+			lvl("providers disagree about a series reference", "series", ranked[0].series.Name, "kind", kind,
+				"claims", strings.Join(claims[kind], ", "), "using", strings.SplitN(claims[kind][0], "=", 2)[1])
+		}
+	}
 }
 
 // yearSuffix matches a year or year range in parentheses, which providers append to tell

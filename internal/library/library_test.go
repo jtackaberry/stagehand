@@ -1,11 +1,17 @@
 package library
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -673,8 +679,9 @@ func TestSwitchPreferred(t *testing.T) {
 	a := &fakeProvider{name: "a", series: map[string]*provider.Series{"1": show("1", "Show")}}
 	a.series["1"].Refs = map[tv.RefKind]string{"b": "x"}
 	b := &fakeProvider{name: "b", series: map[string]*provider.Series{"x": show("x", "Show")}}
-	// b counts the aired episode as the start of season 2.
+	// b counts the aired episode as the start of season 2, and doesn't list the undated one.
 	b.series["x"].Episodes[0].Season = 2
+	b.series["x"].Episodes = slices.Delete(b.series["x"].Episodes, 2, 3)
 	lib := New(st, fakeProviders{a, b}, task.NewRegistry(ctx), Options{Separator: "_"})
 
 	id, err := lib.Add(AddRequest{Provider: "a", ID: "1", Subscription: tv.Subscription{Ordering: "dvd"}}).Value(ctx)
@@ -682,7 +689,7 @@ func TestSwitchPreferred(t *testing.T) {
 		t.Fatal(err)
 	}
 	eps, _ := st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &id})
-	if err := st.SetEpisodeStatus(ctx, []int64{eps[1].ID}, tv.StatusHave); err != nil { // s01e01
+	if err := st.SetEpisodeStatus(ctx, []int64{eps[1].ID, eps[3].ID}, tv.StatusHave); err != nil { // s01e01, s01e03
 		t.Fatal(err)
 	}
 
@@ -701,8 +708,14 @@ func TestSwitchPreferred(t *testing.T) {
 	if s.Preferred != "b" || s.Ordering != "" {
 		t.Errorf("after switch: preferred %s ordering %q, want b and no ordering", s.Preferred, s.Ordering)
 	}
-	if got, want := statuses(t, st, id), "[s00e01:ignore s01e02:none s01e03:none s02e01:have]"; got != want {
+	if got, want := statuses(t, st, id), "[s00e01:ignore s01e02:none s01e03:have s02e01:have]"; got != want {
 		t.Errorf("after switch: %s, want %s", got, want)
+	}
+	// The download b doesn't list is kept as an orphan, never deleted.
+	orphaned := true
+	orphans, _ := st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &id, Orphaned: &orphaned})
+	if len(orphans) != 1 || orphans[0].Code() != "s01e03" || orphans[0].Status != tv.StatusHave {
+		t.Errorf("orphans after switch: %v, want s01e03 with its status", orphans)
 	}
 }
 
@@ -769,5 +782,147 @@ func TestCacheSparesProviders(t *testing.T) {
 	}
 	if got := overview(); got != "" {
 		t.Errorf("b down, copy too old: overview %q, want none", got)
+	}
+}
+
+// Providers disagreeing about where a series lives elsewhere get a warning naming every claim
+// when the series is added, and the preferred provider's IMDB id is the one stored. Refreshes
+// keep it to debug, since they'd repeat it every time.
+func TestDisagreeingReferences(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	a := &fakeProvider{name: "a", series: map[string]*provider.Series{"1": show("1", "Show")}}
+	a.series["1"].Refs = map[tv.RefKind]string{"b": "x", tv.RefKindIMDB: "tt1"}
+	b := &fakeProvider{name: "b", series: map[string]*provider.Series{"x": show("x", "Show")}}
+	b.series["x"].Refs = map[tv.RefKind]string{tv.RefKindIMDB: "tt2"}
+	lib := New(st, fakeProviders{a, b}, task.NewRegistry(ctx), Options{Separator: "_"})
+
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	disagreements := func() []string {
+		var out []string
+		for _, line := range strings.Split(buf.String(), "\n") {
+			if strings.Contains(line, "disagree about a series reference") {
+				out = append(out, line)
+			}
+		}
+		buf.Reset()
+		return out
+	}
+
+	id, err := lib.Add(AddRequest{Provider: "a", ID: "1"}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := disagreements()
+	if len(lines) != 1 || !strings.Contains(lines[0], "level=WARN") ||
+		!strings.Contains(lines[0], `claims="a=tt1, b=tt2"`) || !strings.Contains(lines[0], "using=tt1") {
+		t.Errorf("at add: %q, want one warning naming both and using a's", lines)
+	}
+	if s, _ := st.Series(ctx, id); s.IMDBID != "tt1" {
+		t.Errorf("stored IMDB id %q, want the preferred provider's", s.IMDBID)
+	}
+
+	if err := wait(t, lib.Refresh(id)); err != nil {
+		t.Fatal(err)
+	}
+	if lines := disagreements(); len(lines) != 1 || !strings.Contains(lines[0], "level=DEBUG") {
+		t.Errorf("at refresh: %q, want it at debug", lines)
+	}
+}
+
+// Over the whole golden corpus, the episodes a refresh flags as conflicted are exactly the
+// preferred provider's members of the reconciler's real conflicts. That includes leaving alone
+// what the reconciler deliberately doesn't count: groups rescued by similarity in stage 6, and
+// conflicts confined to specials.
+func TestConflictedMatchesRealConflicts(t *testing.T) {
+	files, err := filepath.Glob("../reconcile/testdata/golden/*.json")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no golden cases: %v", err)
+	}
+	cases := map[string]reconcile.Input{
+		// The corpus has no conflict confined to specials, so here's one: the providers can't
+		// agree on a special's date or code, and nothing outside season 0 is involved.
+		"specials only": {Preferred: "a", Providers: []string{"a", "b"}, Episodes: map[string][]reconcile.Episode{
+			"a": {{ProviderID: "a1", Season: 1, Episode: 1, Name: "Pilot", Airdate: "2020-01-01"},
+				{ProviderID: "a2", Season: 0, Episode: 1, Name: "Holiday Special", Airdate: "2020-12-25"}},
+			"b": {{ProviderID: "b1", Season: 1, Episode: 1, Name: "Pilot", Airdate: "2020-01-01"},
+				{ProviderID: "b2", Season: 0, Episode: 4, Name: "Holiday Special", Airdate: "2020-12-27"}},
+		}},
+	}
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c struct{ Input reconcile.Input }
+		if err := json.Unmarshal(raw, &c); err != nil {
+			t.Fatal(err)
+		}
+		cases[filepath.Base(file)] = c.Input
+	}
+
+	var rescues, specialsOnly int
+	for _, name := range slices.Sorted(maps.Keys(cases)) {
+		in := cases[name]
+		t.Run(name, func(t *testing.T) {
+			want := map[string]bool{}
+			for _, g := range reconcile.Reconcile(in).Conflicts {
+				allSpecials := true
+				for _, m := range g.Members {
+					allSpecials = allSpecials && m.Episode.Season == 0
+					if g.Real && m.Provider == in.Preferred {
+						want[tv.FormatCode(m.Episode.Season, m.Episode.Episode)] = true
+					}
+				}
+				if allSpecials && !g.Real {
+					specialsOnly++
+				}
+			}
+			for _, g := range reconcile.Reconcile(in).Matches {
+				if g.Stage == 6 {
+					rescues++
+				}
+			}
+
+			var providers fakeProviders
+			for _, name := range in.Providers {
+				s := &provider.Series{ID: name + "-series", Name: "Show", Refs: map[tv.RefKind]string{}}
+				for _, other := range in.Providers {
+					if other != name {
+						s.Refs[tv.RefKind(other)] = other + "-series"
+					}
+				}
+				for _, e := range in.Episodes[name] {
+					s.Episodes = append(s.Episodes, provider.Episode{ID: e.ProviderID, Season: e.Season, Episode: e.Episode,
+						AbsoluteNumber: e.AbsoluteNumber, Name: e.Name, OriginalName: e.OriginalName, Airdate: e.Airdate})
+				}
+				providers = append(providers, &fakeProvider{name: name, series: map[string]*provider.Series{s.ID: s}})
+			}
+			st := newStore(t)
+			ctx := context.Background()
+			lib := New(st, providers, task.NewRegistry(ctx), Options{Separator: "_"})
+			id, err := lib.Add(AddRequest{Provider: in.Preferred, ID: in.Preferred + "-series"}).Value(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eps, err := st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &id, Conflicted: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]bool{}
+			for _, e := range eps {
+				got[e.Code()] = true
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("conflicted %v, want %v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
+			}
+		})
+	}
+	// Otherwise the test would pass without ever seeing the cases it's here for.
+	if rescues == 0 || specialsOnly == 0 {
+		t.Errorf("corpus has %d stage-6 rescues and %d specials-only conflicts; want some of each", rescues, specialsOnly)
 	}
 }

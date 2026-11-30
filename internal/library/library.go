@@ -158,6 +158,7 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 	em.Progress(0, 0, "looking for "+fetched.Name+" on other providers")
 	found, complete := l.resolveMissing(ctx, nil, sources, resolveBySearch)
 	sources = l.inConfiguredOrder(append(sources, found...))
+	checkRefs(sources, req.Provider, true)
 	refresh, res := buildRefresh(req.Provider, sources)
 	if complete && len(sources) > 1 {
 		refresh.Verdict = &tv.Verdict{Ratio: res.Ratio}
@@ -433,6 +434,7 @@ func (l *Library) collect(ctx context.Context, s *tv.Series, want freshness) (tv
 	// guesswork best done while the user is watching, at add time.
 	found, ok := l.resolveMissing(ctx, s, preferredFirst(sources, s.Preferred), resolveByReference)
 	sources, complete = l.inConfiguredOrder(append(sources, found...)), complete && ok
+	checkRefs(sources, s.Preferred, false)
 	refresh, res := buildRefresh(s.Preferred, sources)
 	// A verdict reached without every provider would compare against partial data, and could
 	// clear a warning on the strength of a provider merely being down. With only one provider

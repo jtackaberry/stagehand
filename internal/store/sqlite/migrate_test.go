@@ -23,8 +23,8 @@ func openTestStore(t *testing.T) *Store {
 }
 
 // A runner that has only ever applied 0001 to an empty file has never done the thing it
-// exists for. These exercise the second-and-later path directly, since the embedded set has
-// one migration and adding a fake file to it would ship in the binary.
+// exists for. These exercise the second-and-later path directly with migrations of their own,
+// since a fake file added to the embedded set would ship in the binary.
 func TestApplyMigration(t *testing.T) {
 	t.Parallel()
 	st := openTestStore(t)

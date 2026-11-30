@@ -1,0 +1,40 @@
+{
+  "comment": "The newest episode is titled by TheTVDB and still TBA on TVmaze, at the same code and date. They make one match group, not an unmatched pair, so the stored episode takes TheTVDB's title.",
+  "source": "thetvdb:73762 tvmaze:67 (Grey's Anatomy season 23), captured 2026-11-29",
+  "input": {
+    "preferred": "thetvdb",
+    "providers": ["thetvdb","tvmaze"],
+    "episodes": {
+      "thetvdb": [
+        {"id":"11935229","season":23,"episode":1,"name":"Collide","airdate":"2026-10-15"},
+        {"id":"11991983","season":23,"episode":2,"name":"Slippin' and Slidin","airdate":"2026-10-22"},
+        {"id":"12026576","season":23,"episode":3,"name":"It's All Wrong, but It's All Right","airdate":"2026-10-29"},
+        {"id":"12027899","season":23,"episode":4,"name":"Love on the Brain","airdate":"2026-11-05"},
+        {"id":"12047614","season":23,"episode":5,"name":"Stronger (What Doesn't Kill You)","airdate":"2026-11-12"},
+        {"id":"12051133","season":23,"episode":6,"name":"Till I Collapse","airdate":"2026-11-19"},
+        {"id":"12076636","season":23,"episode":7,"name":"Tow the Line","airdate":"2027-01-07"}
+      ],
+      "tvmaze": [
+        {"id":"3684585","season":23,"episode":1,"name":"Collide","airdate":"2026-10-15"},
+        {"id":"3778657","season":23,"episode":2,"name":"Slippin' and Slidin'","airdate":"2026-10-22"},
+        {"id":"3784751","season":23,"episode":3,"name":"It's All Wrong, but It's All Right","airdate":"2026-10-29"},
+        {"id":"3789615","season":23,"episode":4,"name":"Love on the Brain","airdate":"2026-11-05"},
+        {"id":"3794198","season":23,"episode":5,"name":"Stronger (What Doesn't Kill You)","airdate":"2026-11-12"},
+        {"id":"3798412","season":23,"episode":6,"name":"Till I Collapse","airdate":"2026-11-19"},
+        {"id":"3806179","season":23,"episode":7,"name":"TBA","airdate":"2027-01-07"}
+      ]
+    }
+  },
+  "expect": {
+    "groups": [
+      "MATCH thetvdb:11935229 tvmaze:3684585",
+      "MATCH thetvdb:11991983 tvmaze:3778657",
+      "MATCH thetvdb:12026576 tvmaze:3784751",
+      "MATCH thetvdb:12027899 tvmaze:3789615",
+      "MATCH thetvdb:12047614 tvmaze:3794198",
+      "MATCH thetvdb:12051133 tvmaze:3798412",
+      "MATCH thetvdb:12076636 tvmaze:3806179"
+    ],
+    "ratio": "0.000"
+  }
+}
