@@ -160,7 +160,7 @@ func TestPrepare(t *testing.T) {
 	if req.Series.Runtime != 30 || req.MinSize != 2*30<<20 {
 		t.Errorf("runtime %d, min size %d", req.Series.Runtime, req.MinSize)
 	}
-	if !slices.Equal(req.Episodes[0].Aliases, []string{"s01e01"}) {
+	if !slices.Equal(req.Episodes[0].Aliases, []string{"s01e01", "1x01"}) {
 		t.Errorf("aliases %v", req.Episodes[0].Aliases)
 	}
 }

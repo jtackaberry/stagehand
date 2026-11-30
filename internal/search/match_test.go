@@ -70,6 +70,10 @@ func TestMatchCandidate(t *testing.T) {
 			"The.Office.UK.S01E02.mkv", "", nil, 0, false},
 		{"ampersand", SeriesRef{Name: "Law & Order"}, []EpisodeRef{ep(1, 1, 2, 0, "")},
 			"Law.and.Order.S01E02.mkv", "", []int64{1}, 1, true},
+		{"initialism", SeriesRef{Name: "Marvel's Agents of S.H.I.E.L.D."}, []EpisodeRef{ep(1, 1, 2, 0, "")},
+			"Marvels.Agents.of.SHIELD.S01E02.720p.mkv", "", []int64{1}, 1, true},
+		{"initialism spelled out", SeriesRef{Name: "Marvel's Agents of S.H.I.E.L.D."}, []EpisodeRef{ep(1, 1, 2, 0, "")},
+			"Marvels.Agents.of.S.H.I.E.L.D.S01E02.720p.mkv", "", []int64{1}, 1, true},
 		{"numeric title", SeriesRef{Name: "24"}, []EpisodeRef{ep(1, 1, 2, 0, "")},
 			"24.S01E02.mkv", "", []int64{1}, 1, true},
 
@@ -129,6 +133,20 @@ func TestMatchCandidate(t *testing.T) {
 	}
 }
 
+func TestTitleTokens(t *testing.T) {
+	for title, want := range map[string][]string{
+		"Marvel's Agents of S.H.I.E.L.D.": {"marvels", "agents", "of", "shield"},
+		"S.W.A.T. (2017)":                 {"swat"},
+		"The A Team":                      {"team"},
+		"Plan B C Rules":                  {"plan", "b", "c", "rules"},
+		"Grey's Anatomy":                  {"greys", "anatomy"},
+	} {
+		if got := TitleTokens(title); !slices.Equal(got, want) {
+			t.Errorf("TitleTokens(%q) = %q, want %q", title, got, want)
+		}
+	}
+}
+
 func TestAliases(t *testing.T) {
 	e := EpisodeRef{Season: 1, Episode: 2, Absolute: 5, Airdate: "2020-01-02"}
 	tests := []struct {
@@ -136,9 +154,9 @@ func TestAliases(t *testing.T) {
 		series SeriesRef
 		want   []string
 	}{
-		{"epcode", SeriesRef{Identifier: tv.IdentifierEpcode}, []string{"s01e02"}},
+		{"epcode", SeriesRef{Identifier: tv.IdentifierEpcode}, []string{"s01e02", "1x02"}},
 		{"date", SeriesRef{Identifier: tv.IdentifierDate, Absolute: true}, []string{"2020.01.02"}},
-		{"absolute", SeriesRef{Identifier: tv.IdentifierEpcode, Absolute: true}, []string{"s01e02", "05"}},
+		{"absolute", SeriesRef{Identifier: tv.IdentifierEpcode, Absolute: true}, []string{"s01e02", "1x02", "05"}},
 	}
 	for _, tt := range tests {
 		if got := Aliases(tt.series, e); !slices.Equal(got, tt.want) {

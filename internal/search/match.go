@@ -147,7 +147,35 @@ func tokenize(s string) []token {
 		}
 	}
 	flush()
-	return toks
+	return joinInitialisms(toks)
+}
+
+// joinInitialisms merges runs of single letters joined by punctuation into one token, so
+// "S.H.I.E.L.D." reads as "shield", the way most releases spell it. Spaced letters ("A B")
+// are left alone, since those are more likely separate words.
+func joinInitialisms(toks []token) []token {
+	single := func(t token) bool {
+		r := []rune(t.text)
+		return len(r) == 1 && unicode.IsLetter(r[0])
+	}
+	out := toks[:0]
+	for i := 0; i < len(toks); i++ {
+		j := i + 1
+		for single(toks[i]) && j < len(toks) && single(toks[j]) && !unicode.IsSpace(toks[j].sep) && !toks[j].spaced {
+			j++
+		}
+		if j-i < 2 {
+			out = append(out, toks[i])
+			continue
+		}
+		var b strings.Builder
+		for _, t := range toks[i:j] {
+			b.WriteString(t.text)
+		}
+		out = append(out, token{text: b.String(), sep: toks[i].sep, spaced: toks[i].spaced})
+		i = j - 1
+	}
+	return out
 }
 
 var (

@@ -67,8 +67,15 @@ func NewEasynews(client *http.Client, cfg config.EasynewsSearcher) (*Easynews, e
 // Name implements Searcher.
 func (e *Easynews) Name() string { return EasynewsName }
 
-// Search implements Searcher with one query per alias of each episode; see Aliases for why
-// not fewer.
+// Search implements Searcher with one query per episode, its aliases joined as alternatives.
+//
+// Easynews returns one page of at most 500 results and silently drops the rest, and its
+// alternation is loose: each alternative matches results mentioning any piece of it. Batching
+// several episodes into one query fills the page with other episodes, and whatever real result
+// falls past the cut is lost where no filtering can recover it. One episode per query stays
+// well under the cap in practice. When it doesn't, the episode is asked again one quoted alias
+// at a time, which comes back tighter, and only a single alias overflowing on its own is
+// reported.
 //
 // Any failed query fails the whole search. Results from the queries that worked would be
 // incomplete in a way the caller couldn't see, and an episode whose query failed would look
@@ -82,19 +89,38 @@ func (e *Easynews) Search(ctx context.Context, req Request) ([]tv.Candidate, err
 		if aliases == nil {
 			aliases = Aliases(req.Series, ep)
 		}
+		if len(aliases) == 0 {
+			continue
+		}
 		floor := episodeFloor(ep, req.NotBefore)
-		for _, alias := range aliases {
-			found, err := e.query(ctx, keywords, alias, floor, req.MinSize)
-			if err != nil {
-				return nil, err
-			}
-			for _, c := range found {
-				// The same file turns up for each alias that names it, and for each episode of a
-				// multi-episode file.
-				if !seen[c.DedupKey] {
-					seen[c.DedupKey] = true
-					out = append(out, c)
+		found, full, err := e.query(ctx, keywords, aliases, floor, req.MinSize)
+		if err != nil {
+			return nil, err
+		}
+		if full && len(aliases) > 1 {
+			log.Debug("easynews page full, asking one alias at a time", "keywords", keywords, "aliases", aliases)
+			found = nil
+			for _, alias := range aliases {
+				more, full, err := e.query(ctx, keywords, []string{alias}, floor, req.MinSize)
+				if err != nil {
+					return nil, err
 				}
+				if full {
+					log.Warn("easynews returned a full page, so some results were probably cut off",
+						"keywords", keywords, "subject", alias)
+				}
+				found = append(found, more...)
+			}
+		} else if full {
+			log.Warn("easynews returned a full page, so some results were probably cut off",
+				"keywords", keywords, "subject", aliases[0])
+		}
+		for _, c := range found {
+			// The same file turns up for each alias that names it, and for each episode of a
+			// multi-episode file.
+			if !seen[c.DedupKey] {
+				seen[c.DedupKey] = true
+				out = append(out, c)
 			}
 		}
 	}
@@ -110,7 +136,8 @@ func episodeFloor(ep EpisodeRef, fallback time.Time) time.Time {
 	return fallback
 }
 
-func (e *Easynews) query(ctx context.Context, keywords, alias string, floor time.Time, minSize int64) ([]tv.Candidate, error) {
+// query runs one search for any of the aliases, reporting whether the page came back full.
+func (e *Easynews) query(ctx context.Context, keywords string, aliases []string, floor time.Time, minSize int64) ([]tv.Candidate, bool, error) {
 	date := ""
 	if !floor.IsZero() {
 		date = floor.Format(time.DateOnly)
@@ -119,11 +146,16 @@ func (e *Easynews) query(ctx context.Context, keywords, alias string, floor time
 	if minSize > 0 {
 		size = strconv.FormatInt(minSize/mib, 10) + "M"
 	}
-	// Quoted, the alias is matched as a phrase. Unquoted, it's split into pieces that each
+	// Quoted, an alias is matched as a phrase. Unquoted, it's split into pieces that each
 	// match anywhere, so "s01e02" finds "(01/92)" in a post subject.
+	quoted := make([]string, len(aliases))
+	for i, a := range aliases {
+		quoted[i] = `"` + a + `"`
+	}
+	subject := strings.Join(quoted, "|")
 	target := strings.NewReplacer(
 		"{keywords}", url.QueryEscape(keywords),
-		"{subject}", url.QueryEscape(`"`+alias+`"`),
+		"{subject}", url.QueryEscape(subject),
 		"{date}", url.QueryEscape(date),
 		"{size}", url.QueryEscape(size),
 		"{res}", "",
@@ -131,7 +163,7 @@ func (e *Easynews) query(ctx context.Context, keywords, alias string, floor time
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return nil, fmt.Errorf("search: easynews: %w", err)
+		return nil, false, fmt.Errorf("search: easynews: %w", err)
 	}
 	// A header rather than credentials in the URL, which would end up in logs and the
 	// development cache's keys.
@@ -140,30 +172,26 @@ func (e *Easynews) query(ctx context.Context, keywords, alias string, floor time
 	started := time.Now()
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("search: easynews: %w", err)
+		return nil, false, fmt.Errorf("search: easynews: %w", err)
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return nil, fmt.Errorf("%w by easynews (HTTP %d): check searchers.easynews.username and searchers.easynews.password",
+		return nil, false, fmt.Errorf("%w by easynews (HTTP %d): check searchers.easynews.username and searchers.easynews.password",
 			ErrAuth, resp.StatusCode)
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
-		return nil, fmt.Errorf("search: easynews: HTTP %d", resp.StatusCode)
+		return nil, false, fmt.Errorf("search: easynews: HTTP %d", resp.StatusCode)
 	}
 
 	// 500 items is about 1.5 MB. The cap only guards against something that isn't Easynews,
 	// like a captive portal, streaming forever.
 	found, total, err := parseEasynews(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		return nil, fmt.Errorf("search: easynews: %w", err)
+		return nil, false, fmt.Errorf("search: easynews: %w", err)
 	}
-	log.Debug("easynews query", "keywords", keywords, "subject", alias, "since", date, "min_size", size,
+	log.Debug("easynews query", "keywords", keywords, "subject", subject, "since", date, "min_size", size,
 		"results", total, "elapsed", time.Since(started).Round(time.Millisecond))
-	if total >= easynewsPageSize {
-		log.Warn("easynews returned a full page, so some results were probably cut off",
-			"keywords", keywords, "subject", alias, "results", total)
-	}
-	return found, nil
+	return found, total >= easynewsPageSize, nil
 }
 
 type easynewsRSS struct {

@@ -3,6 +3,8 @@ package search
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -70,9 +72,9 @@ func TestEasynewsSearch(t *testing.T) {
 	}
 
 	if len(*seen) != 2 {
-		t.Fatalf("made %d queries, want one per alias", len(*seen))
+		t.Fatalf("made %d queries, want one per episode", len(*seen))
 	}
-	for i, want := range []struct{ sbj, d1 string }{{`"s01e02"`, "2010-01-11"}, {`"s01e03"`, "2009-06-01"}} {
+	for i, want := range []struct{ sbj, d1 string }{{`"s01e02"|"1x02"`, "2010-01-11"}, {`"s01e03"|"1x03"`, "2009-06-01"}} {
 		r := (*seen)[i]
 		q := r.URL.Query()
 		if user, pass, ok := r.BasicAuth(); !ok || user != "user" || pass != "secret" {
@@ -105,6 +107,44 @@ func TestEasynewsSearch(t *testing.T) {
 	}
 	if c := byName["archer.2009.s14e03.multi.1080p.web.x264-ukdtv.mkv"]; c.Size != mbytes(1012.5) {
 		t.Errorf("size with a thousands separator: %d", c.Size)
+	}
+}
+
+// A full page for an episode's alternation is asked again one alias at a time, and only those
+// answers are kept, since the full page was cut off somewhere unknown.
+func TestEasynewsSplitsFullPage(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/easynews.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var full strings.Builder
+	full.WriteString(`<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel>`)
+	for i := range easynewsPageSize {
+		fmt.Fprintf(&full, `<item><title>x</title><enclosure url="https://example.com/dl/%032x.mkv/Other.S09E09.mkv" length="1 GB"/></item>`, i)
+	}
+	full.WriteString(`</channel></rss>`)
+	var subjects []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sbj := r.URL.Query().Get("sbj")
+		subjects = append(subjects, sbj)
+		if strings.Contains(sbj, "|") {
+			io.WriteString(w, full.String())
+			return
+		}
+		w.Write(fixture)
+	}))
+	defer srv.Close()
+
+	req := Request{Series: SeriesRef{Name: "Archer"}, Episodes: []EpisodeRef{{ID: 1, Season: 1, Episode: 2}}}
+	cands, err := newTestEasynews(t, srv).Search(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(subjects, []string{`"s01e02"|"1x02"`, `"s01e02"`, `"1x02"`}) {
+		t.Errorf("queries %q", subjects)
+	}
+	if len(cands) != 9 {
+		t.Errorf("got %d candidates, want the fixture's 9 and none of the full page", len(cands))
 	}
 }
 
