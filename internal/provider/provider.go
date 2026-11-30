@@ -115,6 +115,21 @@ type Episode struct {
 	AirsAt *time.Time `json:"airs_at,omitempty"`
 }
 
+// searchVariants lists the forms of a query to try, in order, stopping at the first that finds
+// anything.
+//
+// A query often arrives filename-shaped, where hyphens and underscores stand in for spaces, so
+// a version with them replaced is worth trying. But only second: some titles contain a real
+// hyphen, and at least TVmaze finds nothing for "Stargate SG 1" when asked for it in place of
+// "Stargate SG-1".
+func searchVariants(query string) []string {
+	cleaned := strings.NewReplacer("-", " ", "_", " ").Replace(query)
+	if cleaned == query {
+		return []string{query}
+	}
+	return []string{query, cleaned}
+}
+
 // ParseQualifiedID splits "thetvdb:121361" into its parts.
 //
 // The qualified form exists at the command line and in log messages. Everywhere else an id is

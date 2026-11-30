@@ -186,11 +186,14 @@ func (t *TVmaze) fetch(ctx context.Context, path string, out any, fresh bool) er
 
 // Search finds series by name.
 func (t *TVmaze) Search(ctx context.Context, query string) ([]SeriesSummary, error) {
-	cleaned := strings.NewReplacer("-", " ", "_", " ").Replace(query)
-
 	var hits []tvmazeSearchHit
-	if err := t.get(ctx, "/search/shows?q="+url.QueryEscape(cleaned), &hits); err != nil {
-		return nil, err
+	for _, q := range searchVariants(query) {
+		if err := t.get(ctx, "/search/shows?q="+url.QueryEscape(q), &hits); err != nil {
+			return nil, err
+		}
+		if len(hits) > 0 {
+			break
+		}
 	}
 
 	log.Debug("tvmaze search", "query", query, "results", len(hits))

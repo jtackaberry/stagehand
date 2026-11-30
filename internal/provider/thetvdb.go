@@ -331,14 +331,15 @@ func (t *TheTVDB) request(ctx context.Context, path, token string, fresh bool) (
 
 // Search finds series by name.
 func (t *TheTVDB) Search(ctx context.Context, query string) ([]SeriesSummary, error) {
-	// Hyphens and underscores become spaces because a query often arrives from something
-	// filename-shaped, where they stand in for spaces.
-	cleaned := strings.NewReplacer("-", " ", "_", " ").Replace(query)
-
 	var results []tvdbSearchResult
-	path := "/search?query=" + url.QueryEscape(cleaned) + "&type=series"
-	if _, err := t.get(ctx, path, &results); err != nil {
-		return nil, err
+	for _, q := range searchVariants(query) {
+		path := "/search?query=" + url.QueryEscape(q) + "&type=series"
+		if _, err := t.get(ctx, path, &results); err != nil {
+			return nil, err
+		}
+		if len(results) > 0 {
+			break
+		}
 	}
 
 	log.Debug("thetvdb search", "query", query, "results", len(results))

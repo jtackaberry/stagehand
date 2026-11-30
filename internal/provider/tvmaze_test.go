@@ -371,3 +371,26 @@ func TestEpisodesWithNoNumberAreSkipped(t *testing.T) {
 		t.Error("a real episode number was lost")
 	}
 }
+
+// The case that was broken: TVmaze finds nothing for "Stargate SG 1", so the hyphen must
+// survive into the first query.
+func TestTVmazeSearchKeepsARealHyphen(t *testing.T) {
+	fake := newFakeTVmaze(t)
+	var seen []string
+	fake.paths["/search/shows"] = func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		seen = append(seen, q)
+		if q == "Stargate SG-1" {
+			fmt.Fprint(w, `[{"show": {"id": 204, "name": "Stargate SG·1"}}]`)
+			return
+		}
+		fmt.Fprint(w, `[]`)
+	}
+	results, err := fake.provider().Search(context.Background(), "Stargate SG-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || len(seen) != 1 {
+		t.Errorf("asked for %v, got %d results; want one query and one result", seen, len(results))
+	}
+}

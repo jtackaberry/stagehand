@@ -105,20 +105,37 @@ func TestSearchResultID(t *testing.T) {
 	}
 }
 
-// A query often arrives filename-shaped, where separators stand in for spaces.
-func TestSearchNormalizesTheQuery(t *testing.T) {
+// A query often arrives filename-shaped, where separators stand in for spaces, but some titles
+// contain a real hyphen. So the query is tried as given first, and with separators replaced
+// only if that finds nothing.
+func TestSearchTriesTheQueryAsGivenFirst(t *testing.T) {
 	fake := newFakeTVDB(t)
-	var seen string
+	var seen []string
 	fake.paths["/search"] = func(w http.ResponseWriter, r *http.Request) {
-		seen = r.URL.Query().Get("query")
-		writeData(w, []any{map[string]any{"tvdb_id": "1", "name": "Example"}})
+		q := r.URL.Query().Get("query")
+		seen = append(seen, q)
+		if q == "game of thrones" || q == "Stargate SG-1" {
+			writeData(w, []any{map[string]any{"tvdb_id": "1", "name": "Example"}})
+			return
+		}
+		writeData(w, []any{})
 	}
 
-	if _, err := fake.provider().Search(context.Background(), "game_of-thrones"); err != nil {
-		t.Fatal(err)
-	}
-	if seen != "game of thrones" {
-		t.Errorf("the API was asked for %q, want %q", seen, "game of thrones")
+	for _, tt := range []struct {
+		query string
+		want  string
+	}{
+		{"game_of-thrones", "[game_of-thrones game of thrones]"},
+		{"Stargate SG-1", "[Stargate SG-1]"},
+	} {
+		seen = nil
+		results, err := fake.provider().Search(context.Background(), tt.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 1 || fmt.Sprint(seen) != tt.want {
+			t.Errorf("%q: asked for %v and got %d results, want %s and one", tt.query, seen, len(results), tt.want)
+		}
 	}
 }
 
