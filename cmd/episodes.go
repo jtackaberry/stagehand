@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -133,10 +134,62 @@ func runEpisodesList(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if episodesFlags.conflicts {
+		return printConflicts(ctx, cmd, stagehand.Store, eps, names)
+	}
 	if rootFlags.json {
 		return printJSON(nonNil(eps))
 	}
 	return printEpisodes(cmd, eps, names)
+}
+
+// printConflicts lists conflicted episodes, each followed by what every provider claimed.
+func printConflicts(ctx context.Context, cmd *cobra.Command, st store.Store, eps []*tv.Episode, names map[int64]string) error {
+	claims := map[int64][]tv.ProviderEpisode{}
+	seen := map[int64]bool{}
+	for _, e := range eps {
+		if seen[e.SeriesID] {
+			continue
+		}
+		seen[e.SeriesID] = true
+		c, err := st.EpisodeClaims(ctx, e.SeriesID)
+		if err != nil {
+			return err
+		}
+		maps.Copy(claims, c)
+	}
+
+	if rootFlags.json {
+		type withClaims struct {
+			*tv.Episode
+			Claims []tv.ProviderEpisode `json:"claims"`
+		}
+		out := make([]withClaims, 0, len(eps))
+		for _, e := range eps {
+			out = append(out, withClaims{e, nonNil(claims[e.ID])})
+		}
+		return printJSON(out)
+	}
+
+	w := tabwriter.NewWriter(stdout(cmd), 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "ID\tCODE\tAIRDATE\tSTATUS\tNAME")
+	for _, e := range eps {
+		name := e.Name
+		if names != nil {
+			name = names[e.SeriesID] + ": " + name
+		}
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", e.ID, e.Code(), orDash(e.Airdate), e.Status, name)
+		if len(claims[e.ID]) == 0 {
+			// Flagged by a refresh before claims were recorded. The next refresh with every
+			// provider fills them in.
+			fmt.Fprintln(w, "\t  (claims not recorded)\t\t\t")
+		}
+		for _, c := range claims[e.ID] {
+			fmt.Fprintf(w, "\t  %s\t%s\t%s:%s\t%s\n", tv.FormatCode(c.Season, c.Episode), orDash(c.Airdate),
+				c.Provider, c.ProviderID, c.Name)
+		}
+	}
+	return w.Flush()
 }
 
 // printEpisodes writes an episode table. With names, it adds a column for the series.

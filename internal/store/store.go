@@ -152,6 +152,9 @@ type Store interface {
 	// UpdateSubscription replaces a series' subscription settings, leaving its content alone.
 	UpdateSubscription(ctx context.Context, seriesID int64, sub tv.Subscription) error
 
+	// AckConflicts sets or withdraws the user's acknowledgement of a series' conflicts.
+	AckConflicts(ctx context.Context, seriesID int64, acked bool) error
+
 	// RemoveSeries deletes a series and everything belonging to it. Files on disk are not
 	// the store's business.
 	RemoveSeries(ctx context.Context, seriesID int64) error
@@ -162,6 +165,10 @@ type Store interface {
 
 	Episode(ctx context.Context, episodeID int64) (*tv.Episode, error)
 	ListEpisodes(ctx context.Context, f EpisodeFilter) ([]*tv.Episode, error)
+
+	// EpisodeClaims returns, by episode id, what each provider claimed about the series'
+	// conflicted episodes.
+	EpisodeClaims(ctx context.Context, seriesID int64) (map[int64][]tv.ProviderEpisode, error)
 
 	// SetEpisodeStatus sets the status of several episodes at once. If any id doesn't exist,
 	// none are changed.

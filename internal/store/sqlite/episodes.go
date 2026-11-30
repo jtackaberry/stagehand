@@ -110,6 +110,21 @@ func applyPlan(ctx context.Context, tx *sql.Tx, seriesID int64, plan tv.EpisodeP
 		}
 	}
 
+	if verdict {
+		// The verdict replaces the whole disagreement, so claims go for every episode in the
+		// series, including ones this refresh orphaned.
+		_, err := tx.ExecContext(ctx, `
+			DELETE FROM episode_conflicts WHERE episode_id IN (SELECT id FROM episodes WHERE series_id = ?)`, seriesID)
+		if err != nil {
+			return fmt.Errorf("clearing conflicts of series %d: %w", seriesID, err)
+		}
+		for _, u := range plan.Update {
+			if err := writeClaims(ctx, tx, u.ID, u.Claims); err != nil {
+				return err
+			}
+		}
+	}
+
 	written := map[[2]string]int64{}
 	for _, u := range plan.Update {
 		if err := writeEpisodeProviders(ctx, tx, u.ID, u.Members, participating, written); err != nil {
@@ -133,6 +148,11 @@ func applyPlan(ctx context.Context, tx *sql.Tx, seriesID int64, plan tv.EpisodeP
 		}
 		if err := writeEpisodeProviders(ctx, tx, id, in.Members, participating, written); err != nil {
 			return err
+		}
+		if verdict {
+			if err := writeClaims(ctx, tx, id, in.Claims); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -195,6 +215,45 @@ func writeEpisodeProviders(ctx context.Context, tx *sql.Tx, episodeID int64, mem
 		written[[2]string{m.Provider, m.ProviderID}] = episodeID
 	}
 	return nil
+}
+
+func writeClaims(ctx context.Context, tx *sql.Tx, episodeID int64, claims []tv.ProviderEpisode) error {
+	for _, c := range claims {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO episode_conflicts (episode_id, provider, provider_id, season, episode, name, airdate)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			episodeID, c.Provider, c.ProviderID, c.Season, c.Episode, nullString(c.Name), nullString(c.Airdate))
+		if err != nil {
+			return fmt.Errorf("recording conflict claim %s:%s for episode %d: %w", c.Provider, c.ProviderID, episodeID, err)
+		}
+	}
+	return nil
+}
+
+// EpisodeClaims returns what each provider claimed about the series' conflicted episodes, by
+// episode id, each episode's claims in provider then code order.
+func (s *Store) EpisodeClaims(ctx context.Context, seriesID int64) (map[int64][]tv.ProviderEpisode, error) {
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT c.episode_id, c.provider, c.provider_id, c.season, c.episode, c.name, c.airdate
+		FROM episode_conflicts c JOIN episodes e ON e.id = c.episode_id
+		WHERE e.series_id = ?
+		ORDER BY c.episode_id, c.provider, c.season, c.episode, c.provider_id`, seriesID)
+	if err != nil {
+		return nil, fmt.Errorf("reading conflicts of series %d: %w", seriesID, err)
+	}
+	defer rows.Close()
+	out := map[int64][]tv.ProviderEpisode{}
+	for rows.Next() {
+		var id int64
+		var c tv.ProviderEpisode
+		var name, airdate sql.NullString
+		if err := rows.Scan(&id, &c.Provider, &c.ProviderID, &c.Season, &c.Episode, &name, &airdate); err != nil {
+			return nil, err
+		}
+		c.Name, c.Airdate = name.String, airdate.String
+		out[id] = append(out[id], c)
+	}
+	return out, rows.Err()
 }
 
 // Episode returns one episode.

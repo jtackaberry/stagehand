@@ -35,6 +35,7 @@ type Store interface {
 	AddSeries(ctx context.Context, sub tv.Subscription, r tv.SeriesRefresh) (int64, error)
 	ApplyRefresh(ctx context.Context, seriesID int64, r tv.SeriesRefresh) (tv.EpisodePlan, error)
 	SwitchPreferred(ctx context.Context, seriesID int64, r tv.SeriesRefresh) (tv.EpisodePlan, error)
+	AckConflicts(ctx context.Context, seriesID int64, acked bool) error
 	ListEpisodes(ctx context.Context, f store.EpisodeFilter) ([]*tv.Episode, error)
 	Series(ctx context.Context, seriesID int64) (*tv.Series, error)
 	SeriesByProviderID(ctx context.Context, provider, providerID string) (*tv.Series, error)
@@ -352,10 +353,23 @@ func (l *Library) switchPreferred(ctx context.Context, em task.Emitter, req Swit
 	return plan, nil
 }
 
-// conflictThreshold is the conflict ratio above which a series' providers disagree enough to
+// ConflictThreshold is the conflict ratio above which a series' providers disagree enough to
 // tell the user about. Below it, the odd disagreement is normal: providers differ on specials
 // and double episodes all the time.
-const conflictThreshold = 0.10
+const ConflictThreshold = 0.10
+
+// WarnsOfConflicts reports whether the user should hear about a series' conflicts: they're
+// above the threshold, the user hasn't acknowledged them, and hasn't turned warnings off.
+func WarnsOfConflicts(s *tv.Series) bool {
+	return s.WarnConflicts && !s.ConflictAcked && s.ConflictRatio > ConflictThreshold
+}
+
+// AckConflicts records that the user has seen a series' conflicts, or withdraws that. A refresh
+// that finds the disagreement subsided withdraws it too, so a conflict that comes back later
+// warns afresh.
+func (l *Library) AckConflicts(ctx context.Context, seriesID int64, acked bool) error {
+	return l.store.AckConflicts(ctx, seriesID, acked)
+}
 
 // refresh refreshes a series, building the refresh again if the preferred provider changed
 // while it was being fetched. Once is enough: losing that race twice in a row takes a user
@@ -391,7 +405,7 @@ func (l *Library) refreshOnce(ctx context.Context, seriesID int64) error {
 		log.Debug("providers compared", "series", s.ID, "name", s.Name, "providers", len(refresh.Sources),
 			"matches", len(res.Matches), "conflicts", len(res.Conflicts), "real", res.RealConflicts,
 			"unmatched", len(res.Unmatched), "ratio", res.Ratio)
-		if res.Ratio > conflictThreshold && s.WarnConflicts && !s.ConflictAcked {
+		if res.Ratio > ConflictThreshold && s.WarnConflicts && !s.ConflictAcked {
 			log.Info("providers disagree about this series' episodes", "series", s.Name,
 				"ratio", fmt.Sprintf("%.2f", res.Ratio), "conflicts", res.RealConflicts)
 		}
@@ -416,7 +430,7 @@ func (l *Library) collect(ctx context.Context, s *tv.Series) (tv.SeriesRefresh, 
 	// there's nothing to compare at all, and that includes a series whose other provider was
 	// disabled: the user turning it off isn't evidence that the disagreement went away.
 	if complete && len(sources) > 1 {
-		refresh.Verdict = &tv.Verdict{Ratio: res.Ratio}
+		refresh.Verdict = &tv.Verdict{Ratio: res.Ratio, ClearAck: res.Ratio <= ConflictThreshold}
 	}
 	return refresh, res, nil
 }
@@ -570,6 +584,12 @@ func buildRefresh(preferred string, sources []source) (tv.SeriesRefresh, reconci
 func reconciledSet(res reconcile.Result, origin map[*reconcile.Episode]tv.ProviderEpisode) tv.ReconciledSet {
 	var set tv.ReconciledSet
 	add := func(g reconcile.Group, conflicted bool) {
+		var claims []tv.ProviderEpisode
+		if conflicted {
+			for _, m := range g.Members {
+				claims = append(claims, origin[m.Episode])
+			}
+		}
 		perProvider := map[string]int{}
 		split := false
 		for _, m := range g.Members {
@@ -577,7 +597,7 @@ func reconciledSet(res reconcile.Result, origin map[*reconcile.Episode]tv.Provid
 			split = split || perProvider[m.Provider] > 1
 		}
 		if !split {
-			eg := tv.EpisodeGroup{Conflicted: conflicted}
+			eg := tv.EpisodeGroup{Conflicted: conflicted, Claims: claims}
 			for _, m := range g.Members {
 				eg.Members = append(eg.Members, origin[m.Episode])
 			}
@@ -585,7 +605,8 @@ func reconciledSet(res reconcile.Result, origin map[*reconcile.Episode]tv.Provid
 			return
 		}
 		for _, m := range g.Members {
-			set.Groups = append(set.Groups, tv.EpisodeGroup{Members: []tv.ProviderEpisode{origin[m.Episode]}, Conflicted: conflicted})
+			set.Groups = append(set.Groups, tv.EpisodeGroup{Members: []tv.ProviderEpisode{origin[m.Episode]},
+				Conflicted: conflicted, Claims: claims})
 		}
 	}
 	for _, g := range res.Matches {

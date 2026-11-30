@@ -52,6 +52,8 @@ type EpisodeUpdate struct {
 	// refresh carries a verdict.
 	Episode Episode
 	Members []ProviderEpisode
+	// Claims is the disagreement behind a conflicted episode, see EpisodeGroup.
+	Claims []ProviderEpisode
 	// PrevSeason and PrevEpisode are the slot the row had before.
 	PrevSeason, PrevEpisode int
 	// WasOrphaned is set when a provider lists the episode again after it had been orphaned.
@@ -69,6 +71,7 @@ func (u *EpisodeUpdate) Renumbered() bool {
 type EpisodeInsert struct {
 	Episode Episode
 	Members []ProviderEpisode
+	Claims  []ProviderEpisode
 }
 
 // PlanEpisodeMerge decides how a reconciled set maps onto the stored episodes of a series, so
@@ -145,7 +148,7 @@ func PlanEpisodeMerge(existing []ExistingEpisode, in ReconciledSet, preferred st
 		content.Conflicted = g.conflicted
 		if len(rows[i]) == 0 {
 			content.Status = g.status
-			plan.Insert = append(plan.Insert, EpisodeInsert{Episode: content, Members: g.members})
+			plan.Insert = append(plan.Insert, EpisodeInsert{Episode: content, Members: g.members, Claims: g.claims})
 			log.Trace("episode inserted", "code", content.Code(), "status", content.Status)
 			continue
 		}
@@ -160,6 +163,7 @@ func PlanEpisodeMerge(existing []ExistingEpisode, in ReconciledSet, preferred st
 			ID:          survivor.ID,
 			Episode:     content,
 			Members:     g.members,
+			Claims:      g.claims,
 			PrevSeason:  survivor.Season,
 			PrevEpisode: survivor.Episode.Episode,
 			WasOrphaned: survivor.Orphaned,
@@ -248,6 +252,7 @@ type planGroup struct {
 	members    []ProviderEpisode
 	status     Status
 	conflicted bool
+	claims     []ProviderEpisode
 }
 
 // planGroups keeps the groups that can be stored: those with a preferred-provider member, one
@@ -267,7 +272,7 @@ func planGroups(in ReconciledSet, preferred string, plan *EpisodePlan) []planGro
 		}
 		p := g.Members[i]
 		s := slot{p.Season, p.Episode}
-		bySlot[s] = append(bySlot[s], planGroup{pref: p, members: g.Members, status: g.Status, conflicted: g.Conflicted})
+		bySlot[s] = append(bySlot[s], planGroup{pref: p, members: g.Members, status: g.Status, conflicted: g.Conflicted, claims: g.Claims})
 	}
 
 	slots := make([]slot, 0, len(bySlot))

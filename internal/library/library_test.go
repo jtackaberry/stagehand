@@ -297,8 +297,8 @@ func TestRefreshReconcilesProviders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// conflicts renders the series as ratio plus each episode's code, flagged with * when
-	// conflicted, and its overview.
+	// conflicts renders the series as ratio, "acked" when acknowledged, and each episode's
+	// code, flagged with * when conflicted, any claims recorded, and its overview.
 	conflicts := func() string {
 		t.Helper()
 		s, err := st.Series(ctx, id)
@@ -309,11 +309,21 @@ func TestRefreshReconcilesProviders(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		claims, err := st.EpisodeClaims(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
 		out := fmt.Sprintf("%.2f", s.ConflictRatio)
+		if s.ConflictAcked {
+			out += " acked"
+		}
 		for _, e := range eps {
 			flag := ""
 			if e.Conflicted {
 				flag = "*"
+			}
+			for _, c := range claims[e.ID] {
+				flag += fmt.Sprintf("[%s:%s]", c.ProviderID, tv.FormatCode(c.Season, c.Episode))
 			}
 			out += fmt.Sprintf(" %s%s:%q", e.Code(), flag, e.Overview)
 		}
@@ -327,21 +337,32 @@ func TestRefreshReconcilesProviders(t *testing.T) {
 	}
 
 	// Adding already found the series on b, by a's reference, and compared the two.
-	disagree := `0.33 s01e01:"From b." s01e02*:"" s01e03:""`
+	// The claims include b's side, which has no slot of its own under a's numbering.
+	disagree := `0.33 s01e01:"From b." s01e02*[a2:s01e02][b2:s02e01]:"" s01e03:""`
 	if got := conflicts(); got != disagree {
 		t.Errorf("providers disagreeing: %s, want %s", got, disagree)
 	}
 
 	// With b down, the comparison can't be made, so the verdict stands. Content is merged
-	// from whoever took part, so b's overview is gone until b is back.
+	// from whoever took part, so b's overview is gone until b is back. The user's
+	// acknowledgement stands too.
+	if err := lib.AckConflicts(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
 	b.err = errors.New("b is down")
 	refresh()
-	if got, want := conflicts(), `0.33 s01e01:"" s01e02*:"" s01e03:""`; got != want {
+	if got, want := conflicts(), `0.33 acked s01e01:"" s01e02*[a2:s01e02][b2:s02e01]:"" s01e03:""`; got != want {
 		t.Errorf("secondary provider down: %s, want %s", got, want)
 	}
 
-	// Once b agrees, the flag and the ratio clear.
+	// b back and still disagreeing is the same conflict, so it stays acknowledged.
 	b.err = nil
+	refresh()
+	if got, want := conflicts(), "0.33 acked "+disagree[5:]; got != want {
+		t.Errorf("still disagreeing: %s, want %s", got, want)
+	}
+
+	// Once b agrees, the flag, the claims, the ratio and the acknowledgement all clear.
 	b.series["x"].Episodes[1].Season, b.series["x"].Episodes[1].Episode = 1, 2
 	refresh()
 	if got, want := conflicts(), `0.00 s01e01:"From b." s01e02:"" s01e03:""`; got != want {

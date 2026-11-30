@@ -89,10 +89,20 @@ var (
 		RunE: runSeriesRefresh,
 	}
 
+	seriesAckCmd = &cobra.Command{
+		Use:   "ack <series>",
+		Short: "Acknowledge that a series' providers disagree",
+		Long: "Stops a series' conflicts being flagged. The acknowledgement lapses by itself once a " +
+			"refresh finds the providers agreeing again, so a conflict that comes back later is " +
+			"flagged afresh. --undo withdraws it now.",
+		Args: cobra.ExactArgs(1),
+		RunE: runSeriesAck,
+	}
+
 	seriesFlags struct {
 		quality, path, identifier, searchString, language, catalogue string
 		provider                                                     string
-		flat, paused, episodes, all, yes                             bool
+		flat, paused, episodes, all, yes, undo                       bool
 	}
 )
 
@@ -113,7 +123,10 @@ func init() {
 	seriesShowCmd.Flags().BoolVar(&seriesFlags.episodes, "episodes", false, `also list the episodes`)
 	seriesRefreshCmd.Flags().BoolVar(&seriesFlags.all, "all", false, `refresh every series`)
 
-	seriesCmd.AddCommand(seriesAddCmd, seriesListCmd, seriesShowCmd, seriesSetCmd, seriesRmCmd, seriesRefreshCmd)
+	seriesAckCmd.Flags().BoolVar(&seriesFlags.undo, "undo", false, `withdraw the acknowledgement`)
+
+	seriesCmd.AddCommand(seriesAddCmd, seriesListCmd, seriesShowCmd, seriesSetCmd, seriesRmCmd, seriesRefreshCmd,
+		seriesAckCmd)
 	rootCmd.AddCommand(seriesCmd)
 }
 
@@ -215,6 +228,9 @@ func seriesFlagsText(s *tv.Series) string {
 	if s.Identifier == tv.IdentifierDate {
 		flags = append(flags, "by-date")
 	}
+	if library.WarnsOfConflicts(s) {
+		flags = append(flags, "conflicts")
+	}
 	return strings.Join(flags, ",")
 }
 
@@ -283,6 +299,14 @@ func printSeries(cmd *cobra.Command, s *tv.Series) {
 	row("flat", s.Flat)
 	row("paused", s.Paused)
 	row("warn_conflicts", s.WarnConflicts)
+	conflicts := fmt.Sprintf("%.3f", s.ConflictRatio)
+	switch {
+	case s.ConflictAcked:
+		conflicts += " (acknowledged)"
+	case library.WarnsOfConflicts(s):
+		conflicts += fmt.Sprintf(" (above %.2f: see episodes list --conflicts)", library.ConflictThreshold)
+	}
+	row("conflict_ratio", conflicts)
 	row("added", s.AddedAt.Local().Format("2006-01-02 15:04"))
 	if s.RefreshedAt != nil {
 		row("refreshed", s.RefreshedAt.Local().Format("2006-01-02 15:04"))
@@ -363,6 +387,31 @@ func setSubscriptionField(sub *tv.Subscription, key, value string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", key, err)
 	}
+	return nil
+}
+
+func runSeriesAck(cmd *cobra.Command, args []string) error {
+	ctx := context.Background()
+	stagehand, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer stagehand.Close()
+
+	s, err := resolveSeries(ctx, stagehand.Store, args[0])
+	if err != nil {
+		return err
+	}
+	if err := stagehand.Store.AckConflicts(ctx, s.ID, !seriesFlags.undo); err != nil {
+		return err
+	}
+	if s, err = stagehand.Store.Series(ctx, s.ID); err != nil {
+		return err
+	}
+	if rootFlags.json {
+		return printJSON(s)
+	}
+	printSeries(cmd, s)
 	return nil
 }
 

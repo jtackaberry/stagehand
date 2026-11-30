@@ -157,8 +157,11 @@ func applyRefresh(ctx context.Context, tx *sql.Tx, seriesID int64, preferred str
 	}
 
 	if r.Verdict != nil {
-		// The acknowledgement is deliberately untouched: it's the user's, not the provider's.
-		if _, err := tx.ExecContext(ctx, `UPDATE series SET conflict_ratio = ? WHERE id = ?`, r.Verdict.Ratio, seriesID); err != nil {
+		// The acknowledgement is the user's, so it's only withdrawn when the verdict says to.
+		_, err := tx.ExecContext(ctx, `
+			UPDATE series SET conflict_ratio = ?, conflict_acked = CASE WHEN ? THEN 0 ELSE conflict_acked END
+			WHERE id = ?`, r.Verdict.Ratio, r.Verdict.ClearAck, seriesID)
+		if err != nil {
 			return tv.EpisodePlan{}, fmt.Errorf("updating conflict ratio of series %d: %w", seriesID, err)
 		}
 	}
@@ -271,6 +274,15 @@ func updateSubscription(ctx context.Context, tx *sql.Tx, seriesID int64, sub tv.
 		sub.WarnConflicts, seriesID)
 	if err != nil {
 		return fmt.Errorf("updating series %d: %w", seriesID, err)
+	}
+	return requireRow(res, "series", seriesID)
+}
+
+// AckConflicts sets or withdraws the user's acknowledgement of a series' conflicts.
+func (s *Store) AckConflicts(ctx context.Context, seriesID int64, acked bool) error {
+	res, err := s.writer.ExecContext(ctx, `UPDATE series SET conflict_acked = ? WHERE id = ?`, acked, seriesID)
+	if err != nil {
+		return fmt.Errorf("acknowledging conflicts of series %d: %w", seriesID, err)
 	}
 	return requireRow(res, "series", seriesID)
 }

@@ -38,6 +38,9 @@ type SeriesRefresh struct {
 type Verdict struct {
 	// Ratio is the share of comparable episodes the providers genuinely disagree about.
 	Ratio float64
+	// ClearAck withdraws the user's acknowledgement of the series' conflicts. Set when the
+	// disagreement has subsided, so that if it returns it's a new conflict worth warning about.
+	ClearAck bool
 }
 
 // SeriesSource is one provider's view of a series.
@@ -71,6 +74,10 @@ type EpisodeGroup struct {
 	// Conflicted marks an episode the providers genuinely disagree about. It's only written
 	// when the refresh carries a Verdict.
 	Conflicted bool
+	// Claims is the whole disagreement behind a conflicted episode: every provider's episodes
+	// in it, including ones that weren't stored because they had no slot. Written, like
+	// Conflicted, only with a Verdict.
+	Claims []ProviderEpisode
 }
 
 // ProviderEpisode is one provider's description of one episode.
