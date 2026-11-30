@@ -450,25 +450,26 @@ func languageOf(toks []token, language string) (string, int) {
 	if language != "" && !strings.EqualFold(language, "en") && !strings.EqualFold(language, "eng") {
 		return "", 2
 	}
-	dub, kept := "", ""
+	dub, kept, english := "", "", ""
 	for i, t := range toks {
 		// "DL" is dual-language only after a language ("German.DL"). Elsewhere it's the tail of
 		// WEB-DL.
 		dualDL := t.text == "dl" && i > 0 && slices.Contains(dubTags, toks[i-1].text)
 		switch {
-		case dualDL, slices.Contains(keepsOriginal, t.text), slices.Contains(englishTags, t.text):
-			if kept == "" {
-				kept = t.text
-			}
+		case dualDL, slices.Contains(keepsOriginal, t.text):
+			kept = cmp.Or(kept, t.text)
+		case slices.Contains(englishTags, t.text):
+			english = cmp.Or(english, t.text)
 		case slices.Contains(dubTags, t.text):
-			if dub == "" {
-				dub = t.text
-			}
+			dub = cmp.Or(dub, t.text)
 		}
 	}
+	// English on its own is just the release saying what it is.
 	switch {
 	case kept != "":
 		return kept, 1
+	case dub != "" && english != "":
+		return dub + "+" + english, 1
 	case dub != "":
 		return dub, 0
 	}

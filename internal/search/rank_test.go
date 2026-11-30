@@ -66,6 +66,7 @@ func TestScoreFields(t *testing.T) {
 		{"multi", "Show.S01E01.MULTi.1080p.x264.mkv", sized(25), hour, func(s Score) bool { return s.Language == 1 }},
 		{"subtitled", "Show.S01E01.subfrench.1080p.x264.mkv", sized(25), hour, func(s Score) bool { return s.Language == 1 }},
 		{"dub with english", "Show.S01E01.Ita.Eng.720p.x264.mkv", sized(12), hour, func(s Score) bool { return s.Language == 1 }},
+		{"english alone", "Show (2009) S01E01 (1080p WEB-DL H265 DDP 5.1 English - HONE).mkv", sized(25), hour, func(s Score) bool { return s.Language == 2 }},
 		{"other subscription language", "Show.S01E01.GERMAN.1080p.x264.mkv", sized(25), SeriesRef{Runtime: 60, Quality: tv.QualityHD, Language: "de"}, func(s Score) bool { return s.Language == 2 }},
 		{"underscore delimited", "Show_S01E01_1080p_x264_AAC.mkv", sized(25), hour, func(s Score) bool { return s.AV == 2 }},
 
