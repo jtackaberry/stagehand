@@ -118,12 +118,11 @@ func openProviders(ctx context.Context) (*app.App, *provider.Registry, error) {
 	return stagehand, registry, nil
 }
 
-// newProviderRegistry builds the enabled providers and the HTTP client they share.
-func newProviderRegistry(cfg config.Root) (*provider.Registry, error) {
-	opts := httpx.Options{
-		UserAgent:   userAgent(),
-		BindAddress: cfg.Misc.BindAddress,
-	}
+// httpOptions is the client configuration every outbound client shares: user agent, proxy, and
+// the development response cache. Bind address and retries differ by purpose, so callers set
+// those.
+func httpOptions(cfg config.Root) httpx.Options {
+	opts := httpx.Options{UserAgent: userAgent()}
 	if cfg.Misc.Proxy.Use && cfg.Misc.Proxy.Host != "" {
 		proxy := &url.URL{Scheme: "http", Host: cfg.Misc.Proxy.Host}
 		if cfg.Misc.Proxy.Port != "" {
@@ -137,7 +136,13 @@ func newProviderRegistry(cfg config.Root) (*provider.Registry, error) {
 	if rootFlags.httpCache {
 		opts.CacheDir = httpx.DefaultCacheDir()
 	}
+	return opts
+}
 
+// newProviderRegistry builds the enabled providers and the HTTP client they share.
+func newProviderRegistry(cfg config.Root) (*provider.Registry, error) {
+	opts := httpOptions(cfg)
+	opts.BindAddress = cfg.Misc.BindAddress
 	client, err := httpx.New(opts)
 	if err != nil {
 		return nil, err

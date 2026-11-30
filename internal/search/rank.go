@@ -226,7 +226,8 @@ type Matched struct {
 // Scored is a candidate for one episode, ranked.
 type Scored struct {
 	tv.Candidate
-	Detail Score
+	// Detail is the score unpacked. ScoreDetail carries the same as JSON, so it isn't repeated.
+	Detail Score `json:"-"`
 }
 
 // Rank scores each candidate and returns them per episode, best first.

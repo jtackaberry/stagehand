@@ -6,6 +6,8 @@ package search
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"go.urandom.ca/stagehand/internal/tv"
@@ -70,7 +72,7 @@ type EpisodeRef struct {
 }
 
 // LastEpisodes returns the highest episode number in each season.
-func LastEpisodes(eps []tv.Episode) map[int]int {
+func LastEpisodes(eps []*tv.Episode) map[int]int {
 	last := make(map[int]int)
 	for _, e := range eps {
 		last[e.Season] = max(last[e.Season], e.Episode)
@@ -79,16 +81,16 @@ func LastEpisodes(eps []tv.Episode) map[int]int {
 }
 
 // UsesAbsolute reports whether a series' episodes should be searched and matched by absolute
-// number. A bare number in a release name is a weak signal, so it's only used where releases
-// are numbered that way at all: not for daily shows, and not when no episode has one.
-func UsesAbsolute(identifier tv.Identifier, eps []tv.Episode) bool {
+// number. A bare number in a release name is a weak signal, and a query for one ("02") is
+// noisy enough to fill a results page, so it's only used where releases are numbered that way:
+// anime, and only when its episodes have absolute numbers at all. Providers publish absolute
+// numbers for plenty of shows nobody releases that way, so having them isn't enough.
+func UsesAbsolute(identifier tv.Identifier, genres []string, eps []*tv.Episode) bool {
 	if identifier == tv.IdentifierDate {
 		return false
 	}
-	for _, e := range eps {
-		if e.AbsoluteNumber > 0 {
-			return true
-		}
+	if !slices.ContainsFunc(genres, func(g string) bool { return strings.EqualFold(g, "anime") }) {
+		return false
 	}
-	return false
+	return slices.ContainsFunc(eps, func(e *tv.Episode) bool { return e.AbsoluteNumber > 0 })
 }

@@ -164,3 +164,25 @@ func TestPrepare(t *testing.T) {
 		t.Errorf("aliases %v", req.Episodes[0].Aliases)
 	}
 }
+
+func TestUsesAbsolute(t *testing.T) {
+	numbered := []*tv.Episode{{Season: 1, Episode: 1, AbsoluteNumber: 1}}
+	plain := []*tv.Episode{{Season: 1, Episode: 1}}
+	tests := []struct {
+		name   string
+		id     tv.Identifier
+		genres []string
+		eps    []*tv.Episode
+		want   bool
+	}{
+		{"anime with absolute numbers", tv.IdentifierEpcode, []string{"Action", "Anime"}, numbered, true},
+		{"cartoon with absolute numbers", tv.IdentifierEpcode, []string{"animation", "comedy"}, numbered, false},
+		{"anime without them", tv.IdentifierEpcode, []string{"anime"}, plain, false},
+		{"daily anime", tv.IdentifierDate, []string{"anime"}, numbered, false},
+	}
+	for _, tt := range tests {
+		if got := UsesAbsolute(tt.id, tt.genres, tt.eps); got != tt.want {
+			t.Errorf("%s: got %v", tt.name, got)
+		}
+	}
+}
