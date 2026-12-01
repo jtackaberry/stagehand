@@ -2,6 +2,7 @@ package tv
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -81,3 +82,11 @@ type Candidate struct {
 	LastSeen    time.Time   `json:"last_seen,omitzero"`
 	TempPath    string      `json:"temp_path,omitempty"`
 }
+
+// ErrCandidateRejected means a particular file is unsuitable: it isn't what was asked for, or
+// it's broken. Mark the candidate rejected and try the next one.
+var ErrCandidateRejected = errors.New("candidate rejected")
+
+// ErrRetrieverUnusable means the retriever itself is broken, through bad credentials or a
+// service outage, rather than any one file. Stop using it for this pass.
+var ErrRetrieverUnusable = errors.New("retriever unusable")
