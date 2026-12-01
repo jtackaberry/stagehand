@@ -232,10 +232,11 @@ func TestRefreshAllCarriesOn(t *testing.T) {
 func TestSeriesDir(t *testing.T) {
 	for name, want := range map[string]string{
 		"Dark Matter":                   "Dark_Matter",
-		"Marvel's Agents: S.H.I.E.L.D.": "Marvel's_Agents_S.H.I.E.L.D",
+		"Marvel's Agents: S.H.I.E.L.D.": "Marvels_Agents_S.H.I.E.L.D",
 		"What If...?":                   "What_If",
 		"AC/DC  Live":                   "AC_DC_Live",
 		"  Spaced  ":                    "Spaced",
+		"American Dad!":                 "American_Dad",
 	} {
 		if got := seriesDir(name, "_"); got != want {
 			t.Errorf("seriesDir(%q) = %q, want %q", name, got, want)

@@ -699,10 +699,12 @@ func (l *Library) derivePath(ctx context.Context, s *provider.Series) (string, e
 // It returns "" when the title has nothing usable, so the caller can ask for a path rather
 // than file the series under a placeholder.
 func seriesDir(name, separator string) string {
-	if strings.Trim(naming.Fixsep(name, separator), ". ") == "" {
+	// The safe form, so a whole library path can be handed to a shell unquoted.
+	safe := naming.Safe(name, separator)
+	if strings.Trim(safe, ". ") == "" {
 		return ""
 	}
-	return naming.Component(name, separator)
+	return naming.Component(safe, separator)
 }
 
 // ReconcileEpisodes converts a provider's episodes to the reconciler's form.
