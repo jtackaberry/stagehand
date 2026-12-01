@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"math/bits"
@@ -96,6 +97,12 @@ func (*Probe) Probe(ctx context.Context, src media.PartialSource) (*media.Info, 
 		return nil, err
 	}
 	if err := p.segment(ctx); err != nil {
+		// Having followed the SeekHead past the media data, running short means the
+		// Tracks are back there somewhere and won't be complete until the download is.
+		if p.jumped && errors.Is(err, media.ErrNeedMoreData) {
+			log.Debug("matroska tracks follow the media data, deferring")
+			return nil, media.ErrMetadataDeferred
+		}
 		return nil, err
 	}
 	if !p.sawTracks {
@@ -154,6 +161,8 @@ type parser struct {
 	tracks    []*track
 	sawInfo   bool
 	sawTracks bool
+	// jumped records a seek to the Tracks, which may happen only once.
+	jumped bool
 	// seeks maps a top-level element ID to its absolute offset, from the SeekHead.
 	seeks map[uint32]int64
 }
@@ -320,9 +329,7 @@ func (p *parser) segment(ctx context.Context) error {
 		cur     *track
 		seekID  uint32
 		seekPos int64
-		// jumped records a seek to the Tracks, which may happen only once.
-		jumped bool
-		pos    = seg.data
+		pos     = seg.data
 	)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -367,14 +374,14 @@ func (p *parser) segment(ctx context.Context) error {
 			// Tracks normally precede the media, but nothing requires it. The SeekHead
 			// says where they went.
 			off, ok := p.seeks[idTracks]
-			if !ok || jumped || off < pos {
+			if !ok || p.jumped || off < pos {
 				return fmt.Errorf("%w: no Tracks before the first Cluster", media.ErrUnrecognized)
 			}
 			if off >= p.contiguous && p.contiguous < p.total {
 				log.Debug("matroska tracks follow the media data, deferring", "offset", off)
 				return media.ErrMetadataDeferred
 			}
-			jumped, pos = true, off
+			p.jumped, pos = true, off
 			continue
 		}
 		if e.size == unknownSize {

@@ -208,6 +208,10 @@ func TestSynthetic(t *testing.T) {
 		if _, err := probeBytes(data, int64(len(data))-int64(len(tracks))); !errors.Is(err, media.ErrMetadataDeferred) {
 			t.Errorf("tracks not yet arrived: got %v, want ErrMetadataDeferred", err)
 		}
+		// A resumed download can have the Tracks partly in hand on its first probe.
+		if _, err := probeBytes(data, int64(len(data))-int64(len(tracks))/2); !errors.Is(err, media.ErrMetadataDeferred) {
+			t.Errorf("tracks partly arrived: got %v, want ErrMetadataDeferred", err)
+		}
 		got, err := probeBytes(data, int64(len(data)))
 		if err != nil || !slices.Equal(languages(got), []string{"jpn"}) {
 			t.Errorf("complete: got %+v, %v", got, err)
