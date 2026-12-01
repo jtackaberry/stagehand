@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +17,6 @@ import (
 	"go.urandom.ca/stagehand/internal/httpx"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/media/probes"
-	"go.urandom.ca/stagehand/internal/naming"
 	"go.urandom.ca/stagehand/internal/retrieve"
 	"go.urandom.ca/stagehand/internal/search"
 	"go.urandom.ca/stagehand/internal/store"
@@ -40,7 +38,7 @@ var (
 
 	downloadFlags struct {
 		dryRun, noVerify, noSearch bool
-		candidate                  int64
+		candidate                  int
 	}
 
 	queueCmd = &cobra.Command{
@@ -82,7 +80,7 @@ func init() {
 	f := downloadCmd.Flags()
 	f.BoolVar(&downloadFlags.dryRun, "dry-run", false, `show what would be downloaded and where, without downloading`)
 	f.BoolVar(&downloadFlags.noVerify, "no-verify", false, `skip checking the file's contents`)
-	f.Int64Var(&downloadFlags.candidate, "candidate", 0, `download this candidate rather than the best`)
+	f.IntVar(&downloadFlags.candidate, "candidate", 0, `download this candidate, numbered as candidates list shows them, rather than the best`)
 	f.BoolVar(&downloadFlags.noSearch, "no-search", false, `only try candidates already saved`)
 	rootCmd.AddCommand(downloadCmd)
 
@@ -180,12 +178,30 @@ func downloadEpisodes(cmd *cobra.Command, args []string, retry bool) error {
 	defer stagehand.Close()
 	cfg := stagehand.Settings.Config(ctx)
 
-	s, eps, err := selectEpisodes(ctx, stagehand.Store, args[0], args[1:])
+	_, eps, err := selectEpisodes(ctx, stagehand.Store, args[0], args[1:])
+	if err != nil {
+		return err
+	}
+	var candidateID int64
+	if n := downloadFlags.candidate; n != 0 {
+		if n < 0 {
+			return usageErrorf("--candidate %d is not a candidate number from candidates list", n)
+		}
+		if len(eps) != 1 {
+			return usageErrorf("--candidate needs exactly one episode, but %s selects %d", strings.Join(args[1:], " "), len(eps))
+		}
+		c, err := candidateAt(ctx, stagehand.Store, eps[0], n)
+		if err != nil {
+			return err
+		}
+		candidateID = c.ID
+	}
+	d, err := newDownloader(cmd, stagehand, cfg)
 	if err != nil {
 		return err
 	}
 	if downloadFlags.dryRun {
-		return dryRun(ctx, cmd, stagehand.Store, cfg, s, eps)
+		return dryRun(ctx, cmd, stagehand.Store, d, cfg, eps, candidateID)
 	}
 	if retry {
 		ids := make([]int64, len(eps))
@@ -197,10 +213,6 @@ func downloadEpisodes(cmd *cobra.Command, args []string, retry bool) error {
 			return err
 		}
 		fmt.Fprintf(cmd.ErrOrStderr(), "%d candidates reset to try again\n", n)
-	}
-	d, err := newDownloader(cmd, stagehand, cfg)
-	if err != nil {
-		return err
 	}
 	// On the way out, interrupted or not, the claims are paused so the next run resumes them
 	// at once.
@@ -216,7 +228,7 @@ func downloadEpisodes(cmd *cobra.Command, args []string, retry bool) error {
 	var results []*download.Result
 	var failed error
 	for _, ep := range eps {
-		res, err := d.Episode(ctx, download.Request{EpisodeID: ep.ID, CandidateID: downloadFlags.candidate,
+		res, err := d.Episode(ctx, download.Request{EpisodeID: ep.ID, CandidateID: candidateID,
 			NoVerify: downloadFlags.noVerify, Search: !downloadFlags.noSearch, Progress: progressPrinter(cmd.ErrOrStderr(), 5*time.Second)})
 		if res != nil {
 			results = append(results, res)
@@ -264,20 +276,14 @@ type dryRunReport struct {
 	EpisodeID int64         `json:"episode_id"`
 	Code      string        `json:"code"`
 	Candidate *tv.Candidate `json:"candidate,omitempty"`
-	// Path is where the file would go, judging its extension by the release's name. The real
-	// one comes from probing the download.
+	// Number is the candidate's place in candidates list, which --candidate takes.
+	Number int `json:"number,omitempty"`
+	// Path is where the file would go, as download.Destination judges it.
 	Path string `json:"path,omitempty"`
 }
 
-func dryRun(ctx context.Context, cmd *cobra.Command, st store.Store, cfg config.Root, s *tv.Series, eps []*tv.Episode) error {
-	namer, err := naming.Compile(cfg.Naming.Format())
-	if err != nil {
-		return err
-	}
-	dir := s.Path
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(cfg.Misc.TVDir, dir)
-	}
+func dryRun(ctx context.Context, cmd *cobra.Command, st store.Store, d *download.Downloader, cfg config.Root,
+	eps []*tv.Episode, candidateID int64) error {
 	var reports []dryRunReport
 	for _, ep := range eps {
 		r := dryRunReport{EpisodeID: ep.ID, Code: ep.Code()}
@@ -285,19 +291,16 @@ func dryRun(ctx context.Context, cmd *cobra.Command, st store.Store, cfg config.
 		if err != nil {
 			return err
 		}
-		for _, c := range cands {
-			if (downloadFlags.candidate == 0 || c.ID == downloadFlags.candidate) && selectable(c, cfg.Retrievers.MaxAttempts) {
-				r.Candidate = c
+		for i, c := range cands {
+			if (candidateID == 0 || c.ID == candidateID) && selectable(c, cfg.Retrievers.MaxAttempts) {
+				r.Candidate, r.Number = c, i+1
 				break
 			}
 		}
 		if r.Candidate != nil {
-			rel, err := namer.Path(naming.Request{Show: s.Name, Identifier: s.Identifier, Episodes: []*tv.Episode{ep},
-				Ext: strings.TrimPrefix(filepath.Ext(r.Candidate.Filename), "."), Release: r.Candidate.Filename})
-			if err != nil {
+			if r.Path, err = d.Destination(ctx, ep, r.Candidate); err != nil {
 				return err
 			}
-			r.Path = filepath.Join(dir, rel)
 		}
 		reports = append(reports, r)
 	}
@@ -314,7 +317,7 @@ func dryRun(ctx context.Context, cmd *cobra.Command, st store.Store, cfg config.
 			}
 			continue
 		}
-		fmt.Fprintf(out, "%s: candidate %d %s (score %d, %s)\n    -> %s\n", r.Code, r.Candidate.ID, r.Candidate.Filename,
+		fmt.Fprintf(out, "%s: candidate %d %s (score %d, %s)\n    -> %s\n", r.Code, r.Number, r.Candidate.Filename,
 			r.Candidate.Score, humanSize(r.Candidate.Size), r.Path)
 	}
 	return nil

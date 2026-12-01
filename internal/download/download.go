@@ -303,12 +303,28 @@ func (d *Downloader) destination(ctx context.Context, j *job, claim *store.Claim
 		}
 		eps = append(eps, e)
 	}
+	return j.path(eps, ext, claim.Primary().Filename)
+}
+
+// path names the file for eps, from a release with the given name and extension.
+func (j *job) path(eps []*tv.Episode, ext, release string) (string, error) {
 	rel, err := j.namer.Path(naming.Request{Show: j.series.Name, Identifier: j.series.Identifier,
-		Episodes: eps, Ext: ext, Release: claim.Primary().Filename})
+		Episodes: eps, Ext: ext, Release: release})
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(j.seriesDir, rel), nil
+}
+
+// Destination is where c's file would be filed for ep, for showing before downloading. The
+// extension is judged by the release's name, since the real one comes from probing the
+// download, and a file that turns out to cover more episodes is named for all of them.
+func (d *Downloader) Destination(ctx context.Context, ep *tv.Episode, c *tv.Candidate) (string, error) {
+	j, err := d.newJob(ctx, ep.SeriesID, Request{})
+	if err != nil {
+		return "", err
+	}
+	return j.path([]*tv.Episode{ep}, strings.TrimPrefix(filepath.Ext(c.Filename), "."), c.Filename)
 }
 
 // run downloads one claim and records the outcome, returning an error wrapping

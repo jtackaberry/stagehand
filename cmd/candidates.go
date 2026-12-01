@@ -188,14 +188,20 @@ func pickCandidate(ctx context.Context, st store.Store, seriesArg, code, n strin
 	if err != nil || i < 1 {
 		return nil, nil, usageErrorf("%q is not a candidate number from candidates list", n)
 	}
+	c, err := candidateAt(ctx, st, ep, i)
+	return ep, c, err
+}
+
+// candidateAt is an episode's candidate numbered i, counting from 1 as list does.
+func candidateAt(ctx context.Context, st store.Store, ep *tv.Episode, i int) (*tv.Candidate, error) {
 	cands, err := st.ListCandidates(ctx, ep.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if i > len(cands) {
-		return nil, nil, exitWith(exitNotFound, fmt.Errorf("%s has %d candidates, not %d", ep.Code(), len(cands), i))
+		return nil, exitWith(exitNotFound, fmt.Errorf("%s has %d candidates, not %d", ep.Code(), len(cands), i))
 	}
-	return ep, cands[i-1], nil
+	return cands[i-1], nil
 }
 
 func oneEpisode(ctx context.Context, st store.Store, seriesArg, code string) (*tv.Episode, error) {

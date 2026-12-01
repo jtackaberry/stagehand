@@ -116,7 +116,7 @@ Stagehand's is never overwritten.
 - Download several: `stagehand download 3 s02e05-08`
 - See which release would be taken and where it would go, without downloading:
   `stagehand download 3 s02e05 --dry-run`
-- Download a particular candidate (by id, from `candidates list --json`): `stagehand download 3 s02e05 --candidate 31`
+- Download a particular candidate, numbered as `candidates list` shows them: `stagehand download 3 s02e05 --candidate 2`
 - Use only what's already saved: `stagehand download 3 s02e05 --no-search`
 - Download without checking the file's contents: `stagehand download 3 s02e05 --no-verify`
 - Pause: press Ctrl-C. Running the same command again resumes from the partial file.
