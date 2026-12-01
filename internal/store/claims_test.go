@@ -1,0 +1,356 @@
+package store_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"go.urandom.ca/stagehand/internal/store"
+	"go.urandom.ca/stagehand/internal/tv"
+)
+
+// testClaimSiblings covers a multi-episode file: one claim for every wanted episode it holds,
+// named for every episode it holds, and one completion for all of them.
+func testClaimSiblings(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+	eps := candidateEpisodes(t, st, 5)
+	// One file found for episodes 1, 2, 3 and 5. Episode 5 isn't next to the others, so
+	// whatever the searcher thought, the file can't be named for it.
+	var sets []store.CandidateSet
+	for _, i := range []int{0, 1, 2, 4} {
+		sets = append(sets, store.CandidateSet{EpisodeID: eps[i], Searcher: "easynews",
+			Candidates: []tv.Candidate{cand("multi", 50), cand("single"+string(rune('a'+i)), 10)}})
+	}
+	if _, err := st.ReplaceCandidates(ctx, sets); err != nil {
+		t.Fatal(err)
+	}
+	// Episode 3 is already had, so it's covered but not claimed.
+	if err := st.SetEpisodeStatus(ctx, []int64{eps[2]}, tv.StatusHave); err != nil {
+		t.Fatal(err)
+	}
+
+	claim, err := st.ClaimCandidate(ctx, eps[1], claimOpts(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claimedEps []int64
+	for _, c := range claim.Candidates {
+		claimedEps = append(claimedEps, c.EpisodeID)
+		if c.TempPath != claim.Primary().TempPath || c.ClaimOwner != owner || c.Attempts != 1 {
+			t.Errorf("candidate for episode %d: temp %q owner %q attempts %d, want the primary's temp, %q, 1",
+				c.EpisodeID, c.TempPath, c.ClaimOwner, c.Attempts, owner)
+		}
+	}
+	if want := []int64{eps[1], eps[0]}; !slices.Equal(claimedEps, want) {
+		t.Errorf("claimed episodes %v, want the requested one then its wanted sibling %v", claimedEps, want)
+	}
+	if want := eps[:3]; !slices.Equal(claim.Episodes, want) {
+		t.Errorf("covered episodes %v, want %v", claim.Episodes, want)
+	}
+	if want := tv.TempPath("/tv/Some_Show/s1", claim.Primary().ID); claim.Primary().TempPath != want {
+		t.Errorf("temp path %q, want %q", claim.Primary().TempPath, want)
+	}
+	// The sibling's episode is busy with this claim now.
+	if _, err := st.ClaimCandidate(ctx, eps[0], claimOpts(3)); !errors.Is(err, store.ErrNoCandidate) {
+		t.Errorf("claiming the sibling's episode: %v", err)
+	}
+
+	if err := st.SetRetrievalError(ctx, []int64{eps[0]}, "in the way"); err != nil {
+		t.Fatal(err)
+	}
+	// Completing through either candidate completes the claim.
+	sib := claim.Candidates[1].ID
+	info := tv.FileInfo{Size: 1 << 30, Width: 1920, Height: 1080, Codec: "hevc"}
+	if err := st.MarkRetrieved(ctx, sib, owner, "s1/Show-s01e01-e03.mkv", info); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range eps[:2] {
+		e, err := st.Episode(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := info
+		want.Score = 50
+		if e.Status != tv.StatusHave || e.Filename != "s1/Show-s01e01-e03.mkv" || e.File == nil || *e.File != want ||
+			e.RetrievalError != "" {
+			t.Errorf("episode %d after retrieval: %s %q %+v %q", id, e.Status, e.Filename, e.File, e.RetrievalError)
+		}
+	}
+	if got := summary(t, st, eps[1]); got[0] != "multi:retrieved" {
+		t.Errorf("candidates after retrieval: %v", got)
+	}
+	if c := byKey(t, st, eps[1], "multi"); c.TempPath != "" || c.ClaimOwner != "" {
+		t.Errorf("a retrieved candidate kept its claim: temp %q owner %q", c.TempPath, c.ClaimOwner)
+	}
+	// Episode 5's copy is untouched, and claims as a file of its own.
+	claim, err = st.ClaimCandidate(ctx, eps[4], claimOpts(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claim.Candidates) != 1 || !slices.Equal(claim.Episodes, eps[4:]) {
+		t.Errorf("episode 5 claimed %d candidates covering %v", len(claim.Candidates), claim.Episodes)
+	}
+}
+
+// testClaimLease covers the lease that lets a process tell a live claim from an abandoned one,
+// and the temp path surviving a failure so the next attempt resumes.
+func testClaimLease(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+	ep := candidateEpisodes(t, st, 1)[0]
+	if _, err := st.ReplaceCandidates(ctx, []store.CandidateSet{{EpisodeID: ep, Searcher: "easynews",
+		Candidates: []tv.Candidate{cand("a", 10)}}}); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := st.ClaimCandidate(ctx, ep, claimOpts(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, temp := claim.Primary().ID, claim.Primary().TempPath
+
+	if err := st.Heartbeat(ctx, id, "intruder"); !errors.Is(err, store.ErrLeaseLost) {
+		t.Errorf("heartbeat by another owner: %v", err)
+	}
+	if err := st.Heartbeat(ctx, id, owner); err != nil {
+		t.Errorf("heartbeat by the owner: %v", err)
+	}
+	stale := func(before time.Time) int {
+		t.Helper()
+		claims, err := st.StaleClaims(ctx, before)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(claims)
+	}
+	if n := stale(time.Now().Add(-time.Minute)); n != 0 {
+		t.Errorf("a fresh claim is stale: %d", n)
+	}
+	// A live lease can't be taken.
+	if _, err := st.TakeOverClaim(ctx, id, "other", time.Now().Add(-time.Minute)); !errors.Is(err, store.ErrLeaseLost) {
+		t.Errorf("took over a live claim: %v", err)
+	}
+	// A paused one is stale however recently it was renewed.
+	if err := st.PauseClaims(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	if n := stale(time.Now().Add(-time.Hour)); n != 1 {
+		t.Fatalf("paused claims found stale: %d, want 1", n)
+	}
+	taken, err := st.TakeOverClaim(ctx, id, "other", time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if taken.Primary().ClaimOwner != "other" || taken.Primary().HeartbeatAt.IsZero() || !slices.Equal(taken.Episodes, []int64{ep}) {
+		t.Errorf("taken over: owner %q heartbeat %v episodes %v", taken.Primary().ClaimOwner,
+			taken.Primary().HeartbeatAt, taken.Episodes)
+	}
+	// The old owner is locked out of everything.
+	if err := st.Heartbeat(ctx, id, owner); !errors.Is(err, store.ErrLeaseLost) {
+		t.Errorf("old owner's heartbeat: %v", err)
+	}
+	if err := st.ReleaseCandidate(ctx, id, owner, store.Release{Disposition: tv.DispositionFailed}); !errors.Is(err, store.ErrLeaseLost) {
+		t.Errorf("old owner's release: %v", err)
+	}
+	if err := st.MarkRetrieved(ctx, id, owner, "f.mkv", tv.FileInfo{}); !errors.Is(err, store.ErrLeaseLost) {
+		t.Errorf("old owner's completion: %v", err)
+	}
+
+	// A refunded failure keeping its partial: the attempt is given back and the temp path
+	// survives for the next claim to resume.
+	if err := st.SetDestPath(ctx, id, "other", "/tv/x.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReleaseCandidate(ctx, id, "other", store.Release{Disposition: tv.DispositionFailed, Reason: "cancelled",
+		Refund: true, KeepTemp: true}); err != nil {
+		t.Fatal(err)
+	}
+	c := byKey(t, st, ep, "a")
+	if c.Attempts != 0 || c.TempPath != temp || c.DestPath != "" || c.ClaimOwner != "" || c.Reason != "cancelled" {
+		t.Errorf("after refunded release: attempts %d temp %q dest %q owner %q reason %q",
+			c.Attempts, c.TempPath, c.DestPath, c.ClaimOwner, c.Reason)
+	}
+	claim, err = st.ClaimCandidate(ctx, ep, claimOpts(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claim.Primary().TempPath != temp || len(claim.Abandoned) != 0 {
+		t.Errorf("reclaim: temp %q abandoned %v, want to resume %q", claim.Primary().TempPath, claim.Abandoned, temp)
+	}
+	// The series moved: the old partial can't be renamed into the new directory atomically,
+	// so it's abandoned for the caller to delete.
+	if err := st.ReleaseCandidate(ctx, id, owner, store.Release{Disposition: tv.DispositionFailed, KeepTemp: true}); err != nil {
+		t.Fatal(err)
+	}
+	moved := claimOpts(3)
+	moved.Dir = "/elsewhere/s1"
+	claim, err = st.ClaimCandidate(ctx, ep, moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := tv.TempPath("/elsewhere/s1", id); claim.Primary().TempPath != want || !slices.Equal(claim.Abandoned, []string{temp}) {
+		t.Errorf("after moving: temp %q abandoned %v, want %q and [%s]", claim.Primary().TempPath, claim.Abandoned, want, temp)
+	}
+	// Not keeping the partial clears the temp path, and the attempts were counted.
+	if err := st.ReleaseCandidate(ctx, id, owner, store.Release{Disposition: tv.DispositionRejected}); err != nil {
+		t.Fatal(err)
+	}
+	if c := byKey(t, st, ep, "a"); c.TempPath != "" || c.Attempts != 2 || c.Disposition != tv.DispositionRejected {
+		t.Errorf("after rejection: temp %q attempts %d disposition %s", c.TempPath, c.Attempts, c.Disposition)
+	}
+
+	// A user's status change clears a retrieval error, which was about the episode as it was.
+	if err := st.SetRetrievalError(ctx, []int64{ep}, "in the way"); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := st.Episode(ctx, ep); e.RetrievalError != "in the way" || e.RetrievalErrorAt.IsZero() {
+		t.Errorf("retrieval error %q at %v", e.RetrievalError, e.RetrievalErrorAt)
+	}
+	if err := st.SetEpisodeStatus(ctx, []int64{ep}, tv.StatusIgnore); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := st.Episode(ctx, ep); e.RetrievalError != "" {
+		t.Errorf("status change left the retrieval error %q", e.RetrievalError)
+	}
+}
+
+// A partial left behind by a multi-episode claim isn't abandoned by a later claim that doesn't
+// include all its holders, since the others may still resume it. But nor may two active claims
+// share it, since a temp path is what identifies a claim.
+func testClaimKeepsSharedPartial(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+	eps := candidateEpisodes(t, st, 2)
+	var sets []store.CandidateSet
+	for _, ep := range eps {
+		sets = append(sets, store.CandidateSet{EpisodeID: ep, Searcher: "easynews", Candidates: []tv.Candidate{cand("multi", 50)}})
+	}
+	if _, err := st.ReplaceCandidates(ctx, sets); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := st.ClaimCandidate(ctx, eps[0], claimOpts(9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReleaseCandidate(ctx, claim.Primary().ID, owner, store.Release{Disposition: tv.DispositionFailed,
+		KeepTemp: true}); err != nil {
+		t.Fatal(err)
+	}
+	// Episode 1 drops out, and episode 2 is claimed alone somewhere new.
+	if err := st.SetEpisodeStatus(ctx, eps[:1], tv.StatusIgnore); err != nil {
+		t.Fatal(err)
+	}
+	moved := claimOpts(9)
+	moved.Dir = "/elsewhere/s1"
+	claim, err = st.ClaimCandidate(ctx, eps[1], moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claim.Candidates) != 1 || len(claim.Abandoned) != 0 {
+		t.Errorf("claimed %d candidates and abandoned %v, a partial episode 1's candidate still holds",
+			len(claim.Candidates), claim.Abandoned)
+	}
+	// Now the same again, but episode 2 resumes the partial in the original directory. When
+	// episode 1 is wanted again and claimed by another process, it can't resume the partial
+	// too.
+	if err := st.ReleaseCandidate(ctx, claim.Primary().ID, owner, store.Release{Disposition: tv.DispositionFailed}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetEpisodeStatus(ctx, eps[:1], tv.StatusNeed); err != nil {
+		t.Fatal(err)
+	}
+	claim, err = st.ClaimCandidate(ctx, eps[0], claimOpts(9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReleaseCandidate(ctx, claim.Primary().ID, owner, store.Release{Disposition: tv.DispositionFailed,
+		KeepTemp: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetEpisodeStatus(ctx, eps[:1], tv.StatusIgnore); err != nil {
+		t.Fatal(err)
+	}
+	if claim, err = st.ClaimCandidate(ctx, eps[1], claimOpts(9)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetEpisodeStatus(ctx, eps[:1], tv.StatusNeed); err != nil {
+		t.Fatal(err)
+	}
+	other := claimOpts(9)
+	other.Owner = "other"
+	// The partial is named for episode 1's candidate, which leaves no name for a claim of it
+	// alone, so it waits for the download in progress.
+	if first, err := st.ClaimCandidate(ctx, eps[0], other); !errors.Is(err, store.ErrNoCandidate) {
+		t.Fatalf("claimed %v beside a claim on %s: %v", first, claim.Primary().TempPath, err)
+	}
+	if c := byKey(t, st, eps[1], "multi"); c.Disposition != tv.DispositionActive || c.ClaimOwner != owner {
+		t.Errorf("the other claim was disturbed: %s owned by %q", c.Disposition, c.ClaimOwner)
+	}
+}
+
+// A multi-episode claim recovered as a whole: paused, found stale as one claim, taken over
+// with every candidate, even after a refresh orphaned one of its episodes.
+func testStaleMultiClaim(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+	eps := candidateEpisodes(t, st, 3)
+	var sets []store.CandidateSet
+	for _, ep := range eps[:2] {
+		sets = append(sets, store.CandidateSet{EpisodeID: ep, Searcher: "easynews", Candidates: []tv.Candidate{cand("multi", 50)}})
+	}
+	sets = append(sets, store.CandidateSet{EpisodeID: eps[2], Searcher: "easynews", Candidates: []tv.Candidate{cand("solo", 5)}})
+	if _, err := st.ReplaceCandidates(ctx, sets); err != nil {
+		t.Fatal(err)
+	}
+	for _, ep := range []int64{eps[0], eps[2]} {
+		if _, err := st.ClaimCandidate(ctx, ep, claimOpts(3)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.PauseClaims(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	// The provider drops episode 1, which survives as an orphan because its claim does.
+	e, err := st.Episode(ctx, eps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ApplyRefresh(ctx, e.SeriesID, refresh("Some Show",
+		epSpec{"2", 1, 2, tv.StatusNeed}, epSpec{"3", 1, 3, tv.StatusNeed})); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := st.Episode(ctx, eps[0]); !e.Orphaned {
+		t.Fatal("episode 1 wasn't orphaned, so this doesn't test what it means to")
+	}
+
+	claims, err := st.StaleClaims(ctx, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claims) != 2 {
+		t.Fatalf("found %d stale claims, want 2", len(claims))
+	}
+	var multi *store.Claim
+	for _, c := range claims {
+		if len(c.Candidates) == 2 {
+			multi = c
+		}
+	}
+	if multi == nil || !slices.Equal(multi.Episodes, eps[:2]) {
+		t.Fatalf("no stale claim with both candidates covering %v: %+v", eps[:2], claims)
+	}
+	taken, err := st.TakeOverClaim(ctx, multi.Candidates[1].ID, "other", time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(taken.Candidates) != 2 {
+		t.Fatalf("took over %d candidates, want 2", len(taken.Candidates))
+	}
+	for _, c := range taken.Candidates {
+		if c.ClaimOwner != "other" || c.HeartbeatAt.IsZero() {
+			t.Errorf("candidate %d after takeover: owner %q heartbeat %v", c.ID, c.ClaimOwner, c.HeartbeatAt)
+		}
+	}
+}

@@ -11,14 +11,13 @@ import (
 	msqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
-	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
 const candidateColumns = `id, episode_id, searcher, dedup_key, filename, size, posted_at, retriever, payload,
 	score, score_detail, disqualified, disposition, reason, attempts, pinned, temp_path, available,
-	first_seen, last_seen`
+	first_seen, last_seen, dest_path, claim_owner, heartbeat_at`
 
 // selectionOrder is the order candidates are chosen in. The id breaks ties so the choice is
 // the same every time.
@@ -193,28 +192,6 @@ func (s *Store) SetCandidateDisposition(ctx context.Context, candidateID int64, 
 	})
 }
 
-// ReleaseCandidate implements store.Store.
-func (s *Store) ReleaseCandidate(ctx context.Context, candidateID int64, d tv.Disposition, reason string) error {
-	if _, err := tv.ParseDisposition(string(d)); err != nil {
-		return err
-	}
-	if d == tv.DispositionActive {
-		return fmt.Errorf("candidate %d: releasing a claim can't leave it active", candidateID)
-	}
-	res, err := s.writer.ExecContext(ctx, `UPDATE episode_candidates SET disposition = ?, reason = ?
-		WHERE id = ? AND disposition = 'active'`, d, nullString(reason), candidateID)
-	if err != nil {
-		return fmt.Errorf("releasing candidate %d as %s: %w", candidateID, d, err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		if _, err := s.Candidate(ctx, candidateID); err != nil {
-			return err
-		}
-		return fmt.Errorf("candidate %d isn't active, so there's no claim to release", candidateID)
-	}
-	return nil
-}
-
 // PinCandidate implements store.Store.
 func (s *Store) PinCandidate(ctx context.Context, candidateID int64, pinned bool) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
@@ -233,53 +210,6 @@ func (s *Store) PinCandidate(ctx context.Context, candidateID int64, pinned bool
 	})
 }
 
-// ClaimCandidate implements store.Store.
-//
-// The write transaction takes the database's write lock at BEGIN, so claims are serialized
-// even across processes. The partial unique index on active candidates is the backstop: if
-// anything ever claims around this method, the database still refuses a second active row.
-func (s *Store) ClaimCandidate(ctx context.Context, episodeID int64, maxAttempts int) (*tv.Candidate, error) {
-	var claimed *tv.Candidate
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		var id int64
-		var active int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM episode_candidates
-			WHERE episode_id = ? AND disposition = 'active'`, episodeID).Scan(&active); err != nil {
-			return fmt.Errorf("checking episode %d for an active candidate: %w", episodeID, err)
-		}
-		if active > 0 {
-			return fmt.Errorf("episode %d already has an active candidate: %w", episodeID, store.ErrNoCandidate)
-		}
-		err := tx.QueryRowContext(ctx, `SELECT id FROM episode_candidates
-			WHERE episode_id = ? AND available = 1 AND disqualified = 0
-				AND disposition IN ('pending', 'failed') AND attempts < ?
-			`+selectionOrder+` LIMIT 1`, episodeID, maxAttempts).Scan(&id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("episode %d: %w", episodeID, store.ErrNoCandidate)
-		}
-		if err != nil {
-			return fmt.Errorf("selecting a candidate for episode %d: %w", episodeID, err)
-		}
-		// RETURNING reads the claim inside the transaction, so a caller never holds an active
-		// candidate it couldn't be told about.
-		claimed, err = scanCandidate(tx.QueryRowContext(ctx, `UPDATE episode_candidates
-			SET disposition = 'active', attempts = attempts + 1, reason = NULL WHERE id = ?
-			RETURNING `+candidateColumns, id))
-		if isUnique(err) {
-			return fmt.Errorf("episode %d already has an active candidate: %w", episodeID, store.ErrNoCandidate)
-		}
-		if err != nil {
-			return fmt.Errorf("claiming candidate %d: %w", id, err)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	log.Debug("claimed candidate", "episode_id", episodeID, "candidate_id", claimed.ID)
-	return claimed, nil
-}
-
 // isUnique reports whether err is a unique constraint violation.
 func isUnique(err error) bool {
 	var serr *msqlite.Error
@@ -292,11 +222,11 @@ type scanner interface {
 
 func scanCandidate(row scanner) (*tv.Candidate, error) {
 	var c tv.Candidate
-	var posted, detail, reason, tempPath sql.NullString
+	var posted, detail, reason, tempPath, destPath, owner, heartbeat sql.NullString
 	var payload, disposition, firstSeen, lastSeen string
 	err := row.Scan(&c.ID, &c.EpisodeID, &c.Searcher, &c.DedupKey, &c.Filename, &c.Size, &posted, &c.Retriever,
 		&payload, &c.Score, &detail, &c.Disqualified, &disposition, &reason, &c.Attempts, &c.Pinned, &tempPath,
-		&c.Available, &firstSeen, &lastSeen)
+		&c.Available, &firstSeen, &lastSeen, &destPath, &owner, &heartbeat)
 	if err != nil {
 		return nil, err
 	}
@@ -305,7 +235,12 @@ func scanCandidate(row scanner) (*tv.Candidate, error) {
 		c.ScoreDetail = []byte(detail.String)
 	}
 	c.Disposition = tv.Disposition(disposition)
-	c.Reason, c.TempPath = reason.String, tempPath.String
+	c.Reason, c.TempPath, c.DestPath, c.ClaimOwner = reason.String, tempPath.String, destPath.String, owner.String
+	if heartbeat.Valid {
+		if c.HeartbeatAt, err = parseTime(heartbeat.String); err != nil {
+			return nil, fmt.Errorf("candidate %d: heartbeat_at: %w", c.ID, err)
+		}
+	}
 	if posted.Valid {
 		if c.PostedAt, err = parseTime(posted.String); err != nil {
 			return nil, fmt.Errorf("candidate %d: posted_at: %w", c.ID, err)

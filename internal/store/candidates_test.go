@@ -38,6 +38,13 @@ func candidateEpisodes(t *testing.T, st store.Store, n int) []int64 {
 	return ids
 }
 
+// owner is the lease holder for tests that don't care which process they are.
+const owner = "test-owner"
+
+func claimOpts(maxAttempts int) store.ClaimOptions {
+	return store.ClaimOptions{Owner: owner, Dir: "/tv/Some_Show/s1", MaxAttempts: maxAttempts}
+}
+
 func cand(key string, score int64) tv.Candidate {
 	return tv.Candidate{
 		Filename: key + ".mkv", DedupKey: key, Size: 1 << 30, Score: score, Retriever: "http",
@@ -159,13 +166,14 @@ func testCandidateSelection(t *testing.T, name string, new backendFunc) {
 	}
 	claim := func() string {
 		t.Helper()
-		c, err := st.ClaimCandidate(ctx, ep, 2)
+		cl, err := st.ClaimCandidate(ctx, ep, claimOpts(2))
 		if errors.Is(err, store.ErrNoCandidate) {
 			return "none"
 		}
 		if err != nil {
 			t.Fatalf("ClaimCandidate: %v", err)
 		}
+		c := cl.Primary()
 		if c.Disposition != tv.DispositionActive {
 			t.Fatalf("claimed %s is %s", c.DedupKey, c.Disposition)
 		}
@@ -173,7 +181,7 @@ func testCandidateSelection(t *testing.T, name string, new backendFunc) {
 	}
 	release := func(key string, d tv.Disposition) {
 		t.Helper()
-		if err := st.ReleaseCandidate(ctx, byKey(t, st, ep, key).ID, d, ""); err != nil {
+		if err := st.ReleaseCandidate(ctx, byKey(t, st, ep, key).ID, owner, store.Release{Disposition: d}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -234,7 +242,7 @@ func testCandidateSelection(t *testing.T, name string, new backendFunc) {
 	if err := st.SetCandidateDisposition(ctx, 999999, tv.DispositionExcluded, ""); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("missing candidate: %v", err)
 	}
-	if err := st.ReleaseCandidate(ctx, byKey(t, st, ep, "last").ID, tv.DispositionRetrieved, ""); err == nil {
+	if err := st.ReleaseCandidate(ctx, byKey(t, st, ep, "last").ID, owner, store.Release{Disposition: tv.DispositionRetrieved}); !errors.Is(err, store.ErrLeaseLost) {
 		t.Error("released a candidate that wasn't active")
 	}
 }
@@ -283,12 +291,12 @@ func raceClaims(t *testing.T, stores []store.Store, ep int64) {
 	for i := range claimers {
 		wg.Go(func() {
 			<-start
-			c, err := stores[i%len(stores)].ClaimCandidate(context.Background(), ep, 3)
+			c, err := stores[i%len(stores)].ClaimCandidate(context.Background(), ep, claimOpts(3))
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
 			case err == nil:
-				won = append(won, c.DedupKey)
+				won = append(won, c.Primary().DedupKey)
 			case !errors.Is(err, store.ErrNoCandidate):
 				t.Errorf("claim: %v", err)
 			}

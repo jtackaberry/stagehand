@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -81,6 +84,42 @@ type Candidate struct {
 	FirstSeen   time.Time   `json:"first_seen,omitzero"`
 	LastSeen    time.Time   `json:"last_seen,omitzero"`
 	TempPath    string      `json:"temp_path,omitempty"`
+	// DestPath is where finalization is renaming the download to, recorded just before the
+	// rename so recovery can find the file whatever has happened to the naming config since.
+	DestPath string `json:"dest_path,omitempty"`
+	// ClaimOwner and HeartbeatAt are an active candidate's lease: which process is retrieving
+	// it, and when that process last said it still was. A zero HeartbeatAt is a paused claim.
+	ClaimOwner  string    `json:"claim_owner,omitempty"`
+	HeartbeatAt time.Time `json:"heartbeat_at,omitzero"`
+}
+
+// TempPath is where a candidate downloads to: a dotfile in the episode's own destination
+// directory, so finalizing is a rename within one directory and therefore atomic, even when
+// the series lives on its own mount. The dot keeps media scanners out of it, and the prefix
+// marks it as ours, since stray ones are deleted.
+func TempPath(dir string, candidateID int64) string {
+	return filepath.Join(dir, fmt.Sprintf("%s%d%s", tempPrefix, candidateID, tempSuffix))
+}
+
+const tempPrefix, tempSuffix = ".stagehand-", ".part"
+
+// ParseTempName reports the candidate id in a temp file's name, and whether it is one of ours
+// at all. Anything not exactly of the form TempPath produces is not.
+func ParseTempName(name string) (int64, bool) {
+	digits, ok := strings.CutPrefix(name, tempPrefix)
+	if !ok {
+		return 0, false
+	}
+	if digits, ok = strings.CutSuffix(digits, tempSuffix); !ok || digits == "" {
+		return 0, false
+	}
+	for _, r := range digits {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	id, err := strconv.ParseInt(digits, 10, 64)
+	return id, err == nil && id > 0
 }
 
 // ErrCandidateRejected means a particular file is unsuitable: it isn't what was asked for, or

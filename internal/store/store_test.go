@@ -66,6 +66,10 @@ func TestContract(t *testing.T) {
 			t.Run("candidate refresh", func(t *testing.T) { testCandidateRefresh(t, name, new) })
 			t.Run("candidate selection", func(t *testing.T) { testCandidateSelection(t, name, new) })
 			t.Run("claim concurrency", func(t *testing.T) { testClaimConcurrency(t, name, new) })
+			t.Run("claim siblings", func(t *testing.T) { testClaimSiblings(t, name, new) })
+			t.Run("claim lease", func(t *testing.T) { testClaimLease(t, name, new) })
+			t.Run("claim keeps shared partial", func(t *testing.T) { testClaimKeepsSharedPartial(t, name, new) })
+			t.Run("stale multi-episode claim", func(t *testing.T) { testStaleMultiClaim(t, name, new) })
 		})
 	}
 }

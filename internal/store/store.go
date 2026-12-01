@@ -69,6 +69,10 @@ var (
 	// ErrCandidateActive means a candidate is being retrieved, and its disposition belongs to
 	// the retrieval until that finishes.
 	ErrCandidateActive = errors.New("candidate is being retrieved")
+
+	// ErrLeaseLost means a claim is no longer active and owned by the caller: another process
+	// took it over, or it was released.
+	ErrLeaseLost = errors.New("claim no longer held")
 )
 
 // ProviderIDClaimedError names the series that already owns a provider id.
@@ -213,18 +217,93 @@ type Store interface {
 	// ErrCandidateActive for one that's being retrieved.
 	SetCandidateDisposition(ctx context.Context, candidateID int64, d tv.Disposition, reason string) error
 
-	// ReleaseCandidate ends a claim, recording its outcome. It fails if the candidate isn't
-	// active, so a stale retrieval can't overwrite what happened since.
-	ReleaseCandidate(ctx context.Context, candidateID int64, d tv.Disposition, reason string) error
-
 	// PinCandidate pins a candidate, unpinning the episode's others, or unpins it.
 	PinCandidate(ctx context.Context, candidateID int64, pinned bool) error
 
 	// ClaimCandidate selects an episode's best selectable candidate and marks it active,
-	// counting the attempt, in one transaction. Selectable means available, not
-	// disqualified, pending or failed, and attempted fewer than maxAttempts times. It fails
-	// with ErrNoCandidate when there's none, or when the episode already has an active one.
-	ClaimCandidate(ctx context.Context, episodeID int64, maxAttempts int) (*tv.Candidate, error)
+	// counting the attempt and taking the lease, in one transaction. Selectable means
+	// available, not disqualified, pending or failed, and attempted fewer than MaxAttempts
+	// times. It fails with ErrNoCandidate when there's none, or when the episode already has an
+	// active one.
+	//
+	// A multi-episode file claims its siblings too: the same file's candidates for the other
+	// wanted episodes it covers, where those are selectable and their episodes have no active
+	// candidate. Every candidate in a claim shares one temp path.
+	ClaimCandidate(ctx context.Context, episodeID int64, o ClaimOptions) (*Claim, error)
+
+	// Heartbeat renews a claim's lease. It fails with ErrLeaseLost when the claim is no longer
+	// active and owned by owner, which means the retrieval must stop.
+	Heartbeat(ctx context.Context, candidateID int64, owner string) error
+
+	// PauseClaims gives up the lease on all of owner's claims, leaving them active, so the
+	// next process to look resumes them at once rather than waiting for the lease to lapse.
+	PauseClaims(ctx context.Context, owner string) error
+
+	// StaleClaims returns active candidates whose lease is older than before, or paused.
+	StaleClaims(ctx context.Context, before time.Time) ([]*Claim, error)
+
+	// TakeOverClaim gives a stale claim to owner. It fails with ErrLeaseLost if the claim was
+	// renewed or taken since it was found stale.
+	TakeOverClaim(ctx context.Context, candidateID int64, owner string, before time.Time) (*Claim, error)
+
+	// SetDestPath records where a claim's download is about to be renamed to.
+	SetDestPath(ctx context.Context, candidateID int64, owner, path string) error
+
+	// ReleaseCandidate ends a claim, every candidate in it, recording the outcome. It fails
+	// with ErrLeaseLost if the claim isn't active and owner's, so a stale retrieval can't
+	// overwrite what happened since.
+	ReleaseCandidate(ctx context.Context, candidateID int64, owner string, r Release) error
+
+	// MarkRetrieved completes a claim: its candidates become retrieved, and each of their
+	// episodes is had, in filename (relative to the series directory), described by f with
+	// the candidate's own score. It clears the episodes' retrieval errors. Like
+	// ReleaseCandidate it requires owner's active claim.
+	MarkRetrieved(ctx context.Context, candidateID int64, owner, filename string, f tv.FileInfo) error
+
+	// SetRetrievalError records why retrieval left episodes still wanted. An empty message
+	// clears it.
+	SetRetrievalError(ctx context.Context, episodeIDs []int64, message string) error
+}
+
+// ClaimOptions are how to claim.
+type ClaimOptions struct {
+	// Owner identifies the claiming process for the lease.
+	Owner string
+	// Dir is the episode's destination directory, where the temp file goes.
+	Dir string
+	// MaxAttempts is the attempt limit beyond which a candidate isn't selectable. It must be
+	// at least 1.
+	MaxAttempts int
+	// CandidateID claims that candidate rather than the best one. It must still be
+	// selectable.
+	CandidateID int64
+}
+
+// Claim is a set of active candidates being retrieved as one file.
+type Claim struct {
+	// Candidates are the primary, the one claimed for the requested episode, then its
+	// siblings in episode order.
+	Candidates []*tv.Candidate
+	// Episodes are all the episodes of the series the file covers, in order, whether claimed
+	// or not, since the file is named for what it holds.
+	Episodes []int64
+	// Abandoned are partial downloads the claimed candidates had at other paths, which this
+	// claim doesn't resume, for the caller to delete.
+	Abandoned []string
+}
+
+// Primary is the candidate claimed for the requested episode.
+func (c *Claim) Primary() *tv.Candidate { return c.Candidates[0] }
+
+// Release is the outcome of a claim.
+type Release struct {
+	Disposition tv.Disposition
+	Reason      string
+	// Refund gives back the attempt the claim counted, when the failure wasn't the file's.
+	Refund bool
+	// KeepTemp leaves the temp path recorded, so a later claim resumes the partial download.
+	// Otherwise it's cleared, and the caller deletes the file.
+	KeepTemp bool
 }
 
 // CandidateSet is what one searcher returned for one episode.

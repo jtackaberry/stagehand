@@ -13,7 +13,8 @@ import (
 
 // episodeColumns is what every episode read selects, in the order scanEpisode expects.
 const episodeColumns = `id, series_id, season, episode, absolute_number, name, overview, airdate,
-	airstamp, status, filename, conflicted, orphaned`
+	airstamp, status, filename, conflicted, orphaned, file_size, file_width, file_height, file_codec,
+	file_score, retrieval_error, retrieval_error_at`
 
 // loadExisting reads a series' episodes as the merge planner needs them.
 func loadExisting(ctx context.Context, tx *sql.Tx, seriesID int64) ([]tv.ExistingEpisode, error) {
@@ -323,13 +324,28 @@ func (s *Store) queryEpisodes(ctx context.Context, clause string, args ...any) (
 			absolute                              sql.NullInt64
 			name, overview, airdate, stamp, fname sql.NullString
 			status                                int
+			size, width, height, score            sql.NullInt64
+			codec, retrievalErr, retrievalErrAt   sql.NullString
 		)
 		if err := rows.Scan(&e.ID, &e.SeriesID, &e.Season, &e.Episode, &absolute, &name, &overview, &airdate,
-			&stamp, &status, &fname, &e.Conflicted, &e.Orphaned); err != nil {
+			&stamp, &status, &fname, &e.Conflicted, &e.Orphaned, &size, &width, &height, &codec, &score,
+			&retrievalErr, &retrievalErrAt); err != nil {
 			return nil, fmt.Errorf("reading episodes: %w", err)
 		}
 		e.AbsoluteNumber, e.Status = int(absolute.Int64), tv.Status(status)
 		e.Name, e.Overview, e.Airdate, e.Filename = name.String, overview.String, airdate.String, fname.String
+		if size.Valid {
+			e.File = &tv.FileInfo{Size: size.Int64, Width: int(width.Int64), Height: int(height.Int64),
+				Codec: codec.String, Score: score.Int64}
+		}
+		e.RetrievalError = retrievalErr.String
+		if retrievalErrAt.Valid {
+			t, err := parseTime(retrievalErrAt.String)
+			if err != nil {
+				return nil, fmt.Errorf("episode %d: retrieval_error_at: %w", e.ID, err)
+			}
+			e.RetrievalErrorAt = t
+		}
 		if stamp.Valid {
 			t, err := time.Parse(time.RFC3339, stamp.String)
 			if err != nil {
@@ -345,15 +361,18 @@ func (s *Store) queryEpisodes(ctx context.Context, clause string, args ...any) (
 // SetEpisodeStatus sets the status of several episodes, all or none.
 //
 // A changed status also clears the failure notification marker, so an episode wanted again
-// after being given up on can be reported again if it fails again.
+// after being given up on can be reported again if it fails again, and the retrieval error,
+// which was about the episode as it was.
 func (s *Store) SetEpisodeStatus(ctx context.Context, episodeIDs []int64, status tv.Status) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		for _, id := range episodeIDs {
 			res, err := tx.ExecContext(ctx, `
 				UPDATE episodes SET
 					notified_failed_at = CASE WHEN status = ? THEN notified_failed_at END,
+					retrieval_error = CASE WHEN status = ? THEN retrieval_error END,
+					retrieval_error_at = CASE WHEN status = ? THEN retrieval_error_at END,
 					status = ?
-				WHERE id = ?`, int(status), int(status), id)
+				WHERE id = ?`, int(status), int(status), int(status), int(status), id)
 			if err != nil {
 				return fmt.Errorf("setting status of episode %d: %w", id, err)
 			}

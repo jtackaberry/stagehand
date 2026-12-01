@@ -29,12 +29,28 @@ type Episode struct {
 	// Local state, which a refresh never touches.
 	Status   Status `json:"status"`
 	Filename string `json:"filename,omitempty"`
+	// File describes the downloaded file, nil when there isn't one.
+	File *FileInfo `json:"file,omitempty"`
+	// RetrievalError says why the last retrieval left the episode still wanted, when the
+	// reason belongs to the episode rather than to one candidate.
+	RetrievalError   string    `json:"retrieval_error,omitempty"`
+	RetrievalErrorAt time.Time `json:"retrieval_error_at,omitzero"`
 
 	// Conflicted is set when reconciliation found the providers disagreeing about this episode.
 	Conflicted bool `json:"conflicted"`
 	// Orphaned is set when no provider lists this episode any more but it has local state
 	// worth keeping.
 	Orphaned bool `json:"orphaned"`
+}
+
+// FileInfo is what a probe of a downloaded file found, and the score of the candidate it came
+// from.
+type FileInfo struct {
+	Size   int64  `json:"size"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+	Codec  string `json:"codec,omitempty"`
+	Score  int64  `json:"score"`
 }
 
 // FormatCode renders a season and episode as s01e05.
