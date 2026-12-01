@@ -66,6 +66,10 @@ var (
 	// claim already holds one.
 	ErrNoCandidate = errors.New("no selectable candidate")
 
+	// ErrEpisodeBusy accompanies ErrNoCandidate when the reason is a claim already on the
+	// episode, which is a download in progress rather than nothing left to try.
+	ErrEpisodeBusy = errors.New("episode already being downloaded")
+
 	// ErrCandidateActive means a candidate is being retrieved, and its disposition belongs to
 	// the retrieval until that finishes.
 	ErrCandidateActive = errors.New("candidate is being retrieved")
@@ -260,9 +264,33 @@ type Store interface {
 	// ReleaseCandidate it requires owner's active claim.
 	MarkRetrieved(ctx context.Context, candidateID int64, owner, filename string, f tv.FileInfo) error
 
+	// Queue returns the episodes there is something to download for, in the order to
+	// download them: wanted, in a series that isn't paused, with a selectable candidate or a
+	// claim whose lease is older than staleBefore. Air date first, unknown dates last.
+	Queue(ctx context.Context, maxAttempts int, staleBefore time.Time) ([]QueueItem, error)
+
+	// TempPathInUse reports whether a temp path is held by an active claim, or recorded by a
+	// candidate that could still be claimed to resume it. A partial nobody can use is stray.
+	TempPathInUse(ctx context.Context, path string, maxAttempts int) (bool, error)
+
+	// ForgetTempPath clears a temp path from every candidate outside a claim, once the file is
+	// gone.
+	ForgetTempPath(ctx context.Context, path string) error
+
 	// SetRetrievalError records why retrieval left episodes still wanted. An empty message
 	// clears it.
 	SetRetrievalError(ctx context.Context, episodeIDs []int64, message string) error
+}
+
+// QueueItem is one episode waiting to be downloaded.
+type QueueItem struct {
+	EpisodeID int64  `json:"episode_id"`
+	SeriesID  int64  `json:"series_id"`
+	Series    string `json:"series"`
+	Code      string `json:"code"`
+	Airdate   string `json:"airdate,omitempty"`
+	// Resume is set when the episode has a stale claim to pick up.
+	Resume bool `json:"resume"`
 }
 
 // ClaimOptions are how to claim.

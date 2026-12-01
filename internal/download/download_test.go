@@ -1,0 +1,523 @@
+package download
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"go.urandom.ca/stagehand/internal/config"
+	"go.urandom.ca/stagehand/internal/media/probes"
+	"go.urandom.ca/stagehand/internal/retrieve"
+	"go.urandom.ca/stagehand/internal/store"
+	"go.urandom.ca/stagehand/internal/store/sqlite"
+	"go.urandom.ca/stagehand/internal/tv"
+)
+
+// fixture reads a media test file: hd is 1080p with English and French audio, sd is 480p.
+func fixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "media", "mkv", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+type env struct {
+	t      *testing.T
+	st     store.Store
+	d      *Downloader
+	tvdir  string
+	series int64
+	eps    []int64
+	files  map[string][]byte
+	mu     sync.Mutex
+	ranges map[string][]string
+	url    string
+	// stall makes the server send the first part of a file, then nothing.
+	stall map[string]bool
+}
+
+func newEnv(t *testing.T, episodes int) *env {
+	t.Helper()
+	e := &env{t: t, tvdir: t.TempDir(), files: map[string][]byte{}, ranges: map[string][]string{}, stall: map[string]bool{}}
+	st, err := sqlite.Open(sqlite.Options{Path: filepath.Join(t.TempDir(), "db.sqlite"),
+		OpenOptions: store.OpenOptions{Migrate: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	e.st = st
+
+	r := tv.SeriesRefresh{Preferred: "a", Sources: []tv.SeriesSource{{Provider: "a", ID: "1",
+		Info: tv.SeriesInfo{Name: "Some Show"}}}}
+	for i := 1; i <= episodes; i++ {
+		r.Episodes.Groups = append(r.Episodes.Groups, tv.EpisodeGroup{Status: tv.StatusNeed,
+			Members: []tv.ProviderEpisode{{Provider: "a", ProviderID: strconv.Itoa(i), Season: 1, Episode: i,
+				Name: "Part " + strconv.Itoa(i), Airdate: "2020-01-0" + strconv.Itoa(i)}}})
+	}
+	sub := tv.Subscription{Preferred: "a", Quality: tv.QualityHD, Path: "Some_Show", Identifier: tv.IdentifierEpcode}
+	if e.series, err = st.AddSeries(context.Background(), sub, r); err != nil {
+		t.Fatal(err)
+	}
+	eps, err := st.ListEpisodes(context.Background(), store.EpisodeFilter{SeriesID: &e.series})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ep := range eps {
+		e.eps = append(e.eps, ep.ID)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.mu.Lock()
+		body, ok := e.files[r.URL.Path]
+		stall := e.stall[r.URL.Path]
+		e.ranges[r.URL.Path] = append(e.ranges[r.URL.Path], r.Header.Get("Range"))
+		e.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if stall {
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			w.Write(body[:len(body)/2])
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(string(body)))
+	}))
+	t.Cleanup(srv.Close)
+	e.url = srv.URL
+
+	cfg := config.Root{}
+	cfg.Misc.TVDir, cfg.Misc.Audio, cfg.Misc.Language = e.tvdir, []string{"original"}, "en"
+	cfg.Retrievers.MaxAttempts, cfg.Retrievers.Parallel = 3, 1
+	cfg.Naming = config.Naming{Rename: true, Separator: "_", SeasonDirFormat: "s{{.Season}}",
+		CodeStyle:     `s{{printf "%02d" .Season}}e{{printf "%02d" .Episode}}{{if .EndEpisode}}-e{{printf "%02d" .EndEpisode}}{{end}}`,
+		DateStyle:     "2006.01.02",
+		EpisodeFormat: "{{.SafeShow}}-{{.Code}}.{{.SafeTitle}}"}
+	e.d = New(Options{Store: st, Retrievers: []retrieve.Retriever{retrieve.NewHTTP(srv.Client(), nil)},
+		Probes: probes.All(), Config: func(context.Context) config.Root { return cfg }, Owner: "me"})
+	return e
+}
+
+// offer serves body as key and records it as a candidate for the given episodes. The release
+// is named key.bin unless key has an extension of its own, so a test shows the file's real
+// extension comes from probing it.
+func (e *env) offer(key string, score int64, body []byte, episodes ...int64) {
+	e.t.Helper()
+	filename := key
+	if filepath.Ext(key) == "" {
+		filename += ".bin"
+	}
+	e.files["/"+key] = body
+	var sets []store.CandidateSet
+	for _, ep := range episodes {
+		sets = append(sets, store.CandidateSet{EpisodeID: ep, Searcher: "easynews", Candidates: []tv.Candidate{{
+			Filename: filename, DedupKey: key, Size: int64(len(body)), Score: score, Retriever: retrieve.HTTPName,
+			Payload: []byte(`{"url":"` + e.url + `/` + key + `"}`)}}})
+	}
+	// Each episode's set replaces its earlier one, so merge with what's there.
+	for i, set := range sets {
+		existing, err := e.st.ListCandidates(context.Background(), set.EpisodeID)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		for _, c := range existing {
+			sets[i].Candidates = append(sets[i].Candidates, *c)
+		}
+	}
+	if _, err := e.st.ReplaceCandidates(context.Background(), sets); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) episode(id int64) *tv.Episode {
+	e.t.Helper()
+	ep, err := e.st.Episode(context.Background(), id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return ep
+}
+
+func (e *env) candidate(ep int64, key string) *tv.Candidate {
+	e.t.Helper()
+	cs, err := e.st.ListCandidates(context.Background(), ep)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, c := range cs {
+		if c.DedupKey == key {
+			return c
+		}
+	}
+	e.t.Fatalf("no candidate %s for episode %d", key, ep)
+	return nil
+}
+
+// parts lists the temp files left in the season directory.
+func (e *env) parts() []string {
+	matches, _ := filepath.Glob(filepath.Join(e.tvdir, "Some_Show", "s1", ".stagehand-*"))
+	return matches
+}
+
+func TestDownloadRejectsThenRetrieves(t *testing.T) {
+	e := newEnv(t, 1)
+	ep := e.eps[0]
+	e.offer("sd", 50, fixture(t, "sd-untagged.mkv"), ep)
+	e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), ep)
+
+	res, err := e.d.Episode(context.Background(), Request{EpisodeID: ep})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(e.tvdir, "Some_Show", "s1", "Some_Show-s01e01.Part_1.mkv")
+	if res.Path != want {
+		t.Errorf("path %s, want %s", res.Path, want)
+	}
+	if got := []tv.Disposition{res.Attempts[0].Outcome, res.Attempts[1].Outcome}; !slices.Equal(got,
+		[]tv.Disposition{tv.DispositionRejected, tv.DispositionRetrieved}) {
+		t.Errorf("outcomes %v", got)
+	}
+	got := e.episode(ep)
+	if got.Status != tv.StatusHave || got.Filename != "s1/Some_Show-s01e01.Part_1.mkv" || got.File == nil || got.File.Height != 1080 {
+		t.Errorf("episode after download: %s %q %+v", got.Status, got.Filename, got.File)
+	}
+	if b, _ := os.ReadFile(want); string(b) != string(fixture(t, "hd-eng-fre.mkv")) {
+		t.Error("the file in place isn't the download")
+	}
+	if p := e.parts(); len(p) != 0 {
+		t.Errorf("temp files left behind: %v", p)
+	}
+}
+
+// With verification off the same wrong file is downloaded, which shows the rejection came from
+// verification.
+func TestNoVerify(t *testing.T) {
+	e := newEnv(t, 1)
+	e.offer("sd", 50, fixture(t, "sd-untagged.mkv"), e.eps[0])
+	res, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0], NoVerify: true})
+	if err != nil || !res.Retrieved() {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+}
+
+func TestMultiEpisodeFile(t *testing.T) {
+	e := newEnv(t, 2)
+	e.offer("double", 10, fixture(t, "hd-eng-fre.mkv"), e.eps...)
+	res, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[1]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range e.eps {
+		if ep := e.episode(id); ep.Status != tv.StatusHave || ep.Filename != "s1/Some_Show-s01e01-e02.Part_1--Part_2.mkv" {
+			t.Errorf("episode %d: %s %q", id, ep.Status, ep.Filename)
+		}
+	}
+	if n := len(e.ranges["/double"]); n != 1 {
+		t.Errorf("downloaded %d times, want once", n)
+	}
+	if len(res.Episodes) != 2 {
+		t.Errorf("result episodes %v", res.Episodes)
+	}
+}
+
+// A file that isn't ours is never overwritten. When the release's name says where it will go,
+// that's known before downloading. Otherwise it's found once the probe settles the extension.
+func TestRefusesAFileInTheWay(t *testing.T) {
+	for _, key := range []string{"hd.mkv", "hd"} {
+		t.Run(key, func(t *testing.T) {
+			e := newEnv(t, 1)
+			e.offer(key, 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+			dest := filepath.Join(e.tvdir, "Some_Show", "s1", "Some_Show-s01e01.Part_1.mkv")
+			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(dest, []byte("mine"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]}); !errors.Is(err, ErrDestinationExists) {
+				t.Fatalf("got %v", err)
+			}
+			if b, _ := os.ReadFile(dest); string(b) != "mine" {
+				t.Error("overwrote the file in the way")
+			}
+			if ep := e.episode(e.eps[0]); ep.RetrievalError == "" || ep.Status != tv.StatusNeed {
+				t.Errorf("episode: %s, error %q", ep.Status, ep.RetrievalError)
+			}
+			if n := len(e.ranges["/"+key]); key == "hd.mkv" && n != 0 {
+				t.Errorf("downloaded %d times before refusing", n)
+			}
+			// The partial is kept, for when the user has dealt with the file in the way.
+			if c := e.candidate(e.eps[0], key); c.Disposition != tv.DispositionFailed {
+				t.Errorf("candidate %s", c.Disposition)
+			}
+		})
+	}
+}
+
+func TestStrayPartials(t *testing.T) {
+	e := newEnv(t, 1)
+	dir := filepath.Join(e.tvdir, "Some_Show", "s1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stray, foreign := filepath.Join(dir, ".stagehand-999.part"), filepath.Join(dir, ".stagehand-notes.part")
+	for _, p := range []string{stray, foreign} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	if _, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]}); err != nil {
+		t.Fatal(err)
+	}
+	if exists(stray) {
+		t.Error("a partial no candidate holds survived")
+	}
+	if !exists(foreign) {
+		t.Error("deleted a file that isn't one of ours")
+	}
+}
+
+// A claim abandoned mid-download by another process is resumed from its partial.
+func TestResumesAnAbandonedClaim(t *testing.T) {
+	e := newEnv(t, 1)
+	body := fixture(t, "hd-eng-fre.mkv")
+	e.offer("hd", 10, body, e.eps[0])
+	ctx := context.Background()
+	dir := filepath.Join(e.tvdir, "Some_Show", "s1")
+	os.MkdirAll(dir, 0o755)
+	claim, err := e.st.ClaimCandidate(ctx, e.eps[0], store.ClaimOptions{Owner: "dead", Dir: dir, MaxAttempts: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claim.Primary().TempPath, body[:10000], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.PauseClaims(ctx, "dead"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.Episode(ctx, Request{EpisodeID: e.eps[0]}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.ranges["/hd"]; len(got) != 1 || got[0] != "bytes=10000-" {
+		t.Errorf("requests' ranges %q, want one resuming at 10000", got)
+	}
+	if ep := e.episode(e.eps[0]); ep.Status != tv.StatusHave {
+		t.Errorf("status %s", ep.Status)
+	}
+}
+
+// TestRecovery builds each state an interrupted download can be left in and checks what
+// recovery makes of it.
+func TestRecovery(t *testing.T) {
+	hd, sd := fixture(t, "hd-eng-fre.mkv"), fixture(t, "sd-untagged.mkv")
+	for _, tc := range []struct {
+		name string
+		// temp and dest are the files' contents, nil for absent. setDest records the
+		// destination as finalization does just before renaming.
+		temp, dest []byte
+		setDest    bool
+		live       bool
+		// What should come of it.
+		disposition tv.Disposition
+		status      tv.Status
+		destAfter   []byte
+		errorSet    bool
+	}{
+		{name: "nothing written", disposition: tv.DispositionPending, status: tv.StatusNeed},
+		{name: "partial to resume is left alone", temp: hd[:100], disposition: tv.DispositionActive, status: tv.StatusNeed},
+		{name: "a live claim is left alone", live: true, setDest: true, dest: hd, disposition: tv.DispositionActive,
+			status: tv.StatusNeed, destAfter: hd},
+		{name: "renamed but not recorded", setDest: true, dest: hd, disposition: tv.DispositionRetrieved,
+			status: tv.StatusHave, destAfter: hd},
+		{name: "renamed but fails verification", setDest: true, dest: sd, disposition: tv.DispositionRejected,
+			status: tv.StatusNeed},
+		{name: "named but not moved", setDest: true, temp: hd, disposition: tv.DispositionRetrieved,
+			status: tv.StatusHave, destAfter: hd},
+		{name: "something in the way", setDest: true, temp: hd, dest: []byte("theirs"), disposition: tv.DispositionFailed,
+			status: tv.StatusNeed, destAfter: []byte("theirs"), errorSet: true},
+		{name: "both gone", setDest: true, disposition: tv.DispositionFailed, status: tv.StatusNeed, errorSet: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, 1)
+			ctx := context.Background()
+			e.offer("hd", 10, hd, e.eps[0])
+			dir := filepath.Join(e.tvdir, "Some_Show", "s1")
+			os.MkdirAll(dir, 0o755)
+			claim, err := e.st.ClaimCandidate(ctx, e.eps[0], store.ClaimOptions{Owner: "dead", Dir: dir, MaxAttempts: 3})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := claim.Primary()
+			dest := filepath.Join(dir, "Some_Show-s01e01.Part_1.mkv")
+			if tc.temp != nil {
+				os.WriteFile(c.TempPath, tc.temp, 0o644)
+			}
+			if tc.dest != nil {
+				os.WriteFile(dest, tc.dest, 0o644)
+			}
+			if tc.setDest {
+				if err := e.st.SetDestPath(ctx, c.ID, "dead", dest); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !tc.live {
+				if err := e.st.PauseClaims(ctx, "dead"); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := e.d.Recover(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := e.candidate(e.eps[0], "hd"); got.Disposition != tc.disposition {
+				t.Errorf("candidate %s, want %s", got.Disposition, tc.disposition)
+			}
+			ep := e.episode(e.eps[0])
+			if ep.Status != tc.status || (ep.RetrievalError != "") != tc.errorSet {
+				t.Errorf("episode %s with error %q, want %s and error %v", ep.Status, ep.RetrievalError, tc.status, tc.errorSet)
+			}
+			b, err := os.ReadFile(dest)
+			if tc.destAfter == nil && err == nil {
+				t.Errorf("destination exists, want none")
+			}
+			if tc.destAfter != nil && string(b) != string(tc.destAfter) {
+				t.Errorf("destination holds %d bytes, want %d", len(b), len(tc.destAfter))
+			}
+			if tc.status == tv.StatusHave && exists(c.TempPath) {
+				t.Error("temp file left after completing")
+			}
+		})
+	}
+}
+
+func TestQueue(t *testing.T) {
+	e := newEnv(t, 3)
+	e.offer("e2", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[1])
+	e.offer("e1", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	results, err := e.d.RunQueue(context.Background(), 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int64
+	for _, r := range results {
+		if r.Retrieved() {
+			got = append(got, r.EpisodeID)
+		}
+	}
+	// In air date order, and the third has nothing to download.
+	if !slices.Equal(got, e.eps[:2]) {
+		t.Errorf("retrieved %v, want %v", got, e.eps[:2])
+	}
+}
+
+// A user's cancel discards the download and gives the attempt back. The process stopping only
+// pauses it, keeping the partial and the claim for the next run.
+func TestCancelAndPause(t *testing.T) {
+	for _, userCancel := range []bool{true, false} {
+		t.Run(map[bool]string{true: "cancel", false: "pause"}[userCancel], func(t *testing.T) {
+			e := newEnv(t, 1)
+			e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+			e.stall["/hd"] = true
+			ctx, stop := context.WithCancel(context.Background())
+			if userCancel {
+				ctx, stop = Cancel(context.Background())
+			}
+			done := make(chan error)
+			go func() {
+				_, err := e.d.Episode(ctx, Request{EpisodeID: e.eps[0]})
+				done <- err
+			}()
+			// Wait for the partial to have something in it.
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				if p := e.parts(); len(p) == 1 {
+					if fi, err := os.Stat(p[0]); err == nil && fi.Size() > 0 {
+						break
+					}
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the download never started")
+				}
+			}
+			stop()
+			<-done
+			c := e.candidate(e.eps[0], "hd")
+			if userCancel {
+				if c.Disposition != tv.DispositionPending || c.Attempts != 0 || len(e.parts()) != 0 {
+					t.Errorf("after cancelling: %s, %d attempts, partials %v", c.Disposition, c.Attempts, e.parts())
+				}
+			} else if c.Disposition != tv.DispositionActive || len(e.parts()) != 1 {
+				t.Errorf("after pausing: %s, partials %v", c.Disposition, e.parts())
+			}
+		})
+	}
+}
+
+// A file in the way isn't the candidate's fault, so refusing over and over must not use up the
+// candidate's attempts, or its partial would eventually be cleaned up as a stray.
+func TestRefusalSpendsNoAttempts(t *testing.T) {
+	e := newEnv(t, 1)
+	e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	dest := filepath.Join(e.tvdir, "Some_Show", "s1", "Some_Show-s01e01.Part_1.mkv")
+	os.MkdirAll(filepath.Dir(dest), 0o755)
+	os.WriteFile(dest, []byte("mine"), 0o644)
+	for range 5 {
+		if _, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]}); !errors.Is(err, ErrDestinationExists) {
+			t.Fatalf("got %v", err)
+		}
+	}
+	if c := e.candidate(e.eps[0], "hd"); c.Attempts != 0 || c.TempPath == "" || len(e.parts()) != 1 {
+		t.Errorf("after five refusals: %d attempts, temp %q, partials %v", c.Attempts, c.TempPath, e.parts())
+	}
+}
+
+// Recovering a download meant to replace the episode's own file only replaces it with one
+// that verifies.
+func TestRecoveryKeepsTheOldFileOverABadOne(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	hd := fixture(t, "hd-eng-fre.mkv")
+	e.offer("old", 10, hd, e.eps[0])
+	res, err := e.d.Episode(ctx, Request{EpisodeID: e.eps[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetEpisodeStatus(ctx, e.eps[:1], tv.StatusNeed); err != nil {
+		t.Fatal(err)
+	}
+	e.offer("new", 20, fixture(t, "sd-untagged.mkv"), e.eps[0])
+	claim, err := e.st.ClaimCandidate(ctx, e.eps[0], store.ClaimOptions{Owner: "dead",
+		Dir: filepath.Dir(res.Path), MaxAttempts: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(claim.Primary().TempPath, fixture(t, "sd-untagged.mkv"), 0o644)
+	if err := e.st.SetDestPath(ctx, claim.Primary().ID, "dead", res.Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.PauseClaims(ctx, "dead"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.d.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(res.Path); string(b) != string(hd) {
+		t.Error("the episode's file was replaced by one that fails verification")
+	}
+	if c := e.candidate(e.eps[0], "new"); c.Disposition != tv.DispositionRejected {
+		t.Errorf("candidate %s", c.Disposition)
+	}
+}

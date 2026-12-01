@@ -42,7 +42,7 @@ func (s *Store) ClaimCandidate(ctx context.Context, episodeID int64, o store.Cla
 		if active, err := hasActive(ctx, tx, episodeID); err != nil {
 			return err
 		} else if active {
-			return fmt.Errorf("episode %d already has an active candidate: %w", episodeID, store.ErrNoCandidate)
+			return fmt.Errorf("episode %d: %w: %w", episodeID, store.ErrEpisodeBusy, store.ErrNoCandidate)
 		}
 		id, err := pickCandidate(ctx, tx, episodeID, o)
 		if err != nil {
@@ -74,7 +74,7 @@ func (s *Store) ClaimCandidate(ctx context.Context, episodeID int64, o store.Cla
 					dest_path = NULL, claim_owner = ?, heartbeat_at = ?
 				WHERE id = ? RETURNING `+candidateColumns, tempPath, o.Owner, now, cid))
 			if isUnique(err) {
-				return fmt.Errorf("episode %d already has an active candidate: %w", episodeID, store.ErrNoCandidate)
+				return fmt.Errorf("episode %d: %w: %w", episodeID, store.ErrEpisodeBusy, store.ErrNoCandidate)
 			}
 			if err != nil {
 				return fmt.Errorf("claiming candidate %d: %w", cid, err)
@@ -560,4 +560,51 @@ func (s *Store) SetRetrievalError(ctx context.Context, episodeIDs []int64, messa
 		}
 		return nil
 	})
+}
+
+// Queue implements store.Store.
+func (s *Store) Queue(ctx context.Context, maxAttempts int, staleBefore time.Time) ([]store.QueueItem, error) {
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT e.id, e.series_id, s.name, e.season, e.episode, e.airdate,
+			EXISTS (SELECT 1 FROM episode_candidates c WHERE c.episode_id = e.id AND c.disposition = 'active'
+				AND (c.heartbeat_at IS NULL OR c.heartbeat_at < ?)) AS resume
+		FROM episodes e JOIN series s ON s.id = e.series_id
+		WHERE e.status IN (?, ?) AND e.orphaned = 0 AND s.paused = 0
+			AND (resume OR (
+				NOT EXISTS (SELECT 1 FROM episode_candidates a WHERE a.episode_id = e.id AND a.disposition = 'active')
+				AND EXISTS (SELECT 1 FROM episode_candidates c WHERE c.episode_id = e.id AND `+selectable+`)))
+		ORDER BY e.airdate IS NULL, e.airdate, e.season, e.episode, e.id`,
+		formatTime(staleBefore), int(tv.StatusNeed), int(tv.StatusNeedForced), maxAttempts)
+	if err != nil {
+		return nil, fmt.Errorf("reading the download queue: %w", err)
+	}
+	defer rows.Close()
+	var items []store.QueueItem
+	for rows.Next() {
+		var it store.QueueItem
+		var season, episode int
+		var airdate sql.NullString
+		if err := rows.Scan(&it.EpisodeID, &it.SeriesID, &it.Series, &season, &episode, &airdate, &it.Resume); err != nil {
+			return nil, fmt.Errorf("reading the download queue: %w", err)
+		}
+		it.Code, it.Airdate = tv.FormatCode(season, episode), airdate.String
+		items = append(items, it)
+	}
+	return items, rows.Err()
+}
+
+// TempPathInUse implements store.Store.
+func (s *Store) TempPathInUse(ctx context.Context, path string, maxAttempts int) (bool, error) {
+	var n int
+	err := s.reader.QueryRowContext(ctx, `SELECT count(*) FROM episode_candidates
+		WHERE temp_path = ? AND (disposition = 'active' OR (`+selectable+`))`, path, maxAttempts).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("checking who holds %s: %w", path, err)
+	}
+	return n > 0, nil
+}
+
+// ForgetTempPath implements store.Store.
+func (s *Store) ForgetTempPath(ctx context.Context, path string) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error { return forgetTempPath(ctx, tx, path) })
 }

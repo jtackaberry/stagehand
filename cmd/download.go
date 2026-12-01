@@ -1,0 +1,318 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"go.urandom.ca/stagehand/internal/app"
+	"go.urandom.ca/stagehand/internal/config"
+	"go.urandom.ca/stagehand/internal/download"
+	"go.urandom.ca/stagehand/internal/httpx"
+	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/media/probes"
+	"go.urandom.ca/stagehand/internal/naming"
+	"go.urandom.ca/stagehand/internal/retrieve"
+	"go.urandom.ca/stagehand/internal/search"
+	"go.urandom.ca/stagehand/internal/store"
+	"go.urandom.ca/stagehand/internal/tv"
+)
+
+var (
+	downloadCmd = &cobra.Command{
+		Use:   "download <series> <code>...",
+		Short: "Download episodes now: claim, fetch, verify and file them in the library",
+		Long: "Runs the retrieval pipeline for each episode, moving on to the next candidate when " +
+			"one is rejected. Interrupting pauses the download, and running it again resumes. " +
+			"--dry-run shows the candidate and destination without downloading.\n\n" + episodeCodesHelp,
+		Args: cobra.MinimumNArgs(2),
+		RunE: runDownload,
+	}
+
+	downloadFlags struct {
+		dryRun, noVerify bool
+		candidate        int64
+	}
+
+	queueCmd = &cobra.Command{
+		Use:   "queue",
+		Short: "Inspect and run the download queue",
+	}
+
+	queueListCmd = &cobra.Command{
+		Use:   "list",
+		Short: "List episodes with something to download, in the order they'd be downloaded",
+		Args:  cobra.NoArgs,
+		RunE:  runQueueList,
+	}
+
+	queueRunCmd = &cobra.Command{
+		Use:   "run",
+		Short: "Download everything queued, once",
+		Args:  cobra.NoArgs,
+		RunE:  runQueueRun,
+	}
+
+	queueRunFlags struct {
+		limit int
+	}
+)
+
+func init() {
+	f := downloadCmd.Flags()
+	f.BoolVar(&downloadFlags.dryRun, "dry-run", false, `show what would be downloaded and where, without downloading`)
+	f.BoolVar(&downloadFlags.noVerify, "no-verify", false, `skip checking the file's contents`)
+	f.Int64Var(&downloadFlags.candidate, "candidate", 0, `download this candidate rather than the best`)
+	rootCmd.AddCommand(downloadCmd)
+
+	queueRunCmd.Flags().IntVar(&queueRunFlags.limit, "limit", 0, `download at most this many episodes, 0 for all`)
+	queueCmd.AddCommand(queueListCmd, queueRunCmd)
+	rootCmd.AddCommand(queueCmd)
+}
+
+// newDownloader builds the downloader with the HTTP retriever.
+//
+// Downloads go out from the search bind address, since they go to the same service the search
+// found them on. The development response cache is never used: it can't hold gigabytes and
+// isn't meant to.
+func newDownloader(stagehand *app.App, cfg config.Root) (*download.Downloader, error) {
+	opts := httpOptions(cfg)
+	opts.CacheDir = ""
+	opts.BindAddress = searchBindAddress(cfg)
+	opts.Streaming = true
+	opts.Timeout = time.Minute
+	client, err := httpx.New(opts)
+	if err != nil {
+		return nil, err
+	}
+	creds := func(c *tv.Candidate) (string, string) {
+		// Credentials are looked up per download, never stored with the candidate.
+		cfg := stagehand.Settings.Config(context.Background())
+		if c.Searcher == search.EasynewsName {
+			return cfg.Searchers.Easynews.Username, cfg.Searchers.Easynews.Password
+		}
+		return "", ""
+	}
+	return download.New(download.Options{
+		Store:      stagehand.Store,
+		Retrievers: []retrieve.Retriever{retrieve.NewHTTP(client, creds)},
+		Probes:     probes.All(),
+		Config:     stagehand.Settings.Config,
+	}), nil
+}
+
+// progressPrinter writes a progress line per candidate to w at most every interval.
+func progressPrinter(w io.Writer, interval time.Duration) func(*tv.Candidate, retrieve.Progress) {
+	var mu sync.Mutex
+	last := map[int64]time.Time{}
+	return func(c *tv.Candidate, p retrieve.Progress) {
+		mu.Lock()
+		defer mu.Unlock()
+		if time.Since(last[c.ID]) < interval && (p.Total == 0 || p.Position < p.Total) {
+			return
+		}
+		last[c.ID] = time.Now()
+		pct := ""
+		if p.Total > 0 {
+			pct = fmt.Sprintf(" %3d%%", p.Position*100/p.Total)
+		}
+		fmt.Fprintf(w, "%s%s %s of %s, %s/s\n", c.Filename, pct, humanSize(p.Position), humanSize(p.Total),
+			humanSize(p.Rate))
+	}
+}
+
+func runDownload(cmd *cobra.Command, args []string) error {
+	ctx, cancel := interruptible()
+	defer cancel()
+	stagehand, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer stagehand.Close()
+	cfg := stagehand.Settings.Config(ctx)
+
+	s, eps, err := selectEpisodes(ctx, stagehand.Store, args[0], args[1:])
+	if err != nil {
+		return err
+	}
+	if downloadFlags.dryRun {
+		return dryRun(ctx, cmd, stagehand.Store, cfg, s, eps)
+	}
+	d, err := newDownloader(stagehand, cfg)
+	if err != nil {
+		return err
+	}
+	// On the way out, interrupted or not, the claims are paused so the next run resumes them
+	// at once.
+	defer func() {
+		if err := d.Pause(context.Background()); err != nil {
+			log.Info("couldn't pause downloads", "error", err)
+		}
+	}()
+	if err := d.Recover(ctx); err != nil {
+		return err
+	}
+
+	var results []*download.Result
+	var failed error
+	for _, ep := range eps {
+		res, err := d.Episode(ctx, download.Request{EpisodeID: ep.ID, CandidateID: downloadFlags.candidate,
+			NoVerify: downloadFlags.noVerify, Progress: progressPrinter(cmd.ErrOrStderr(), 5*time.Second)})
+		if res != nil {
+			results = append(results, res)
+		}
+		if ctx.Err() != nil {
+			fmt.Fprintln(cmd.ErrOrStderr(), "interrupted: the download is paused and resumes when run again")
+			break
+		}
+		if err != nil {
+			failed = errors.Join(failed, fmt.Errorf("%s: %w", ep.Code(), err))
+			if errors.Is(err, tv.ErrRetrieverUnusable) {
+				break
+			}
+		}
+	}
+	if rootFlags.json {
+		if err := printJSON(results); err != nil {
+			return err
+		}
+	} else {
+		printResults(stdout(cmd), results)
+	}
+	if failed != nil && errors.Is(failed, store.ErrNoCandidate) {
+		return exitWith(exitNotFound, failed)
+	}
+	return failed
+}
+
+func printResults(out io.Writer, results []*download.Result) {
+	for _, r := range results {
+		for _, a := range r.Attempts {
+			line := fmt.Sprintf("episode %d: candidate %d %s: %s", r.EpisodeID, a.CandidateID, a.Filename, a.Outcome)
+			if a.Reason != "" {
+				line += " (" + a.Reason + ")"
+			}
+			fmt.Fprintln(out, line)
+		}
+		if r.Retrieved() {
+			fmt.Fprintf(out, "episode %d: retrieved to %s\n", r.EpisodeID, r.Path)
+		}
+	}
+}
+
+type dryRunReport struct {
+	EpisodeID int64         `json:"episode_id"`
+	Code      string        `json:"code"`
+	Candidate *tv.Candidate `json:"candidate,omitempty"`
+	// Path is where the file would go, judging its extension by the release's name. The real
+	// one comes from probing the download.
+	Path string `json:"path,omitempty"`
+}
+
+func dryRun(ctx context.Context, cmd *cobra.Command, st store.Store, cfg config.Root, s *tv.Series, eps []*tv.Episode) error {
+	namer, err := naming.Compile(cfg.Naming.Format())
+	if err != nil {
+		return err
+	}
+	dir := s.Path
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(cfg.Misc.TVDir, dir)
+	}
+	var reports []dryRunReport
+	for _, ep := range eps {
+		r := dryRunReport{EpisodeID: ep.ID, Code: ep.Code()}
+		cands, err := st.ListCandidates(ctx, ep.ID)
+		if err != nil {
+			return err
+		}
+		for _, c := range cands {
+			if (downloadFlags.candidate == 0 || c.ID == downloadFlags.candidate) && selectable(c, cfg.Retrievers.MaxAttempts) {
+				r.Candidate = c
+				break
+			}
+		}
+		if r.Candidate != nil {
+			rel, err := namer.Path(naming.Request{Show: s.Name, Identifier: s.Identifier, Episodes: []*tv.Episode{ep},
+				Ext: strings.TrimPrefix(filepath.Ext(r.Candidate.Filename), "."), Release: r.Candidate.Filename})
+			if err != nil {
+				return err
+			}
+			r.Path = filepath.Join(dir, rel)
+		}
+		reports = append(reports, r)
+	}
+	if rootFlags.json {
+		return printJSON(reports)
+	}
+	out := stdout(cmd)
+	for _, r := range reports {
+		if r.Candidate == nil {
+			fmt.Fprintf(out, "%s: nothing to download\n", r.Code)
+			continue
+		}
+		fmt.Fprintf(out, "%s: candidate %d %s (score %d, %s)\n    -> %s\n", r.Code, r.Candidate.ID, r.Candidate.Filename,
+			r.Candidate.Score, humanSize(r.Candidate.Size), r.Path)
+	}
+	return nil
+}
+
+func runQueueList(cmd *cobra.Command, args []string) error {
+	ctx := context.Background()
+	stagehand, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer stagehand.Close()
+	cfg := stagehand.Settings.Config(ctx)
+	items, err := stagehand.Store.Queue(ctx, cfg.Retrievers.MaxAttempts, time.Now().Add(-download.StaleAfter))
+	if err != nil {
+		return err
+	}
+	if rootFlags.json {
+		return printJSON(items)
+	}
+	out := stdout(cmd)
+	for _, it := range items {
+		resume := ""
+		if it.Resume {
+			resume = "  (resume)"
+		}
+		fmt.Fprintf(out, "%-10s %-30s %s%s\n", orDash(it.Airdate), it.Series, it.Code, resume)
+	}
+	return nil
+}
+
+func runQueueRun(cmd *cobra.Command, args []string) error {
+	ctx, cancel := interruptible()
+	defer cancel()
+	stagehand, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer stagehand.Close()
+	d, err := newDownloader(stagehand, stagehand.Settings.Config(ctx))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := d.Pause(context.Background()); err != nil {
+			log.Info("couldn't pause downloads", "error", err)
+		}
+	}()
+	results, err := d.RunQueue(ctx, queueRunFlags.limit, progressPrinter(cmd.ErrOrStderr(), 5*time.Second))
+	if rootFlags.json {
+		if jerr := printJSON(results); jerr != nil {
+			return jerr
+		}
+	} else {
+		printResults(stdout(cmd), results)
+	}
+	return err
+}
