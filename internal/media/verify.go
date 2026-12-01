@@ -102,11 +102,11 @@ func verifyResolution(info *Info, q tv.Quality) error {
 func verifyLanguage(info *Info, c Criteria) error {
 	var have []string
 	for _, a := range info.Audio {
-		if l := NormalizeLanguage(a.Language); !slices.Contains(have, l) {
+		if l := tv.NormalizeLanguage(a.Language); !slices.Contains(have, l) {
 			have = append(have, l)
 		}
 	}
-	untagged := slices.Contains(have, Undetermined)
+	untagged := slices.Contains(have, tv.Undetermined)
 
 	// Most single-language releases don't tag their audio at all, so an untagged file is
 	// accepted unless its name admits to being a dub.
@@ -121,7 +121,7 @@ func verifyLanguage(info *Info, c Criteria) error {
 	}
 	want := make([]string, len(c.Languages))
 	for i, l := range c.Languages {
-		want[i] = NormalizeLanguage(l)
+		want[i] = tv.NormalizeLanguage(l)
 	}
 	for _, l := range have {
 		if slices.Contains(want, l) {
@@ -130,7 +130,7 @@ func verifyLanguage(info *Info, c Criteria) error {
 	}
 	// Releases commonly tag an added dub but leave the original track untagged, so an
 	// untagged track beside tagged ones is taken to be the original language.
-	if original := NormalizeLanguage(c.Original); untagged && original != Undetermined && slices.Contains(want, original) {
+	if original := tv.NormalizeLanguage(c.Original); untagged && original != tv.Undetermined && slices.Contains(want, original) {
 		log.Debug("taking the untagged audio track as the original language",
 			"file", c.Filename, "original", original, "tracks", have)
 		return nil

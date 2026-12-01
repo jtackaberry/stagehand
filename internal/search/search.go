@@ -39,9 +39,13 @@ type SeriesRef struct {
 	// replace Name for querying, and are accepted alongside it for matching; see Spellings.
 	SearchString string
 	// Runtime is in minutes.
-	Runtime    int
-	Quality    tv.Quality
-	Language   string
+	Runtime int
+	Quality tv.Quality
+	// Audio is the acceptable audio languages as ISO 639-2/T codes, most preferred first.
+	Audio []string
+	// Original is the language the series was made in, which an untagged release is taken
+	// to be. Empty when unknown.
+	Original   string
 	Identifier tv.Identifier
 	// Absolute enables absolute-number aliases and matching.
 	Absolute bool

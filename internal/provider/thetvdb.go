@@ -421,8 +421,9 @@ func (t *TheTVDB) Series(ctx context.Context, id, ordering string) (*Series, err
 		Status:   seriesStatus(record.Status.Name),
 		Poster:   record.Image,
 		// TheTVDB publishes one image for a series, used for both purposes.
-		Banner: record.Image,
-		Refs:   map[tv.RefKind]string{},
+		Banner:           record.Image,
+		Refs:             map[tv.RefKind]string{},
+		OriginalLanguage: theTVDBOriginalLanguage(record.OriginalLanguage),
 	}
 	for _, genre := range record.Genres {
 		if name := strings.ToLower(strings.TrimSpace(genre.Name)); name != "" {

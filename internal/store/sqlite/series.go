@@ -17,8 +17,8 @@ import (
 
 // seriesColumns is what every series read selects, in the order scanSeries expects.
 const seriesColumns = `id, preferred, ordering, quality, path, flat, paused, upgrade, identifier,
-	search_string, language, warn_conflicts, name, overview, status, started, runtime, airtime,
-	imdb_id, genres, poster_url, banner_url, conflict_ratio, conflict_acked, added_at, refreshed_at`
+	search_string, audio, warn_conflicts, name, overview, status, started, runtime, airtime,
+	imdb_id, genres, original_language, poster_url, banner_url, conflict_ratio, conflict_acked, added_at, refreshed_at`
 
 // AddSeries subscribes to a series and applies its first refresh in one transaction.
 func (s *Store) AddSeries(ctx context.Context, sub tv.Subscription, r tv.SeriesRefresh) (int64, error) {
@@ -39,10 +39,10 @@ func (s *Store) AddSeries(ctx context.Context, sub tv.Subscription, r tv.SeriesR
 		}
 		res, err := tx.ExecContext(ctx, `
 			INSERT INTO series (preferred, ordering, quality, path, flat, paused, upgrade, identifier,
-				search_string, language, warn_conflicts, name, added_at)
+				search_string, audio, warn_conflicts, name, added_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`,
 			sub.Preferred, nullString(sub.Ordering), string(sub.Quality), sub.Path, sub.Flat, sub.Paused,
-			sub.Upgrade, string(sub.Identifier), nullString(sub.SearchString), nullString(sub.Language),
+			sub.Upgrade, string(sub.Identifier), nullString(sub.SearchString), audioJSON(sub.Audio),
 			sub.WarnConflicts, formatTime(time.Now()))
 		if err != nil {
 			return fmt.Errorf("inserting series: %w", err)
@@ -158,10 +158,11 @@ func applyRefresh(ctx context.Context, tx *sql.Tx, seriesID int64, preferred str
 	// renaming the series must not relocate it.
 	_, err = tx.ExecContext(ctx, `
 		UPDATE series SET name = ?, overview = ?, status = ?, started = ?, runtime = ?, airtime = ?,
-			imdb_id = ?, genres = ?, poster_url = ?, banner_url = ?, refreshed_at = ?
+			imdb_id = ?, genres = ?, original_language = ?, poster_url = ?, banner_url = ?, refreshed_at = ?
 		WHERE id = ?`,
 		info.Name, nullString(info.Overview), int(info.Status), nullString(info.Started), nullInt(info.Runtime),
-		nullString(info.Airtime), nullString(info.IMDBID), string(genres), nullString(info.Poster),
+		nullString(info.Airtime), nullString(info.IMDBID), string(genres), nullString(info.OriginalLanguage),
+		nullString(info.Poster),
 		nullString(info.Banner), formatTime(time.Now()), seriesID)
 	if err != nil {
 		return tv.EpisodePlan{}, fmt.Errorf("updating series %d: %w", seriesID, err)
@@ -278,10 +279,10 @@ func (s *Store) UpdateSubscription(ctx context.Context, seriesID int64, sub tv.S
 func updateSubscription(ctx context.Context, tx *sql.Tx, seriesID int64, sub tv.Subscription) error {
 	res, err := tx.ExecContext(ctx, `
 		UPDATE series SET preferred = ?, ordering = ?, quality = ?, path = ?, flat = ?, paused = ?,
-			upgrade = ?, identifier = ?, search_string = ?, language = ?, warn_conflicts = ?
+			upgrade = ?, identifier = ?, search_string = ?, audio = ?, warn_conflicts = ?
 		WHERE id = ?`,
 		sub.Preferred, nullString(sub.Ordering), string(sub.Quality), sub.Path, sub.Flat, sub.Paused,
-		sub.Upgrade, string(sub.Identifier), nullString(sub.SearchString), nullString(sub.Language),
+		sub.Upgrade, string(sub.Identifier), nullString(sub.SearchString), audioJSON(sub.Audio),
 		sub.WarnConflicts, seriesID)
 	if err != nil {
 		return fmt.Errorf("updating series %d: %w", seriesID, err)
@@ -388,20 +389,21 @@ func (s *Store) querySeries(ctx context.Context, where string, args ...any) ([]*
 
 func scanSeries(rows *sql.Rows) (*tv.Series, error) {
 	var (
-		sr                                               tv.Series
-		ordering, search, language, overview, started    sql.NullString
-		airtime, imdb, genres, poster, banner, refreshed sql.NullString
-		quality, identifier, added                       string
-		runtime                                          sql.NullInt64
-		status                                           int
+		sr                                              tv.Series
+		ordering, search, audio, overview, started      sql.NullString
+		airtime, imdb, genres, original, poster, banner sql.NullString
+		refreshed                                       sql.NullString
+		quality, identifier, added                      string
+		runtime                                         sql.NullInt64
+		status                                          int
 	)
 	err := rows.Scan(&sr.ID, &sr.Preferred, &ordering, &quality, &sr.Path, &sr.Flat, &sr.Paused, &sr.Upgrade,
-		&identifier, &search, &language, &sr.WarnConflicts, &sr.Name, &overview, &status, &started, &runtime,
-		&airtime, &imdb, &genres, &poster, &banner, &sr.ConflictRatio, &sr.ConflictAcked, &added, &refreshed)
+		&identifier, &search, &audio, &sr.WarnConflicts, &sr.Name, &overview, &status, &started, &runtime,
+		&airtime, &imdb, &genres, &original, &poster, &banner, &sr.ConflictRatio, &sr.ConflictAcked, &added, &refreshed)
 	if err != nil {
 		return nil, fmt.Errorf("reading series: %w", err)
 	}
-	sr.Ordering, sr.SearchString, sr.Language = ordering.String, search.String, language.String
+	sr.Ordering, sr.SearchString, sr.OriginalLanguage = ordering.String, search.String, original.String
 	sr.Quality, sr.Identifier = tv.Quality(quality), tv.Identifier(identifier)
 	sr.Overview, sr.Started, sr.Airtime, sr.IMDBID = overview.String, started.String, airtime.String, imdb.String
 	sr.Poster, sr.Banner = poster.String, banner.String
@@ -409,6 +411,11 @@ func scanSeries(rows *sql.Rows) (*tv.Series, error) {
 	if genres.Valid && genres.String != "" {
 		if err := json.Unmarshal([]byte(genres.String), &sr.Genres); err != nil {
 			return nil, fmt.Errorf("series %d: genres: %w", sr.ID, err)
+		}
+	}
+	if audio.Valid && audio.String != "" {
+		if err := json.Unmarshal([]byte(audio.String), &sr.Audio); err != nil {
+			return nil, fmt.Errorf("series %d: audio: %w", sr.ID, err)
 		}
 	}
 	if sr.AddedAt, err = parseTime(added); err != nil {
@@ -475,4 +482,13 @@ func nullInt(n int) any {
 		return nil
 	}
 	return n
+}
+
+// audioJSON encodes an audio preference for storage, NULL when there's none.
+func audioJSON(prefs []string) any {
+	if len(prefs) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(prefs) // A []string can't fail to marshal.
+	return string(b)
 }

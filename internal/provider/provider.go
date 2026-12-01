@@ -90,8 +90,11 @@ type Series struct {
 	Airtime  string          `json:"airtime,omitempty"` // HH:MM
 	Status   tv.SeriesStatus `json:"status"`
 	Genres   []string        `json:"genres,omitempty"`
-	Poster   string          `json:"poster,omitempty"`
-	Banner   string          `json:"banner,omitempty"`
+	// OriginalLanguage is the ISO 639-2/T code of the language the series was made in, empty
+	// when the provider doesn't say.
+	OriginalLanguage string `json:"original_language,omitempty"`
+	Poster           string `json:"poster,omitempty"`
+	Banner           string `json:"banner,omitempty"`
 
 	// Refs holds the cross-references this provider published. Worth storing: they make
 	// working out that two providers mean the same series a lookup rather than a guess.

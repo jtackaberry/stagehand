@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/tv"
 )
 
 // TheTVDB returns names in a series' original language unless asked for a translation, so an
@@ -120,4 +121,20 @@ func (t *TheTVDB) translatedEpisodes(ctx context.Context, id, ordering string) (
 		log.Debug("thetvdb translation incomplete, original names used", "id", id, "language", t.language, "untranslated", missing)
 	}
 	return episodes, nil
+}
+
+// theTVDBOriginalLanguage turns TheTVDB's language code into ISO 639-2/T. TheTVDB's codes are
+// mostly 639-2/T already, apart from a few regional inventions of its own.
+func theTVDBOriginalLanguage(code string) string {
+	switch code {
+	case "":
+		return ""
+	case "zhtw", "yue":
+		// Taiwanese Mandarin, and Cantonese, which audio tags call Chinese.
+		code = "zho"
+	}
+	if lang := tv.NormalizeLanguage(code); lang != tv.Undetermined {
+		return lang
+	}
+	return ""
 }

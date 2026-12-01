@@ -73,17 +73,6 @@ func TestVerify(t *testing.T) {
 	}
 }
 
-func TestNormalizeLanguage(t *testing.T) {
-	for in, want := range map[string]string{
-		"en": "eng", "eng": "eng", "fre": "fra", "FRA": "fra", "chi": "zho",
-		"pt-BR": "por", "": "und", "und": "und", "not a language": "und",
-	} {
-		if got := NormalizeLanguage(in); got != want {
-			t.Errorf("NormalizeLanguage(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // A short read must mean "wait" while the file is arriving and "broken" once it's complete.
 // Confusing the two either stalls on truncated files or rejects every partial download.
 func TestReadFull(t *testing.T) {

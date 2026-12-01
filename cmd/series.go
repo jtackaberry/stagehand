@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/config/loader"
 	"go.urandom.ca/stagehand/internal/library"
 	"go.urandom.ca/stagehand/internal/log"
@@ -62,7 +63,10 @@ var (
 		Use:   "set <series> key=value...",
 		Short: "Change subscription settings",
 		Long: "Keys: provider, ordering, quality, path, flat, paused, identifier, search_string, " +
-			"language, warn_conflicts. An empty value clears ordering, search_string and language.\n\n" +
+			"audio, warn_conflicts. An empty value clears ordering, search_string and audio.\n\n" +
+			"audio is the audio languages you'll accept, most preferred first and comma-separated: " +
+			"codes such as en or ja, and original for whatever the series was made in. Empty " +
+			"means misc.audio.\n\n" +
 			"search_string is the title spelled your own way, or several ways separated by commas. " +
 			"Searches query those instead of the series name, and releases may use any of them or " +
 			"the name.\n\n" +
@@ -104,9 +108,9 @@ var (
 	}
 
 	seriesFlags struct {
-		quality, path, identifier, searchString, language, catalogue string
-		provider                                                     string
-		flat, paused, episodes, all, yes, undo                       bool
+		quality, path, identifier, searchString, audio, catalogue string
+		provider                                                  string
+		flat, paused, episodes, all, yes, undo                    bool
 	}
 )
 
@@ -117,7 +121,7 @@ func init() {
 	f.BoolVar(&seriesFlags.flat, "flat", false, `put episodes directly in the series directory, without season directories`)
 	f.StringVar(&seriesFlags.identifier, "identifier", "epcode", `how releases name episodes: epcode or date`)
 	f.StringVar(&seriesFlags.searchString, "search-string", "", `query these comma-separated spellings instead of the series name, and accept them in release names`)
-	f.StringVar(&seriesFlags.language, "language", "", `language to prefer, overriding misc.language`)
+	f.StringVar(&seriesFlags.audio, "audio", "", `audio languages to accept, most preferred first, overriding misc.audio (e.g. "en,original")`)
 	f.StringVar(&seriesFlags.catalogue, "catalogue", "none", `episodes already aired: none or aired`)
 	f.BoolVar(&seriesFlags.paused, "paused", false, `subscribe paused`)
 	f.StringVar(&seriesFlags.provider, "provider", "", `provider to search when adding by name (default: the first enabled)`)
@@ -147,6 +151,10 @@ func runSeriesAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return usageErrorf("%v", err)
 	}
+	audio, err := tv.ParseAudio(seriesFlags.audio)
+	if err != nil {
+		return usageErrorf("--audio: %v", err)
+	}
 
 	ctx, stop := interruptible()
 	defer stop()
@@ -172,7 +180,7 @@ func runSeriesAdd(cmd *cobra.Command, args []string) error {
 		ID:       id,
 		Subscription: tv.Subscription{
 			Quality: quality, Path: seriesFlags.path, Flat: seriesFlags.flat, Paused: seriesFlags.paused,
-			Identifier: identifier, SearchString: seriesFlags.searchString, Language: seriesFlags.language,
+			Identifier: identifier, SearchString: seriesFlags.searchString, Audio: audio,
 			WarnConflicts: true,
 		},
 		Catalogue: catalogue,
@@ -194,7 +202,7 @@ func runSeriesAdd(cmd *cobra.Command, args []string) error {
 	if rootFlags.json {
 		return printJSON(s)
 	}
-	printSeries(cmd, s)
+	printSeries(cmd, s, stagehand.Settings.Config(ctx).Misc)
 	return nil
 }
 
@@ -269,7 +277,7 @@ func runSeriesShow(cmd *cobra.Command, args []string) error {
 			Episodes []*tv.Episode `json:"episodes"`
 		}{s, nonNil(eps)})
 	}
-	printSeries(cmd, s)
+	printSeries(cmd, s, stagehand.Settings.Config(ctx).Misc)
 	if seriesFlags.episodes {
 		fmt.Fprintln(stdout(cmd))
 		return printEpisodes(cmd, eps, nil)
@@ -277,7 +285,7 @@ func runSeriesShow(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func printSeries(cmd *cobra.Command, s *tv.Series) {
+func printSeries(cmd *cobra.Command, s *tv.Series, misc config.Misc) {
 	out := stdout(cmd)
 	row := func(k string, v any) { fmt.Fprintf(out, "%-16s %v\n", k, v) }
 	row("id", s.ID)
@@ -304,8 +312,15 @@ func printSeries(cmd *cobra.Command, s *tv.Series) {
 	ref := search.SeriesRef{Name: s.Name, SearchString: s.SearchString}
 	row("queried as", strings.Join(ref.QueryTitles(), "; "))
 	row("matched as", strings.Join(ref.MatchTitles(), "; "))
-	if s.Language != "" {
-		row("language", s.Language)
+	langs, original := s.AudioLanguages(misc.Audio, misc.Language)
+	audio := strings.Join(s.Audio, ",")
+	if audio == "" {
+		audio = strings.Join(misc.Audio, ",") + " (misc.audio)"
+	}
+	row("audio", fmt.Sprintf("%s, so %s", audio, orDash(strings.Join(langs, " then "))))
+	row("original language", orDash(s.OriginalLanguage))
+	if s.OriginalLanguage == "" && original != "" {
+		row("", fmt.Sprintf("unknown to providers, taken as %s from misc.language", original))
 	}
 	row("flat", s.Flat)
 	row("paused", s.Paused)
@@ -371,7 +386,7 @@ func runSeriesSet(cmd *cobra.Command, args []string) error {
 	if rootFlags.json {
 		return printJSON(s)
 	}
-	printSeries(cmd, s)
+	printSeries(cmd, s, stagehand.Settings.Config(ctx).Misc)
 	return nil
 }
 
@@ -391,8 +406,8 @@ func setSubscriptionField(sub *tv.Subscription, key, value string) error {
 		sub.Identifier, err = tv.ParseIdentifier(value)
 	case "search_string":
 		sub.SearchString = value
-	case "language":
-		sub.Language = value
+	case "audio":
+		sub.Audio, err = tv.ParseAudio(value)
 	case "flat":
 		sub.Flat, err = loader.ParseBool(value)
 	case "paused":
@@ -429,7 +444,7 @@ func runSeriesAck(cmd *cobra.Command, args []string) error {
 	if rootFlags.json {
 		return printJSON(s)
 	}
-	printSeries(cmd, s)
+	printSeries(cmd, s, stagehand.Settings.Config(ctx).Misc)
 	return nil
 }
 
@@ -473,7 +488,7 @@ func runSeriesSwitch(cmd *cobra.Command, arg, to string) error {
 			renumbered++
 		}
 	}
-	printSeries(cmd, s)
+	printSeries(cmd, s, stagehand.Settings.Config(ctx).Misc)
 	fmt.Fprintf(stdout(cmd), "\n%d episodes renumbered, %d added, %d orphaned, %d removed\n",
 		renumbered, len(plan.Insert), len(plan.Orphan), len(plan.Delete))
 	return nil

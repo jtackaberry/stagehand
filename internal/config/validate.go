@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/tv"
 )
 
 // validate checks the values viper can't check for us. Type errors are caught by
@@ -28,6 +29,12 @@ func validate(cfg *Root, last Root) error {
 		if hour < 0 || hour > 23 {
 			return fmt.Errorf("config: searchers.hours: %d is not an hour of the day (0-23)", hour)
 		}
+	}
+	if len(cfg.Misc.Audio) == 0 {
+		return fmt.Errorf("config: misc.audio: empty, so no audio would ever be acceptable (want e.g. [original])")
+	}
+	if err := tv.ValidateAudio(cfg.Misc.Audio); err != nil {
+		return fmt.Errorf("config: misc.audio: %w", err)
 	}
 	if cfg.Retrievers.MaxAttempts < 1 {
 		return fmt.Errorf("config: retrievers.max_attempts: %d would never try anything (want 1 or more)",

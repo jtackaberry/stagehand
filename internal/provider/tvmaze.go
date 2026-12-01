@@ -37,7 +37,9 @@ type tvmazeShow struct {
 	Runtime   int      `json:"runtime"`
 	Status    string   `json:"status"`
 	Genres    []string `json:"genres"`
-	Schedule  struct {
+	// Language is the name of the language the show was made in, such as "Japanese".
+	Language string `json:"language"`
+	Schedule struct {
 		Time string   `json:"time"`
 		Days []string `json:"days"`
 	} `json:"schedule"`
@@ -242,15 +244,16 @@ func (t *TVmaze) Series(ctx context.Context, id, ordering string) (*Series, erro
 	}
 
 	series := &Series{
-		ID:       strconv.FormatInt(show.ID, 10),
-		Name:     show.Name,
-		Overview: plainText(show.Summary),
-		Started:  show.Premiered,
-		Runtime:  show.Runtime,
-		Airtime:  normalizeAirtime(show.Schedule.Time),
-		Status:   tvmazeStatus(show.Status),
-		Poster:   posterOf(show.Image),
-		Refs:     map[tv.RefKind]string{},
+		ID:               strconv.FormatInt(show.ID, 10),
+		Name:             show.Name,
+		Overview:         plainText(show.Summary),
+		Started:          show.Premiered,
+		Runtime:          show.Runtime,
+		Airtime:          normalizeAirtime(show.Schedule.Time),
+		Status:           tvmazeStatus(show.Status),
+		Poster:           posterOf(show.Image),
+		Refs:             map[tv.RefKind]string{},
+		OriginalLanguage: tvmazeLanguage(show.Language),
 	}
 	for _, genre := range show.Genres {
 		if name := strings.ToLower(strings.TrimSpace(genre)); name != "" {
@@ -507,4 +510,36 @@ func plainText(value string) string {
 	}
 	stripped := tagPattern.ReplaceAllString(value, " ")
 	return strings.Join(strings.Fields(html.UnescapeString(stripped)), " ")
+}
+
+// tvmazeLanguages maps the language names TVmaze uses to ISO 639-1 codes. TVmaze names
+// languages in English rather than giving codes, and x/text can't read names, so this covers
+// the languages television is realistically made in.
+var tvmazeLanguages = map[string]string{
+	"afrikaans": "af", "albanian": "sq", "arabic": "ar", "armenian": "hy", "azerbaijani": "az",
+	"basque": "eu", "bengali": "bn", "bosnian": "bs", "bulgarian": "bg", "catalan": "ca",
+	"chinese": "zh", "croatian": "hr", "czech": "cs", "danish": "da", "dutch": "nl",
+	"english": "en", "estonian": "et", "filipino": "fil", "finnish": "fi", "french": "fr",
+	"galician": "gl", "georgian": "ka", "german": "de", "greek": "el", "gujarati": "gu",
+	"hebrew": "he", "hindi": "hi", "hungarian": "hu", "icelandic": "is", "indonesian": "id",
+	"irish": "ga", "italian": "it", "japanese": "ja", "kannada": "kn", "kazakh": "kk",
+	"korean": "ko", "latvian": "lv", "lithuanian": "lt", "macedonian": "mk", "malay": "ms",
+	"malayalam": "ml", "marathi": "mr", "mongolian": "mn", "norwegian": "no", "persian": "fa",
+	"polish": "pl", "portuguese": "pt", "punjabi": "pa", "romanian": "ro", "russian": "ru",
+	"scottish": "gd", "serbian": "sr", "slovak": "sk", "slovenian": "sl", "spanish": "es",
+	"swahili": "sw", "swedish": "sv", "tagalog": "tl", "tamil": "ta", "telugu": "te",
+	"thai": "th", "turkish": "tr", "ukrainian": "uk", "urdu": "ur", "vietnamese": "vi",
+	"welsh": "cy",
+}
+
+// tvmazeLanguage turns a TVmaze language name into ISO 639-2/T, or empty when it's unknown.
+func tvmazeLanguage(name string) string {
+	code, ok := tvmazeLanguages[strings.ToLower(strings.TrimSpace(name))]
+	if !ok {
+		if name != "" {
+			log.Debug("unknown tvmaze language", "language", name)
+		}
+		return ""
+	}
+	return tv.NormalizeLanguage(code)
 }

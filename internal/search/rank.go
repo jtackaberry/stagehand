@@ -174,9 +174,10 @@ type Score struct {
 	Resolution     int        `json:"resolution"`
 	ResolutionName Resolution `json:"resolution_name"`
 	Quality        tv.Quality `json:"quality"`
-	// Language is 2 with no language tag, 1 when the tags suggest the original audio is
-	// still there, and 0 for a lone dub; see languageOf. It outranks codec tags because a
-	// DTS track in a language you don't want isn't better audio.
+	// Language is how early the release's audio comes in the subscription's audio
+	// preference: 3 for the first language, 2 for the second, 1 for any later one, 0 for
+	// none; see languageOf. It outranks codec tags because a DTS track in a language you
+	// don't want isn't better audio.
 	Language    int    `json:"language"`
 	LanguageTag string `json:"language_tag,omitempty"`
 	// AV scores the codec tags; see avScore.
@@ -308,7 +309,7 @@ func (sc *Scoring) Score(c tv.Candidate, m Match, series SeriesRef) Score {
 		s.Disqualified = fmt.Sprintf("%s isn't acceptable for quality %s", res, s.Quality)
 	}
 
-	s.LanguageTag, s.Language = languageOf(toks, series.Language)
+	s.LanguageTag, s.Language = languageOf(toks, series.Audio, series.Original)
 	s.Video, s.Audio, s.AV = avScore(toks)
 	s.ModifierName, s.Modifier = sc.modifierOf(toks)
 
@@ -452,52 +453,94 @@ func avScore(toks []token) (video, audio string, score int) {
 	return video, audio, score
 }
 
+// languageTags name audio languages. On their own they say what the release's audio is.
+var languageTags = map[string][]string{
+	"english": {"eng"}, "eng": {"eng"},
+	"french": {"fra"}, "truefrench": {"fra"}, "vff": {"fra"},
+	"german": {"deu"}, "castellano": {"spa"}, "spanish": {"spa"}, "latino": {"spa"},
+	"ita": {"ita"}, "italian": {"ita"}, "dutch": {"nld"}, "flemish": {"nld"},
+	"swedish": {"swe"}, "danish": {"dan"}, "norwegian": {"nor"}, "finnish": {"fin"},
+	// Nordic releases carry several Scandinavian tracks.
+	"nordic": {"swe", "dan", "nor", "fin"},
+	"polish": {"pol"}, "russian": {"rus"}, "czech": {"ces"}, "hungarian": {"hun"},
+	"turkish": {"tur"}, "portuguese": {"por"}, "hindi": {"hin"},
+	"japanese": {"jpn"}, "jap": {"jpn"}, "jpn": {"jpn"}, "korean": {"kor"},
+	"chinese": {"zho"}, "mandarin": {"zho"}, "cantonese": {"zho"},
+}
+
 var (
-	// dubTags name a dub language. On their own they suggest the file has only that.
-	dubTags = []string{"french", "truefrench", "german", "castellano", "spanish", "latino", "ita", "italian",
-		"nordic", "dutch", "swedish", "danish", "norwegian", "finnish", "polish", "russian", "czech",
-		"hungarian", "turkish", "portuguese", "hindi"}
-	// keepsOriginal tags say the original audio is probably there too: dual-language
-	// releases, and subtitled ones, where the original audio is the point.
-	keepsOriginal = []string{"multi", "dual", "subfrench", "vostfr", "subs", "subbed", "nlsubs", "swesub", "hebsub"}
-	// englishTags name English, which alongside a dub tag ("Ita.Eng") means it's included.
-	englishTags = []string{"eng", "english"}
+	// dualTags say the original audio is there alongside whatever else is named.
+	dualTags = []string{"multi", "dual"}
+	// subTags say the release is subtitled, so the audio is the original. A language
+	// directly before one ("Eng.Sub"), or anywhere after one ("SUB.ITA", "[Multiple
+	// Subtitle][ENG][POR-BR]..."), names the subtitles, not the audio.
+	subTags = []string{"sub", "subs", "subbed", "subtitle", "subtitles", "subtitled", "multisub", "multisubs",
+		"hardsub", "hardsubs", "softsub", "softsubs", "subfrench", "vostfr", "nlsubs", "swesub", "hebsub"}
+	// dubTags say the audio is a dub, without necessarily saying which language.
+	dubTags = []string{"dub", "dubbed"}
 )
 
-// languageOf rates a release's language tags for an English-language subscription: 2 for none,
-// 1 for tags that suggest the original audio is still there ("MULTI", "German.DL",
-// "subfrench", "Ita.Eng"), 0 for a dub language alone.
+// languageOf rates a release by how early its audio language comes in the preference audio,
+// returning the tags it went by and a score: 3 for the first preference, 2 for the second, 1
+// for any later one, 0 for none.
 //
-// Other languages score 2 regardless. Their release conventions differ, and guessing at them
-// would demote exactly the files such a subscription wants.
-func languageOf(toks []token, language string) (string, int) {
-	if language != "" && !strings.EqualFold(language, "en") && !strings.EqualFold(language, "eng") {
-		return "", 2
-	}
-	dub, kept, english := "", "", ""
-	for i, t := range toks {
-		// "DL" is dual-language only after a language ("German.DL"). Elsewhere it's the tail of
-		// WEB-DL.
-		dualDL := t.text == "dl" && i > 0 && slices.Contains(dubTags, toks[i-1].text)
-		switch {
-		case dualDL, slices.Contains(keepsOriginal, t.text):
-			kept = cmp.Or(kept, t.text)
-		case slices.Contains(englishTags, t.text):
-			english = cmp.Or(english, t.text)
-		case slices.Contains(dubTags, t.text):
-			dub = cmp.Or(dub, t.text)
+// The audio is read from the tags. A language name says that's the audio, MULTI, DUAL and
+// "German.DL" add the original, subtitle tags mean the original, and no tags at all mean the
+// original too, since that's what an untagged release almost always is. When the original
+// language isn't known, a release taken to be in it scores 2: no reason to prefer or avoid it.
+func languageOf(toks []token, audio []string, original string) (string, int) {
+	const originalAudio = ""
+	var langs, tags []string
+	add := func(tag string, codes ...string) {
+		tags = append(tags, tag)
+		for _, c := range codes {
+			if !slices.Contains(langs, c) {
+				langs = append(langs, c)
+			}
 		}
 	}
-	// English on its own is just the release saying what it is.
-	switch {
-	case kept != "":
-		return kept, 1
-	case dub != "" && english != "":
-		return dub + "+" + english, 1
-	case dub != "":
-		return dub, 0
+	dubbed, subtitled := false, false
+	for i, t := range toks {
+		next := ""
+		if i+1 < len(toks) {
+			next = toks[i+1].text
+		}
+		codes, named := languageTags[t.text]
+		// "DL" is dual-language only after a language ("German.DL"). Elsewhere it's the tail
+		// of WEB-DL.
+		dualDL := t.text == "dl" && i > 0 && languageTags[toks[i-1].text] != nil
+		switch {
+		case named && (subtitled || slices.Contains(subTags, next)):
+			// Subtitles in that language, so not the audio.
+		case named:
+			add(t.text, codes...)
+		case slices.Contains(subTags, t.text):
+			add(t.text, originalAudio)
+			subtitled = true
+		case dualDL, slices.Contains(dualTags, t.text):
+			add(t.text, originalAudio)
+		case slices.Contains(dubTags, t.text):
+			tags, dubbed = append(tags, t.text), true
+		}
 	}
-	return "", 2
+	// A dub of no stated language is no language we can match.
+	if len(langs) == 0 && !dubbed {
+		langs = []string{originalAudio}
+	}
+	best := 0
+	for _, l := range langs {
+		if l == originalAudio {
+			if original == "" {
+				best = max(best, 2)
+				continue
+			}
+			l = original
+		}
+		if i := slices.Index(audio, l); i >= 0 {
+			best = max(best, 3-min(i, 2))
+		}
+	}
+	return strings.Join(tags, "+"), best
 }
 
 func videoName(tag string) string {

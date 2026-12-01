@@ -59,15 +59,6 @@ func TestScoreFields(t *testing.T) {
 		{"split archive", "Show.S01E01.1080p.mkv.001", sized(25), hour, func(s Score) bool { return s.Disqualified != "" }},
 		{"par2", "Show.S01E01.1080p.vol00+01.par2", sized(25), hour, func(s Score) bool { return s.Disqualified != "" }},
 		{"explicit resolution beats uhd", "Show.S01E01.1080p.UHD.BluRay.mkv", sized(25), hour, func(s Score) bool { return s.ResolutionName == Res1080 }},
-		{"no language tag", "Show.S01E01.1080p.x264.mkv", sized(25), hour, func(s Score) bool { return s.Language == 2 }},
-		{"lone dub", "Show.S01E01.GERMAN.1080p.x264.mkv", sized(25), hour, func(s Score) bool { return s.Language == 0 }},
-		{"dual language", "Show.S01E01.German.DL.1080p.x264.mkv", sized(25), hour, func(s Score) bool { return s.Language == 1 }},
-		{"web-dl isn't dual language", "Show.S01E01.1080p.WEB-DL.x264.mkv", sized(25), hour, func(s Score) bool { return s.Language == 2 }},
-		{"multi", "Show.S01E01.MULTi.1080p.x264.mkv", sized(25), hour, func(s Score) bool { return s.Language == 1 }},
-		{"subtitled", "Show.S01E01.subfrench.1080p.x264.mkv", sized(25), hour, func(s Score) bool { return s.Language == 1 }},
-		{"dub with english", "Show.S01E01.Ita.Eng.720p.x264.mkv", sized(12), hour, func(s Score) bool { return s.Language == 1 }},
-		{"english alone", "Show (2009) S01E01 (1080p WEB-DL H265 DDP 5.1 English - HONE).mkv", sized(25), hour, func(s Score) bool { return s.Language == 2 }},
-		{"other subscription language", "Show.S01E01.GERMAN.1080p.x264.mkv", sized(25), SeriesRef{Runtime: 60, Quality: tv.QualityHD, Language: "de"}, func(s Score) bool { return s.Language == 2 }},
 		{"underscore delimited", "Show_S01E01_1080p_x264_AAC.mkv", sized(25), hour, func(s Score) bool { return s.AV == 2 }},
 
 		{"highest modifier wins", "Show.S01E01.1080p.WEB-DL.PROPER.mkv", sized(25), hour, func(s Score) bool { return s.Modifier == 9 && s.ModifierName == "proper" }},
@@ -268,5 +259,50 @@ func TestRank(t *testing.T) {
 				t.Fatalf("episode %d ranked\n%v\nwant\n%v", id, have, names)
 			}
 		}
+	}
+}
+
+func TestLanguageOf(t *testing.T) {
+	original := []string{"jpn"}
+	dubFirst := []string{"eng", "jpn"}
+	english := []string{"eng"}
+	tests := []struct {
+		name     string
+		release  string
+		audio    []string
+		original string
+		want     int
+	}{
+		{"untagged is the original", "Show.S01E01.1080p.x264.mkv", original, "jpn", 3},
+		{"untagged when a dub is preferred", "Show.S01E01.1080p.x264.mkv", dubFirst, "jpn", 2},
+		{"named dub preferred", "Show.S01E01.English.Dub.1080p.mkv", dubFirst, "jpn", 3},
+		{"named dub unwanted", "Show.S01E01.English.Dub.1080p.mkv", original, "jpn", 0},
+		{"english alone for an english series", "Show (2009) S01E01 (1080p WEB-DL H265 DDP 5.1 English - HONE).mkv", english, "eng", 3},
+		{"lone foreign dub", "Show.S01E01.GERMAN.1080p.x264.mkv", english, "eng", 0},
+		{"dual language keeps the original", "Show.S01E01.German.DL.1080p.x264.mkv", english, "eng", 3},
+		{"web-dl isn't dual language", "Show.S01E01.GERMAN.1080p.WEB-DL.x264.mkv", english, "eng", 0},
+		{"multi keeps the original", "Show.S01E01.MULTi.1080p.x264.mkv", english, "eng", 3},
+		{"subtitled is the original", "Show.S01E01.subfrench.1080p.x264.mkv", english, "eng", 3},
+		{"language before sub names the subtitles", "[Grp] Show - 05 [1080p][Eng Sub].mkv", original, "jpn", 3},
+		{"dub with english", "Show.S01E01.Ita.Eng.720p.x264.mkv", english, "eng", 3},
+		{"a dub of no stated language", "Show.S01E01.DUBBED.1080p.mkv", original, "jpn", 0},
+		{"wanted dub for a foreign series", "Show.S01E01.GERMAN.1080p.x264.mkv", []string{"deu"}, "eng", 3},
+		{"later preference", "Show.S01E01.GERMAN.1080p.x264.mkv", []string{"eng", "jpn", "deu"}, "eng", 1},
+		{"fourth preference still counts", "Show.S01E01.GERMAN.1080p.x264.mkv", []string{"eng", "jpn", "fra", "deu"}, "eng", 1},
+		{"multi beside a dub keeps the original", "Show.S01E01.FRENCH.MULTi.1080p.mkv", english, "eng", 3},
+		{"multiple subtitle languages", "[Erai-raws] Show - 05 [1080p][Multiple Subtitle][ENG][POR-BR][SPA-LA][SPA][ARA][FRE][GER][ITA][RUS].mkv", original, "jpn", 3},
+		{"subtitle languages aren't a dub", "[Erai-raws] Show - 05 [1080p][Multiple Subtitle][ENG][ITA].mkv", dubFirst, "jpn", 2},
+		{"english subtitles", "[Grp] Show - 05 [1080p][English Subtitles].mkv", original, "jpn", 3},
+		{"english hardsub", "[Grp] Show - 05 [1080p][English Hardsub].mkv", original, "jpn", 3},
+		{"language after sub", "Show.S01E01.1080p.WEB.SUB.ITA.mkv", []string{"ita", "jpn"}, "jpn", 2},
+		{"original unknown", "Show.S01E01.1080p.x264.mkv", english, "", 2},
+		{"nordic covers swedish", "Show.S01E01.NORDiC.1080p.mkv", []string{"swe"}, "eng", 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tag, got := languageOf(tokenize(tt.release), tt.audio, tt.original); got != tt.want {
+				t.Errorf("languageOf = %d (%q), want %d", got, tag, tt.want)
+			}
+		})
 	}
 }

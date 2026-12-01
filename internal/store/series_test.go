@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"go.urandom.ca/stagehand/internal/store"
@@ -308,5 +309,36 @@ func testPathInUse(t *testing.T, name string, new backendFunc) {
 	sub.Path = "OTHER SHOW"
 	if err := st.UpdateSubscription(ctx, second, sub); err != nil {
 		t.Errorf("UpdateSubscription keeping its own path: %v", err)
+	}
+}
+
+// The audio preference is JSON in a column of its own, and the original language arrives with
+// a refresh; both sit in the shared series column order, which a slip would silently scramble.
+func testSeriesAudio(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+
+	sub := subscription()
+	sub.Audio = []string{"en", "original"}
+	r := refresh("Some Show", epSpec{"1", 1, 1, tv.StatusNone})
+	r.Sources[0].Info.OriginalLanguage = "jpn"
+	id, err := st.AddSeries(ctx, sub, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := st.Series(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(s.Audio, sub.Audio) || s.OriginalLanguage != "jpn" || s.SearchString != sub.SearchString {
+		t.Fatalf("after add: audio %v, original %q", s.Audio, s.OriginalLanguage)
+	}
+
+	sub.Audio = nil
+	if err := st.UpdateSubscription(ctx, id, sub); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = st.Series(ctx, id); err != nil || s.Audio != nil || s.OriginalLanguage != "jpn" {
+		t.Fatalf("after clearing: audio %v, original %q, %v", s.Audio, s.OriginalLanguage, err)
 	}
 }

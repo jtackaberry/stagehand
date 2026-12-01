@@ -34,7 +34,7 @@ const (
 // cacheFormat names the encoding of cached series: gzipped JSON of provider.Series. Bump it
 // whenever provider.Series changes in a way old entries would decode wrongly, and they'll read
 // as misses.
-const cacheFormat = 1
+const cacheFormat = 2
 
 // freshness says whether a fetch may be answered from the cache.
 type freshness int

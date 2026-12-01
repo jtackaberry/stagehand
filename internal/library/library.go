@@ -584,6 +584,7 @@ func buildRefresh(preferred string, sources []source) (tv.SeriesRefresh, reconci
 			Info: tv.SeriesInfo{
 				Name: s.Name, Overview: s.Overview, Status: s.Status, Started: s.Started, Runtime: s.Runtime,
 				Airtime: s.Airtime, IMDBID: s.Refs[tv.RefKindIMDB], Genres: s.Genres, Poster: s.Poster, Banner: s.Banner,
+				OriginalLanguage: s.OriginalLanguage,
 			},
 			Refs: s.Refs,
 		})

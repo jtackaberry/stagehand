@@ -16,6 +16,7 @@ import (
 
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/media"
+	"go.urandom.ca/stagehand/internal/tv"
 )
 
 // containers maps each box we descend into to the parent it must appear under. Everything
@@ -280,7 +281,7 @@ func packedLanguage(v uint16) string {
 	// Values below 0x400 are QuickTime's Macintosh language codes, where 0 is English. Like
 	// an absent Matroska language, that's a default, not an assertion, so it reads as und.
 	if v < 0x400 {
-		return media.Undetermined
+		return tv.Undetermined
 	}
 	return string([]byte{byte(v>>10&0x1F) + 0x60, byte(v>>5&0x1F) + 0x60, byte(v&0x1F) + 0x60})
 }
@@ -309,7 +310,7 @@ func (p *parser) info() *media.Info {
 			if t.extendedLang != "" {
 				lang = t.extendedLang
 			}
-			info.Audio = append(info.Audio, media.AudioTrack{Codec: t.codec, Language: media.NormalizeLanguage(lang)})
+			info.Audio = append(info.Audio, media.AudioTrack{Codec: t.codec, Language: tv.NormalizeLanguage(lang)})
 		}
 	}
 	log.Debug("probed mp4", "duration", info.Duration, "video", len(info.Video), "audio", len(info.Audio))

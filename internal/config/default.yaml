@@ -23,7 +23,14 @@ misc:
   # tvdir: ~/tv -- computed
   # logdir: $XDG_CACHE_HOME/stagehand -- computed. Empty disables file logging. The file
   # inside it is always called stagehand.log, is appended to, and is never rotated.
+  # The language names and overviews are shown in, where the metadata provider has a
+  # translation.
   language: en
+  # The audio you want, most preferred first: language codes such as en or ja, and
+  # "original" for whatever the series was made in. [original] avoids dubs entirely; a list
+  # such as [en, original] prefers an English dub but takes the original when there's none.
+  # Each series can override this.
+  audio: [original]
   # warn, info, debug, and trace are the levels you'll want. error, fatal, and http are
   # also accepted.
   loglevel: info

@@ -18,6 +18,7 @@ import (
 
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/media"
+	"go.urandom.ca/stagehand/internal/tv"
 )
 
 // Element IDs, from the Matroska schema. IDs keep their length-marker bits, which is how the
@@ -143,10 +144,10 @@ type track struct {
 // ambiguous. Honouring the default would make every untagged release claim to be English.
 func (t *track) language() string {
 	if t.bcp47 != "" {
-		return media.NormalizeLanguage(t.bcp47)
+		return tv.NormalizeLanguage(t.bcp47)
 	}
 	// NormalizeLanguage reads an empty string as und.
-	return media.NormalizeLanguage(t.lang)
+	return tv.NormalizeLanguage(t.lang)
 }
 
 type parser struct {

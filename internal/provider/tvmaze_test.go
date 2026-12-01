@@ -394,3 +394,15 @@ func TestTVmazeSearchKeepsARealHyphen(t *testing.T) {
 		t.Errorf("asked for %v, got %d results; want one query and one result", seen, len(results))
 	}
 }
+
+// A mistyped code in the table would silently make that language unknown.
+func TestTVmazeLanguages(t *testing.T) {
+	for name := range tvmazeLanguages {
+		if tvmazeLanguage(name) == "" {
+			t.Errorf("%s doesn't resolve", name)
+		}
+	}
+	if got := tvmazeLanguage("Japanese"); got != "jpn" {
+		t.Errorf("Japanese = %q", got)
+	}
+}

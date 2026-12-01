@@ -14,14 +14,16 @@ type Subscription struct {
 	// when the series is added and deliberately never recomputed from the name, because every
 	// stored episode filename is relative to it. A provider renaming the series would otherwise
 	// split it across two directories.
-	Path          string     `json:"path"`
-	Flat          bool       `json:"flat"`
-	Paused        bool       `json:"paused"`
-	Upgrade       bool       `json:"upgrade"`
-	Identifier    Identifier `json:"identifier"`
-	SearchString  string     `json:"search_string,omitempty"`
-	Language      string     `json:"language,omitempty"`
-	WarnConflicts bool       `json:"warn_conflicts"`
+	Path         string     `json:"path"`
+	Flat         bool       `json:"flat"`
+	Paused       bool       `json:"paused"`
+	Upgrade      bool       `json:"upgrade"`
+	Identifier   Identifier `json:"identifier"`
+	SearchString string     `json:"search_string,omitempty"`
+	// Audio is the series' own audio preference, overriding the global one when set: language
+	// codes and AudioOriginal, most preferred first.
+	Audio         []string `json:"audio,omitempty"`
+	WarnConflicts bool     `json:"warn_conflicts"`
 }
 
 // SeriesInfo is what providers say about a series. A refresh replaces all of it.
@@ -34,8 +36,11 @@ type SeriesInfo struct {
 	Airtime  string       `json:"airtime,omitempty"` // HH:MM
 	IMDBID   string       `json:"imdb_id,omitempty"`
 	Genres   []string     `json:"genres,omitempty"`
-	Poster   string       `json:"poster,omitempty"`
-	Banner   string       `json:"banner,omitempty"`
+	// OriginalLanguage is the ISO 639-2/T code of the language the series was made in, empty
+	// when no provider says.
+	OriginalLanguage string `json:"original_language,omitempty"`
+	Poster           string `json:"poster,omitempty"`
+	Banner           string `json:"banner,omitempty"`
 }
 
 // Series is a subscribed series: the user's settings alongside the provider content. There's
@@ -58,4 +63,22 @@ type Series struct {
 // Schedule returns what's needed to work out when the series' episodes air.
 func (s *Series) Schedule() Schedule {
 	return Schedule{Airtime: s.Airtime, Runtime: time.Duration(s.Runtime) * time.Minute}
+}
+
+// AudioLanguages resolves the series' audio preference, or the global one when it has none,
+// into ISO 639-2/T codes, most preferred first. It also returns the original language it
+// resolved AudioOriginal to: the series' own, or fallback when no provider said.
+func (s *Series) AudioLanguages(global []string, fallback string) (langs []string, original string) {
+	prefs := s.Audio
+	if len(prefs) == 0 {
+		prefs = global
+	}
+	original = s.OriginalLanguage
+	if original == "" {
+		original = NormalizeLanguage(fallback)
+		if original == Undetermined {
+			original = ""
+		}
+	}
+	return ResolveAudio(prefs, original), original
 }

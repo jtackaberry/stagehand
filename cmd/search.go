@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"cmp"
 	"fmt"
 	"io"
 	"strings"
@@ -86,12 +85,14 @@ func runSearch(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	audio, original := s.AudioLanguages(cfg.Misc.Audio, cfg.Misc.Language)
 	req := search.Request{Series: search.SeriesRef{
 		Name:         s.Name,
 		SearchString: s.SearchString,
 		Runtime:      s.Runtime,
 		Quality:      s.Quality,
-		Language:     cmp.Or(s.Language, cfg.Misc.Language),
+		Audio:        audio,
+		Original:     original,
 		Identifier:   s.Identifier,
 		Absolute:     search.UsesAbsolute(s.Identifier, s.Genres, all),
 		LastEpisode:  search.LastEpisodes(all),

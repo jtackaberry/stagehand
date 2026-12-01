@@ -235,6 +235,7 @@ func MergeSeriesInfo(sources []SeriesSource, preferred string, order []string) S
 		info.IMDBID = cmp.Or(info.IMDBID, in.IMDBID)
 		info.Poster = cmp.Or(info.Poster, in.Poster)
 		info.Banner = cmp.Or(info.Banner, in.Banner)
+		info.OriginalLanguage = cmp.Or(info.OriginalLanguage, in.OriginalLanguage)
 		if len(info.Genres) == 0 {
 			info.Genres = in.Genres
 		}
