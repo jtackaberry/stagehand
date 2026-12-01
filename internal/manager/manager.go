@@ -1,0 +1,183 @@
+// Package manager pulls the domain packages together and runs Stagehand.
+//
+// It's the one place that knows how to build the providers, the library, the searchers and the
+// downloader from configuration, and the operations the CLI and the web UI call live here, so
+// neither assembles those pieces itself. Wherever two packages need gluing (search and the
+// store, say), the glue lives here, which keeps the packages below free of each other.
+package manager
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"go.urandom.ca/stagehand/internal/app"
+	"go.urandom.ca/stagehand/internal/config"
+	"go.urandom.ca/stagehand/internal/download"
+	"go.urandom.ca/stagehand/internal/library"
+	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/provider"
+	"go.urandom.ca/stagehand/internal/store"
+	"go.urandom.ca/stagehand/internal/task"
+)
+
+// ErrConfig means the configuration doesn't allow what was asked, such as a search with no
+// searchers enabled. It's for the user to fix, not a fault.
+var ErrConfig = errors.New("configuration")
+
+// configError is an ErrConfig whose message is only the problem, since "configuration" in front
+// of "no searchers are enabled (searchers.enabled)" says nothing the key doesn't.
+type configError struct{ msg string }
+
+func (e configError) Error() string        { return e.msg }
+func (e configError) Is(target error) bool { return target == ErrConfig }
+
+// configErrorf returns an error that is ErrConfig.
+func configErrorf(format string, args ...any) error {
+	return configError{fmt.Sprintf(format, args...)}
+}
+
+// Options configure a Manager.
+type Options struct {
+	// UserAgent identifies us to providers and indexers.
+	UserAgent string
+	// HTTPCache uses the development response cache for provider and search calls. Downloads
+	// never use it.
+	HTTPCache bool
+}
+
+// Manager holds the constructed components.
+//
+// Components are built on first use rather than in New, so a command that never talks to a
+// provider doesn't fail because one is misconfigured. The error surfaces from the operation
+// that needed it instead. Searchers are the exception: they're cheap, so they're built per
+// search and pick up changed credentials or searchers.enabled without a restart.
+type Manager struct {
+	app    *app.App
+	opts   Options
+	tasks  *task.Registry
+	cancel context.CancelFunc
+
+	mu         sync.Mutex
+	providers  *provider.Registry
+	library    *library.Library
+	downloader *download.Downloader
+}
+
+// New builds a manager over an opened app. The app's store may be nil, for commands that only
+// talk to providers, and then anything needing the store fails with store.ErrNotInitialized.
+// Operations run under ctx, so cancelling it stops them.
+func New(ctx context.Context, a *app.App, opts Options) *Manager {
+	ctx, cancel := context.WithCancel(ctx)
+	return &Manager{app: a, opts: opts, tasks: task.NewRegistry(ctx), cancel: cancel}
+}
+
+// Close stops running operations and waits for them, then pauses this process's download
+// claims so the next process resumes them at once. Operations see the process stopping, not a
+// user's cancel, so a download is paused rather than discarded. ctx bounds the wait. Close
+// doesn't close the app, which the caller owns.
+func (m *Manager) Close(ctx context.Context) error {
+	m.cancel()
+	err := m.tasks.Wait(ctx)
+	m.mu.Lock()
+	d := m.downloader
+	m.mu.Unlock()
+	if d != nil {
+		// A context of its own, since the wait may have used up ctx, and a wait that timed
+		// out is exactly when pausing matters most: the claims would otherwise sit until
+		// their leases go stale.
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if perr := d.Pause(pctx); perr != nil {
+			log.Info("couldn't pause downloads", "error", perr)
+			err = errors.Join(err, perr)
+		}
+	}
+	return err
+}
+
+// App is what the manager was built over.
+func (m *Manager) App() *app.App { return m.app }
+
+// Tasks is the registry operations run in.
+func (m *Manager) Tasks() *task.Registry { return m.tasks }
+
+func (m *Manager) config(ctx context.Context) config.Root { return m.app.Settings.Config(ctx) }
+
+func (m *Manager) store() (store.Store, error) {
+	if m.app.Store == nil {
+		return nil, store.ErrNotInitialized
+	}
+	return m.app.Store, nil
+}
+
+// Providers returns the enabled providers, which share one HTTP client.
+func (m *Manager) Providers(ctx context.Context) (*provider.Registry, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.providersLocked(ctx)
+}
+
+func (m *Manager) providersLocked(ctx context.Context) (*provider.Registry, error) {
+	if m.providers != nil {
+		return m.providers, nil
+	}
+	cfg := m.config(ctx)
+	client, err := m.client(cfg, purposeProviders)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := provider.NewRegistry(provider.Options{
+		Enabled: cfg.Providers.Enabled,
+		Client:  client,
+		TheTVDB: provider.TheTVDBOptions{PIN: cfg.Providers.TheTVDB.PIN, Language: cfg.Misc.Language},
+	})
+	if err != nil {
+		return nil, configErrorf("%v", err)
+	}
+	m.providers = registry
+	return registry, nil
+}
+
+// Library returns the series library.
+func (m *Manager) Library(ctx context.Context) (*library.Library, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.library != nil {
+		return m.library, nil
+	}
+	st, err := m.store()
+	if err != nil {
+		return nil, err
+	}
+	providers, err := m.providersLocked(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The separator is captured here, so in a long-running process changing it takes a
+	// restart. Series directories are derived only when subscribing, so that's rarely felt.
+	m.library = library.New(st, providers, m.tasks, library.Options{Separator: m.config(ctx).Naming.Separator})
+	return m.library, nil
+}
+
+// Downloader returns this process's downloader. There's one per manager, since its owner token
+// is what identifies this process's claims.
+func (m *Manager) Downloader(ctx context.Context) (*download.Downloader, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.downloader != nil {
+		return m.downloader, nil
+	}
+	st, err := m.store()
+	if err != nil {
+		return nil, err
+	}
+	d, err := m.newDownloader(ctx, st)
+	if err != nil {
+		return nil, err
+	}
+	m.downloader = d
+	return d, nil
+}

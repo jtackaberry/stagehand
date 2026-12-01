@@ -8,12 +8,14 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"go.urandom.ca/stagehand/internal/app"
 	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/library"
+	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/provider"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/task"
@@ -31,23 +33,60 @@ func openStore(ctx context.Context) (*app.App, error) {
 	return stagehand, nil
 }
 
-// openLibrary opens the store and the providers, and builds a library over them. The registry
-// comes back too, for commands that talk to a provider directly as well.
-func openLibrary(ctx context.Context) (*app.App, *library.Library, *provider.Registry, error) {
-	stagehand, err := openStore(ctx)
+// session is an opened app with a manager over it, for commands that do more than read and
+// edit the database.
+type session struct {
+	*app.App
+	*manager.Manager
+}
+
+// openSession opens the app with the given options and builds a manager over it. The manager's
+// operations run under ctx.
+func openSession(ctx context.Context, opts app.Options) (*session, error) {
+	stagehand, err := app.Open(ctx, config.Global, opts)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	m := manager.New(ctx, stagehand, manager.Options{UserAgent: userAgent(), HTTPCache: rootFlags.httpCache})
+	return &session{App: stagehand, Manager: m}, nil
+}
+
+// Close stops the manager, which pauses any downloads, then closes the app.
+func (s *session) Close() error {
+	// Bounded, so a wedged operation can't keep the process from exiting. Downloads notice
+	// cancellation within a read, so this is far longer than a clean stop needs.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return errors.Join(s.Manager.Close(ctx), s.App.Close())
+}
+
+// openLibrary opens a session and its library. The provider registry comes back too, for
+// commands that talk to a provider directly as well.
+func openLibrary(ctx context.Context) (*session, *library.Library, *provider.Registry, error) {
+	s, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	cfg := stagehand.Settings.Config(ctx)
-	registry, err := newProviderRegistry(cfg)
+	registry, err := s.Providers(ctx)
 	if err != nil {
-		stagehand.Close()
-		return nil, nil, nil, err
+		s.Close()
+		return nil, nil, nil, managerError(err)
 	}
-	lib := library.New(stagehand.Store, registry, task.NewRegistry(ctx), library.Options{
-		Separator: cfg.Naming.Separator,
-	})
-	return stagehand, lib, registry, nil
+	lib, err := s.Library(ctx)
+	if err != nil {
+		s.Close()
+		return nil, nil, nil, managerError(err)
+	}
+	return s, lib, registry, nil
+}
+
+// managerError maps the manager's errors onto exit codes: a configuration problem is the
+// user's to fix, like a malformed invocation.
+func managerError(err error) error {
+	if errors.Is(err, manager.ErrConfig) {
+		return exitWith(exitUsage, err)
+	}
+	return storeError(err)
 }
 
 // interruptible returns a context cancelled by Ctrl-C, so an operation can stop cleanly

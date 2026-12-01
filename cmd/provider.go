@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -12,8 +11,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.urandom.ca/stagehand/internal/app"
-	"go.urandom.ca/stagehand/internal/config"
-	"go.urandom.ca/stagehand/internal/httpx"
 	"go.urandom.ca/stagehand/internal/library"
 	"go.urandom.ca/stagehand/internal/provider"
 	"go.urandom.ca/stagehand/internal/reconcile"
@@ -104,58 +101,17 @@ func init() {
 //
 // The store is optional: these commands read no series and write nothing, so being able to run
 // them before anything is initialized is useful rather than surprising.
-func openProviders(ctx context.Context) (*app.App, *provider.Registry, error) {
-	stagehand, err := app.Open(ctx, config.Global, app.Options{OptionalStore: true})
+func openProviders(ctx context.Context) (*session, *provider.Registry, error) {
+	s, err := openSession(ctx, app.Options{OptionalStore: true})
 	if err != nil {
-		return nil, nil, storeError(err)
-	}
-
-	registry, err := newProviderRegistry(stagehand.Settings.Config(ctx))
-	if err != nil {
-		stagehand.Close()
 		return nil, nil, err
 	}
-	return stagehand, registry, nil
-}
-
-// httpOptions is the client configuration every outbound client shares: user agent, proxy, and
-// the development response cache. Bind address and retries differ by purpose, so callers set
-// those.
-func httpOptions(cfg config.Root) httpx.Options {
-	opts := httpx.Options{UserAgent: userAgent()}
-	if cfg.Misc.Proxy.Use && cfg.Misc.Proxy.Host != "" {
-		proxy := &url.URL{Scheme: "http", Host: cfg.Misc.Proxy.Host}
-		if cfg.Misc.Proxy.Port != "" {
-			proxy.Host = cfg.Misc.Proxy.Host + ":" + cfg.Misc.Proxy.Port
-		}
-		if cfg.Misc.Proxy.Username != "" {
-			proxy.User = url.UserPassword(cfg.Misc.Proxy.Username, cfg.Misc.Proxy.Password)
-		}
-		opts.Proxy = proxy
-	}
-	if rootFlags.httpCache {
-		opts.CacheDir = httpx.DefaultCacheDir()
-	}
-	return opts
-}
-
-// newProviderRegistry builds the enabled providers and the HTTP client they share.
-func newProviderRegistry(cfg config.Root) (*provider.Registry, error) {
-	opts := httpOptions(cfg)
-	opts.BindAddress = cfg.Misc.BindAddress
-	client, err := httpx.New(opts)
+	registry, err := s.Providers(ctx)
 	if err != nil {
-		return nil, err
+		s.Close()
+		return nil, nil, managerError(err)
 	}
-	registry, err := provider.NewRegistry(provider.Options{
-		Enabled: cfg.Providers.Enabled,
-		Client:  client,
-		TheTVDB: provider.TheTVDBOptions{PIN: cfg.Providers.TheTVDB.PIN, Language: cfg.Misc.Language},
-	})
-	if err != nil {
-		return nil, usageErrorf("%v", err)
-	}
-	return registry, nil
+	return s, registry, nil
 }
 
 // userAgent identifies this program to the services it calls. Providers ask for something

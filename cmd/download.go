@@ -14,11 +14,7 @@ import (
 	"go.urandom.ca/stagehand/internal/app"
 	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/download"
-	"go.urandom.ca/stagehand/internal/httpx"
-	"go.urandom.ca/stagehand/internal/log"
-	"go.urandom.ca/stagehand/internal/media/probes"
 	"go.urandom.ca/stagehand/internal/retrieve"
-	"go.urandom.ca/stagehand/internal/search"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
 )
@@ -90,59 +86,6 @@ func init() {
 	rootCmd.AddCommand(queueCmd)
 }
 
-// newDownloader builds the downloader with the HTTP retriever.
-//
-// Downloads go out from the search bind address, since they go to the same service the search
-// found them on. The development response cache is never used: it can't hold gigabytes and
-// isn't meant to.
-func newDownloader(cmd *cobra.Command, stagehand *app.App, cfg config.Root) (*download.Downloader, error) {
-	opts := httpOptions(cfg)
-	opts.CacheDir = ""
-	opts.BindAddress = searchBindAddress(cfg)
-	opts.Streaming = true
-	opts.Timeout = time.Minute
-	client, err := httpx.New(opts)
-	if err != nil {
-		return nil, err
-	}
-	creds := func(c *tv.Candidate) (string, string) {
-		// Credentials are looked up per download, never stored with the candidate.
-		cfg := stagehand.Settings.Config(context.Background())
-		if c.Searcher == search.EasynewsName {
-			return cfg.Searchers.Easynews.Username, cfg.Searchers.Easynews.Password
-		}
-		return "", ""
-	}
-	return download.New(download.Options{
-		Store:      stagehand.Store,
-		Retrievers: []retrieve.Retriever{retrieve.NewHTTP(client, creds)},
-		Probes:     probes.All(),
-		Config:     stagehand.Settings.Config,
-		Search:     episodeSearcher(cmd, stagehand.Store, stagehand.Settings.Config),
-	}), nil
-}
-
-// episodeSearcher searches for one episode and saves what it finds, for a download that has
-// nothing left to try.
-func episodeSearcher(cmd *cobra.Command, st store.Store, config func(context.Context) config.Root) func(context.Context, int64) error {
-	return func(ctx context.Context, episodeID int64) error {
-		ep, err := st.Episode(ctx, episodeID)
-		if err != nil {
-			return err
-		}
-		s, err := st.Series(ctx, ep.SeriesID)
-		if err != nil {
-			return err
-		}
-		all, err := st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &s.ID})
-		if err != nil {
-			return err
-		}
-		_, _, err = searchEpisodes(ctx, cmd, st, config(ctx), s, all, []*tv.Episode{ep}, true)
-		return err
-	}
-}
-
 // progressPrinter writes a progress line per candidate to w at most every interval.
 func progressPrinter(w io.Writer, interval time.Duration) func(*tv.Candidate, retrieve.Progress) {
 	var mu sync.Mutex
@@ -171,10 +114,11 @@ func runDownload(cmd *cobra.Command, args []string) error {
 func downloadEpisodes(cmd *cobra.Command, args []string, retry bool) error {
 	ctx, cancel := interruptible()
 	defer cancel()
-	stagehand, err := openStore(ctx)
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
+	// Closing pauses the claims, interrupted or not, so the next run resumes them at once.
 	defer stagehand.Close()
 	cfg := stagehand.Settings.Config(ctx)
 
@@ -196,9 +140,9 @@ func downloadEpisodes(cmd *cobra.Command, args []string, retry bool) error {
 		}
 		candidateID = c.ID
 	}
-	d, err := newDownloader(cmd, stagehand, cfg)
+	d, err := stagehand.Downloader(ctx)
 	if err != nil {
-		return err
+		return managerError(err)
 	}
 	if downloadFlags.dryRun {
 		return dryRun(ctx, cmd, stagehand.Store, d, cfg, eps, candidateID)
@@ -214,13 +158,6 @@ func downloadEpisodes(cmd *cobra.Command, args []string, retry bool) error {
 		}
 		fmt.Fprintf(cmd.ErrOrStderr(), "%d candidates reset to try again\n", n)
 	}
-	// On the way out, interrupted or not, the claims are paused so the next run resumes them
-	// at once.
-	defer func() {
-		if err := d.Pause(context.Background()); err != nil {
-			log.Info("couldn't pause downloads", "error", err)
-		}
-	}()
 	if err := d.Recover(ctx); err != nil {
 		return err
 	}
@@ -352,20 +289,15 @@ func runQueueList(cmd *cobra.Command, args []string) error {
 func runQueueRun(cmd *cobra.Command, args []string) error {
 	ctx, cancel := interruptible()
 	defer cancel()
-	stagehand, err := openStore(ctx)
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
 	defer stagehand.Close()
-	d, err := newDownloader(cmd, stagehand, stagehand.Settings.Config(ctx))
+	d, err := stagehand.Downloader(ctx)
 	if err != nil {
-		return err
+		return managerError(err)
 	}
-	defer func() {
-		if err := d.Pause(context.Background()); err != nil {
-			log.Info("couldn't pause downloads", "error", err)
-		}
-	}()
 	results, err := d.RunQueue(ctx, queueRunFlags.limit, progressPrinter(cmd.ErrOrStderr(), 5*time.Second))
 	if rootFlags.json {
 		if jerr := printJSON(results); jerr != nil {

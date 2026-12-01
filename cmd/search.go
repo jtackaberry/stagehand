@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -9,9 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"go.urandom.ca/stagehand/internal/config"
-	"go.urandom.ca/stagehand/internal/httpx"
-	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/app"
+	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/search"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
@@ -45,12 +43,11 @@ func init() {
 func runSearch(cmd *cobra.Command, args []string) error {
 	ctx, cancel := interruptible()
 	defer cancel()
-	stagehand, err := openStore(ctx)
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
 	defer stagehand.Close()
-	cfg := stagehand.Settings.Config(ctx)
 
 	s, err := resolveSeries(ctx, stagehand.Store, args[0])
 	if err != nil {
@@ -77,9 +74,21 @@ func runSearch(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	res, stats, err := searchEpisodes(ctx, cmd, stagehand.Store, cfg, s, all, wanted, searchFlags.save)
+	ids := make([]int64, len(wanted))
+	for i, e := range wanted {
+		ids[i] = e.ID
+	}
+	f := stagehand.Search(manager.SearchRequest{SeriesID: s.ID, EpisodeIDs: ids, Save: searchFlags.save})
+	if err := watch(ctx, cmd, f.Handle); err != nil {
+		return managerError(err)
+	}
+	found, err := f.Value(ctx)
 	if err != nil {
 		return err
+	}
+	res, stats := found.Result, found.Saved
+	for name, ferr := range res.Failed {
+		fmt.Fprintf(cmd.ErrOrStderr(), "searcher %s failed: %v\n", name, ferr)
 	}
 
 	if rootFlags.json {
@@ -97,126 +106,6 @@ func runSearch(cmd *cobra.Command, args []string) error {
 			stats.Inserted, stats.Updated, stats.Unavailable, stats.Deleted)
 	}
 	return nil
-}
-
-// searchEpisodes searches for some of a series' episodes, given all of them for context, and
-// saves what's found when save is set.
-func searchEpisodes(ctx context.Context, cmd *cobra.Command, st store.Store, cfg config.Root, s *tv.Series,
-	all, wanted []*tv.Episode, save bool) (search.Result, *store.CandidateStats, error) {
-	searchers, err := newSearchers(cfg)
-	if err != nil {
-		return search.Result{}, nil, err
-	}
-	scoring, err := search.NewScoring(cfg.Scoring)
-	if err != nil {
-		return search.Result{}, nil, err
-	}
-
-	audio, original := s.AudioLanguages(cfg.Misc.Audio, cfg.Misc.Language)
-	req := search.Request{Series: search.SeriesRef{
-		Name:         s.Name,
-		SearchString: s.SearchString,
-		Runtime:      s.Runtime,
-		Quality:      s.Quality,
-		Audio:        audio,
-		Original:     original,
-		Identifier:   s.Identifier,
-		Absolute:     search.UsesAbsolute(s.Identifier, s.Genres, all),
-		LastEpisode:  search.LastEpisodes(all),
-	}}
-	for _, e := range wanted {
-		req.Episodes = append(req.Episodes, search.EpisodeRef{
-			ID: e.ID, Season: e.Season, Episode: e.Episode, Absolute: e.AbsoluteNumber,
-			Name: e.Name, Airdate: e.Airdate,
-		})
-	}
-
-	log.Info("searching", "series", s.Name, "episodes", len(req.Episodes))
-	started := time.Now()
-	res, err := search.Search(ctx, searchers, req, scoring)
-	if err != nil {
-		return res, nil, err
-	}
-	found := 0
-	for _, list := range res.Ranked {
-		found += len(list)
-	}
-	log.Info("search finished", "series", s.Name, "candidates", found, "elapsed", time.Since(started).Round(time.Millisecond))
-	for name, ferr := range res.Failed {
-		fmt.Fprintf(cmd.ErrOrStderr(), "searcher %s failed: %v\n", name, ferr)
-	}
-	if !save {
-		return res, nil, nil
-	}
-	saved, err := st.ReplaceCandidates(ctx, candidateSets(res))
-	if err != nil {
-		return res, nil, err
-	}
-	log.Info("candidates saved", "series", s.Name, "inserted", saved.Inserted, "updated", saved.Updated,
-		"unavailable", saved.Unavailable, "deleted", saved.Deleted)
-	return res, &saved, nil
-}
-
-// candidateSets turns a search result into what the store records: for every episode each
-// searcher answered about, everything it found, which may be nothing. Episodes a searcher
-// wasn't asked about, or failed on, get no set, since that says nothing about what vanished.
-func candidateSets(res search.Result) []store.CandidateSet {
-	var sets []store.CandidateSet
-	for name, ids := range res.Asked {
-		for _, id := range ids {
-			set := store.CandidateSet{EpisodeID: id, Searcher: name}
-			for _, c := range res.Ranked[id] {
-				if c.Searcher == name {
-					set.Candidates = append(set.Candidates, c.Candidate)
-				}
-			}
-			sets = append(sets, set)
-		}
-	}
-	return sets
-}
-
-// newSearchers builds the enabled searchers in configured order, sharing one client.
-func newSearchers(cfg config.Root) ([]search.Searcher, error) {
-	if len(cfg.Searchers.Enabled) == 0 {
-		return nil, usageErrorf("no searchers are enabled (searchers.enabled)")
-	}
-	opts := httpOptions(cfg)
-	opts.BindAddress = searchBindAddress(cfg)
-	// Retries count the attempts after the first.
-	opts.MaxAttempts = cfg.Searchers.Easynews.Retries + 1
-	client, err := httpx.New(opts)
-	if err != nil {
-		return nil, err
-	}
-	var out []search.Searcher
-	for _, name := range cfg.Searchers.Enabled {
-		switch name {
-		case search.EasynewsName:
-			e, err := search.NewEasynews(client, cfg.Searchers.Easynews)
-			if err != nil {
-				return nil, usageErrorf("%v", err)
-			}
-			out = append(out, e)
-		default:
-			return nil, usageErrorf("searchers.enabled: %q is not a searcher (want easynews)", name)
-		}
-	}
-	return out, nil
-}
-
-// searchBindAddress resolves the address search traffic is sent from. The searcher setting
-// overrides the global one, and "*" means not to bind at all, for when the global bind address
-// exists to route other traffic somewhere searching shouldn't go.
-func searchBindAddress(cfg config.Root) string {
-	switch cfg.Searchers.BindAddress {
-	case "":
-		return cfg.Misc.BindAddress
-	case "*":
-		return ""
-	default:
-		return cfg.Searchers.BindAddress
-	}
 }
 
 type episodeReport struct {
