@@ -1,0 +1,158 @@
+# Stagehand
+
+Stagehand follows TV series, finds their episodes on Easynews, downloads them, checks that
+each file is what it claims to be, and files it in your library under a consistent name.
+
+The web interface is how it's meant to be used day to day. The CLI drives the same logic
+directly, which is handy for setting things up, poking at a problem, or downloading something
+right now. This README covers the CLI's common tasks. Every command has `--help` with the
+details.
+
+## Getting started
+
+Build with `make`, which leaves a `stagehand` binary at the project root.
+
+Configuration lives in `~/.config/stagehand/*.yaml`. `example.yaml` lists every setting with
+its default. At minimum you'll want:
+
+```yaml
+misc:
+  tvdir: /data/tv              # where the library lives
+providers:
+  enabled: [thetvdb, tvmaze]
+  thetvdb:
+    pin: "..."
+searchers:
+  enabled: [easynews]
+  easynews:
+    username: "..."
+    password: "..."
+```
+
+The database is `~/.local/share/stagehand/db.sqlite`. The CLI never migrates it on its own,
+so create it or bring it up to date first:
+
+- Create or upgrade the database: `stagehand db migrate`
+- Check what's in it: `stagehand db status`
+- Take a backup (a timestamped file beside the database, or `-o path`): `stagehand db backup`
+
+## Conventions
+
+- **Series** are named by their number from `series list`, or by provider id, such as
+  `thetvdb:424536` or `tvmaze:82`.
+- **Episode codes** select one or more episodes:
+  - one episode: `s01e05`, `1x05`
+  - a whole season: `s02`
+  - a range: `s01e05-08`, `s01e05-s02e03`
+  - episodes that aired on a date: `2026-09-05`
+  - a range of air dates: `2026-09-01..2026-09-30`
+  - several at once, comma-separated: `s01e01,s01e03`
+- **Output:** add `--json` to most commands for machine-readable output.
+- **Logging:** `-v` shows debug logs, and `-vv` shows trace logs.
+- **Overriding settings:** `--set key=value` overrides a setting for one command, and
+  `STAGEHAND_MISC_TVDIR=/tmp/tv`-style environment variables do the same for a shell session.
+  For example, to download somewhere other than your real library while testing:
+  `STAGEHAND_MISC_TVDIR=/data/tmp/tv stagehand download 3 s02e05`
+
+## Series
+
+- Find a series on the providers: `stagehand provider search "Frieren"`
+- Add by name, wanting only new episodes: `stagehand series add "Frieren: Beyond Journey's End"`
+- Add by provider id: `stagehand series add thetvdb:424536`
+- Add and want the whole back catalogue: `stagehand series add thetvdb:424536 --catalogue aired`
+- Add a daily show whose releases are named by date: `stagehand series add tvmaze:<id> --identifier date`
+- List subscriptions: `stagehand series list`
+- Show a series' settings, including its resolved audio preference: `stagehand series show 3`
+- Change quality: `stagehand series set 3 quality=UHD`
+- Prefer an English dub, falling back to the original audio: `stagehand series set 3 audio=en,original`
+- Search under other spellings: `stagehand series set 3 "search_string=Sousou no Frieren,Frieren"`
+- Pause, so nothing is searched or downloaded: `stagehand series set 3 paused=true`
+- Re-fetch metadata from the providers: `stagehand series refresh 3`, or `--all` for every series
+- Unsubscribe (files on disk are left alone): `stagehand series rm 3`
+
+## Episodes
+
+A wanted episode has status `need`. It's searched for once it has aired. `forced` wants it
+regardless of air date. `ignore` means never, and `none` is undecided: it becomes `need` when it
+airs.
+
+- List a series' episodes: `stagehand episodes list 3`
+- List everything wanted, across all series: `stagehand episodes list --needed`
+- Show one in detail: `stagehand episodes show 3 s02e05`
+- Want a season: `stagehand episodes status 3 s02 need`
+- Want one now, aired or not: `stagehand episodes force 3 s02e10`
+- Stop wanting some: `stagehand episodes status 3 s01e01-04 ignore`
+- Mark one as already had: `stagehand episodes status 3 s01e05 have`
+
+## Searching
+
+Searching finds releases and ranks them. `download` searches by itself when it needs to, so
+running a search separately is mostly for seeing what's out there.
+
+- See what's available for a series' wanted episodes: `stagehand search 3`
+- See for particular episodes: `stagehand search 3 s02e05`
+- See why each result scored as it did: `stagehand search 3 s02e05 --explain`
+- Search and save the results for downloading: `stagehand search 3 s02e05 --save`
+
+## Choosing a release
+
+Saved results are the episode's candidates. Downloading takes them best first, and a
+pinned candidate always comes first. Candidates are numbered as `candidates list` shows them.
+
+- List an episode's candidates (`*` marks the next one to be taken): `stagehand candidates list 3 s02e05`
+- Include unavailable and disqualified ones: `stagehand candidates list 3 s02e05 --all`
+- Always take the third one: `stagehand candidates pin 3 s02e05 3`
+- Go back to choosing by score: `stagehand candidates unpin 3 s02e05`
+- Never take the first one: `stagehand candidates exclude 3 s02e05 1 --reason "bad encode"`
+
+## Downloading
+
+A download goes into a hidden `.stagehand-<id>.part` file beside its destination. It's checked
+for resolution and audio language from the first 512 KiB, and moved into place under its final
+name only once it's complete and verified. A file already at the destination that isn't one of
+Stagehand's is never overwritten.
+
+- Download an episode now, searching first if nothing is saved: `stagehand download 3 s02e05`
+- Download several: `stagehand download 3 s02e05-08`
+- See which release would be taken and where it would go, without downloading:
+  `stagehand download 3 s02e05 --dry-run`
+- Download a particular candidate (by id, from `candidates list --json`): `stagehand download 3 s02e05 --candidate 31`
+- Use only what's already saved: `stagehand download 3 s02e05 --no-search`
+- Download without checking the file's contents: `stagehand download 3 s02e05 --no-verify`
+- Pause: press Ctrl-C. Running the same command again resumes from the partial file.
+- Try again after failures: `stagehand queue retry 3 s02e05`. This gives failed and exhausted
+  candidates another go, searching again if that leaves nothing.
+
+## The queue
+
+The queue is every wanted episode that has a candidate to download, oldest air date first,
+plus any download that was interrupted.
+
+- See what's queued: `stagehand queue list`
+- Download everything queued: `stagehand queue run`
+- Download just the next few: `stagehand queue run --limit 3`
+
+## Naming
+
+Files are named from the `naming` templates in the configuration. By default an episode
+becomes `<Show>/s<season>/<Show>-s01e05.<Title>.mkv`, using only characters that never need
+quoting in a shell. A multi-episode file is one file named for its range, such as
+`Show-s01e01-e02.Pilot.mkv`.
+
+- Preview an episode's path: `stagehand naming preview 3 s02e05`
+- Preview a multi-episode file's name: `stagehand naming preview 3 s01e01-02 --together`
+
+## Settings
+
+Settings stored in the database win over the configuration file. That's for tweaks you want to
+keep without editing the file.
+
+- Show the resolved configuration: `stagehand config dump`
+- Read one value: `stagehand config get retrievers.max_attempts`
+- Store an override: `stagehand config set retrievers.parallel 2`
+- Remove an override: `stagehand config unset retrievers.parallel`
+
+## Looking inside a file
+
+- Show a file's container, tracks and languages: `stagehand probe file.mkv`
+- Check it the way a download is checked: `stagehand probe file.mkv --verify --quality HD --lang en,ja --original jpn`
