@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -167,5 +168,36 @@ func TestRetriesRespectTheRateLimit(t *testing.T) {
 	// One token is ready immediately, so the two retries wait 200ms each.
 	if elapsed < 400*time.Millisecond {
 		t.Errorf("three attempts took %v, want at least 400ms: retries bypassed the limiter", elapsed)
+	}
+}
+
+// A download takes longer than any sensible request timeout. Streaming bounds only the wait for
+// headers, so a body still arriving after the timeout is read to the end.
+func TestStreamingOutlivesTheTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		for range 3 {
+			time.Sleep(50 * time.Millisecond)
+			fmt.Fprint(w, "x")
+			w.(http.Flusher).Flush()
+		}
+	}))
+	defer server.Close()
+
+	for _, streaming := range []bool{false, true} {
+		client, err := New(Options{Timeout: 75 * time.Millisecond, Streaming: streaming})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := get(t, client, server.URL)
+		_, err = io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if streaming && err != nil {
+			t.Errorf("streaming body failed: %v", err)
+		}
+		if !streaming && err == nil {
+			t.Error("a body outlasting the timeout was read without streaming, so this test proves nothing")
+		}
 	}
 }

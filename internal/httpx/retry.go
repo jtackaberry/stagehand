@@ -3,6 +3,7 @@ package httpx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"net/http"
@@ -23,6 +24,8 @@ type retrier struct {
 	next     http.RoundTripper
 	attempts int
 	timeout  time.Duration
+	// streaming limits the timeout to the wait for response headers. See Options.Streaming.
+	streaming bool
 }
 
 func (r *retrier) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -38,7 +41,10 @@ func (r *retrier) RoundTrip(req *http.Request) (*http.Response, error) {
 		if resp != nil {
 			// The body has to be drained and closed or the connection cannot be reused, which
 			// turns a retry storm into a socket leak.
-			io.Copy(io.Discard, resp.Body)
+			// Bounded, because a streaming attempt's timeout no longer covers the body, and an
+			// error page that never ends would otherwise hang here. A body bigger than the
+			// bound just costs the connection.
+			io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 			resp.Body.Close()
 			log.Debug("retrying request", "url", req.URL.String(),
 				"status", resp.StatusCode, "attempt", attempt, "in", delay)
@@ -60,7 +66,18 @@ func (r *retrier) RoundTrip(req *http.Request) (*http.Response, error) {
 // The request is cloned per attempt and its body rewound, because a body is a stream that the
 // previous attempt has already consumed.
 func (r *retrier) attempt(req *http.Request) (*http.Response, error) {
-	ctx, cancel := context.WithTimeout(req.Context(), r.timeout)
+	var ctx context.Context
+	var cancel context.CancelFunc
+	var timer *time.Timer
+	timedOut := fmt.Errorf("no response within %v: %w", r.timeout, context.DeadlineExceeded)
+	if r.streaming {
+		var cancelCause context.CancelCauseFunc
+		ctx, cancelCause = context.WithCancelCause(req.Context())
+		cancel = func() { cancelCause(context.Canceled) }
+		timer = time.AfterFunc(r.timeout, func() { cancelCause(timedOut) })
+	} else {
+		ctx, cancel = context.WithTimeout(req.Context(), r.timeout)
+	}
 
 	clone := req.Clone(ctx)
 	if req.GetBody != nil {
@@ -73,6 +90,15 @@ func (r *retrier) attempt(req *http.Request) (*http.Response, error) {
 	}
 
 	resp, err := r.next.RoundTrip(clone)
+	// The timer has to be stopped before the body is handed on. If it fired first, even by a
+	// hair, the context is already gone and the body unreadable, so that's a timeout too.
+	if timer != nil && !timer.Stop() {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		cancel()
+		return nil, timedOut
+	}
 	if err != nil {
 		cancel()
 		return nil, err

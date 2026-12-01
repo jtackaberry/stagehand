@@ -33,6 +33,8 @@ const (
 	GateResolution Gate = "resolution"
 	GateDuration   Gate = "duration"
 	GateLanguage   Gate = "language"
+	// GateContainer is a file that can't be read as any container we know.
+	GateContainer Gate = "container"
 )
 
 // Rejection says which gate a file failed and why. It unwraps to tv.ErrCandidateRejected.

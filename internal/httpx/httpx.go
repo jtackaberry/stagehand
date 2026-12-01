@@ -69,6 +69,11 @@ type Options struct {
 
 	// MaxAttempts counts the first try, so 1 disables retrying.
 	MaxAttempts int
+
+	// Streaming limits Timeout to the wait for response headers, for bodies that take as long
+	// as a multi-gigabyte download takes. The caller is then responsible for noticing a body
+	// that stalls.
+	Streaming bool
 }
 
 // DefaultCacheDir is where the development response cache lives.
@@ -123,7 +128,7 @@ func New(opts Options) (*http.Client, error) {
 
 	var chain http.RoundTripper = transport
 	chain = newLimiter(chain, opts.Rates)
-	chain = &retrier{next: chain, attempts: opts.MaxAttempts, timeout: opts.Timeout}
+	chain = &retrier{next: chain, attempts: opts.MaxAttempts, timeout: opts.Timeout, streaming: opts.Streaming}
 	if opts.CacheDir != "" {
 		chain = &cache{next: chain, dir: opts.CacheDir}
 		log.Debug("response cache enabled", "dir", opts.CacheDir)
