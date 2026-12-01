@@ -30,15 +30,17 @@ var (
 		Use:   "download <series> <code>...",
 		Short: "Download episodes now: claim, fetch, verify and file them in the library",
 		Long: "Runs the retrieval pipeline for each episode, moving on to the next candidate when " +
-			"one is rejected. Interrupting pauses the download, and running it again resumes. " +
-			"--dry-run shows the candidate and destination without downloading.\n\n" + episodeCodesHelp,
+			"one is rejected. An episode with nothing left to try is searched for first, and the " +
+			"results saved, unless --no-search. Interrupting pauses the download, and running it " +
+			"again resumes. --dry-run shows the candidate and destination without downloading.\n\n" +
+			episodeCodesHelp,
 		Args: cobra.MinimumNArgs(2),
 		RunE: runDownload,
 	}
 
 	downloadFlags struct {
-		dryRun, noVerify bool
-		candidate        int64
+		dryRun, noVerify, noSearch bool
+		candidate                  int64
 	}
 
 	queueCmd = &cobra.Command{
@@ -63,6 +65,17 @@ var (
 	queueRunFlags struct {
 		limit int
 	}
+
+	queueRetryCmd = &cobra.Command{
+		Use:   "retry <series> <code>...",
+		Short: "Give failed and exhausted candidates another go, and download",
+		Long: "Resets the episodes' failed candidates, and those out of attempts, to pending, then " +
+			"downloads as download does, searching first if nothing is left to try. A candidate " +
+			"that's no longer available stays that way: the search is what finds what's there now.\n\n" +
+			episodeCodesHelp,
+		Args: cobra.MinimumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error { return downloadEpisodes(cmd, args, true) },
+	}
 )
 
 func init() {
@@ -70,10 +83,12 @@ func init() {
 	f.BoolVar(&downloadFlags.dryRun, "dry-run", false, `show what would be downloaded and where, without downloading`)
 	f.BoolVar(&downloadFlags.noVerify, "no-verify", false, `skip checking the file's contents`)
 	f.Int64Var(&downloadFlags.candidate, "candidate", 0, `download this candidate rather than the best`)
+	f.BoolVar(&downloadFlags.noSearch, "no-search", false, `only try candidates already saved`)
 	rootCmd.AddCommand(downloadCmd)
 
 	queueRunCmd.Flags().IntVar(&queueRunFlags.limit, "limit", 0, `download at most this many episodes, 0 for all`)
-	queueCmd.AddCommand(queueListCmd, queueRunCmd)
+	queueRetryCmd.Flags().AddFlagSet(downloadCmd.Flags())
+	queueCmd.AddCommand(queueListCmd, queueRunCmd, queueRetryCmd)
 	rootCmd.AddCommand(queueCmd)
 }
 
@@ -82,7 +97,7 @@ func init() {
 // Downloads go out from the search bind address, since they go to the same service the search
 // found them on. The development response cache is never used: it can't hold gigabytes and
 // isn't meant to.
-func newDownloader(stagehand *app.App, cfg config.Root) (*download.Downloader, error) {
+func newDownloader(cmd *cobra.Command, stagehand *app.App, cfg config.Root) (*download.Downloader, error) {
 	opts := httpOptions(cfg)
 	opts.CacheDir = ""
 	opts.BindAddress = searchBindAddress(cfg)
@@ -105,7 +120,29 @@ func newDownloader(stagehand *app.App, cfg config.Root) (*download.Downloader, e
 		Retrievers: []retrieve.Retriever{retrieve.NewHTTP(client, creds)},
 		Probes:     probes.All(),
 		Config:     stagehand.Settings.Config,
+		Search:     episodeSearcher(cmd, stagehand.Store, stagehand.Settings.Config),
 	}), nil
+}
+
+// episodeSearcher searches for one episode and saves what it finds, for a download that has
+// nothing left to try.
+func episodeSearcher(cmd *cobra.Command, st store.Store, config func(context.Context) config.Root) func(context.Context, int64) error {
+	return func(ctx context.Context, episodeID int64) error {
+		ep, err := st.Episode(ctx, episodeID)
+		if err != nil {
+			return err
+		}
+		s, err := st.Series(ctx, ep.SeriesID)
+		if err != nil {
+			return err
+		}
+		all, err := st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &s.ID})
+		if err != nil {
+			return err
+		}
+		_, _, err = searchEpisodes(ctx, cmd, st, config(ctx), s, all, []*tv.Episode{ep}, true)
+		return err
+	}
 }
 
 // progressPrinter writes a progress line per candidate to w at most every interval.
@@ -129,6 +166,11 @@ func progressPrinter(w io.Writer, interval time.Duration) func(*tv.Candidate, re
 }
 
 func runDownload(cmd *cobra.Command, args []string) error {
+	return downloadEpisodes(cmd, args, false)
+}
+
+// downloadEpisodes is download, and queue retry when retry is set.
+func downloadEpisodes(cmd *cobra.Command, args []string, retry bool) error {
 	ctx, cancel := interruptible()
 	defer cancel()
 	stagehand, err := openStore(ctx)
@@ -145,7 +187,18 @@ func runDownload(cmd *cobra.Command, args []string) error {
 	if downloadFlags.dryRun {
 		return dryRun(ctx, cmd, stagehand.Store, cfg, s, eps)
 	}
-	d, err := newDownloader(stagehand, cfg)
+	if retry {
+		ids := make([]int64, len(eps))
+		for i, e := range eps {
+			ids[i] = e.ID
+		}
+		n, err := stagehand.Store.RetryCandidates(ctx, ids)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "%d candidates reset to try again\n", n)
+	}
+	d, err := newDownloader(cmd, stagehand, cfg)
 	if err != nil {
 		return err
 	}
@@ -164,7 +217,7 @@ func runDownload(cmd *cobra.Command, args []string) error {
 	var failed error
 	for _, ep := range eps {
 		res, err := d.Episode(ctx, download.Request{EpisodeID: ep.ID, CandidateID: downloadFlags.candidate,
-			NoVerify: downloadFlags.noVerify, Progress: progressPrinter(cmd.ErrOrStderr(), 5*time.Second)})
+			NoVerify: downloadFlags.noVerify, Search: !downloadFlags.noSearch, Progress: progressPrinter(cmd.ErrOrStderr(), 5*time.Second)})
 		if res != nil {
 			results = append(results, res)
 		}
@@ -254,7 +307,11 @@ func dryRun(ctx context.Context, cmd *cobra.Command, st store.Store, cfg config.
 	out := stdout(cmd)
 	for _, r := range reports {
 		if r.Candidate == nil {
-			fmt.Fprintf(out, "%s: nothing to download\n", r.Code)
+			if downloadFlags.noSearch {
+				fmt.Fprintf(out, "%s: nothing to download\n", r.Code)
+			} else {
+				fmt.Fprintf(out, "%s: nothing saved to try, so download would search first\n", r.Code)
+			}
 			continue
 		}
 		fmt.Fprintf(out, "%s: candidate %d %s (score %d, %s)\n    -> %s\n", r.Code, r.Candidate.ID, r.Candidate.Filename,
@@ -297,7 +354,7 @@ func runQueueRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer stagehand.Close()
-	d, err := newDownloader(stagehand, stagehand.Settings.Config(ctx))
+	d, err := newDownloader(cmd, stagehand, stagehand.Settings.Config(ctx))
 	if err != nil {
 		return err
 	}

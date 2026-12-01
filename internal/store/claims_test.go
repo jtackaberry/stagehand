@@ -158,6 +158,20 @@ func testClaimLease(t *testing.T, name string, new backendFunc) {
 		t.Errorf("old owner's completion: %v", err)
 	}
 
+	// A retry wipes the slate.
+	if err := st.ReleaseCandidate(ctx, id, "other", store.Release{Disposition: tv.DispositionFailed, KeepTemp: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.RetryCandidates(ctx, []int64{ep}); err != nil || n != 1 {
+		t.Fatalf("retry changed %d: %v", n, err)
+	}
+	if c := byKey(t, st, ep, "a"); c.Disposition != tv.DispositionPending || c.Attempts != 0 || c.TempPath != temp {
+		t.Errorf("after retry: %s, %d attempts, temp %q", c.Disposition, c.Attempts, c.TempPath)
+	}
+	if claim, err = st.ClaimCandidate(ctx, ep, store.ClaimOptions{Owner: "other", Dir: "/tv/Some_Show/s1", MaxAttempts: 3}); err != nil {
+		t.Fatal(err)
+	}
+
 	// A refunded failure keeping its partial: the attempt is given back and the temp path
 	// survives for the next claim to resume.
 	if err := st.SetDestPath(ctx, id, "other", "/tv/x.mkv"); err != nil {
@@ -199,6 +213,11 @@ func testClaimLease(t *testing.T, name string, new backendFunc) {
 	}
 	if c := byKey(t, st, ep, "a"); c.TempPath != "" || c.Attempts != 2 || c.Disposition != tv.DispositionRejected {
 		t.Errorf("after rejection: temp %q attempts %d disposition %s", c.TempPath, c.Attempts, c.Disposition)
+	}
+
+	// A retry starts failed and exhausted candidates afresh, but leaves a rejection alone.
+	if n, err := st.RetryCandidates(ctx, []int64{ep}); err != nil || n != 0 {
+		t.Errorf("retrying a rejected candidate changed %d: %v", n, err)
 	}
 
 	// A user's status change clears a retrieval error, which was about the episode as it was.

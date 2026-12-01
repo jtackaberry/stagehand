@@ -273,6 +273,11 @@ type Store interface {
 	// candidate that could still be claimed to resume it. A partial nobody can use is stray.
 	TempPathInUse(ctx context.Context, path string, maxAttempts int) (bool, error)
 
+	// RetryCandidates gives episodes' failed candidates, and those out of attempts, a fresh
+	// start: pending, with no attempts counted. Availability is untouched, since it says
+	// whether the file can still be had at all. It returns how many changed.
+	RetryCandidates(ctx context.Context, episodeIDs []int64) (int64, error)
+
 	// ForgetTempPath clears a temp path from every candidate outside a claim, once the file is
 	// gone.
 	ForgetTempPath(ctx context.Context, path string) error

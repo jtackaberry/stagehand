@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -76,13 +77,39 @@ func runSearch(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	searchers, err := newSearchers(cfg)
+	res, stats, err := searchEpisodes(ctx, cmd, stagehand.Store, cfg, s, all, wanted, searchFlags.save)
 	if err != nil {
 		return err
 	}
+
+	if rootFlags.json {
+		if stats == nil {
+			return printJSON(searchReport(wanted, res))
+		}
+		return printJSON(struct {
+			Episodes []episodeReport       `json:"episodes"`
+			Saved    *store.CandidateStats `json:"saved,omitempty"`
+		}{searchReport(wanted, res), stats})
+	}
+	printSearch(stdout(cmd), wanted, res)
+	if stats != nil {
+		fmt.Fprintf(stdout(cmd), "\nsaved: %d new, %d updated, %d gone unavailable, %d deleted\n",
+			stats.Inserted, stats.Updated, stats.Unavailable, stats.Deleted)
+	}
+	return nil
+}
+
+// searchEpisodes searches for some of a series' episodes, given all of them for context, and
+// saves what's found when save is set.
+func searchEpisodes(ctx context.Context, cmd *cobra.Command, st store.Store, cfg config.Root, s *tv.Series,
+	all, wanted []*tv.Episode, save bool) (search.Result, *store.CandidateStats, error) {
+	searchers, err := newSearchers(cfg)
+	if err != nil {
+		return search.Result{}, nil, err
+	}
 	scoring, err := search.NewScoring(cfg.Scoring)
 	if err != nil {
-		return err
+		return search.Result{}, nil, err
 	}
 
 	audio, original := s.AudioLanguages(cfg.Misc.Audio, cfg.Misc.Language)
@@ -108,7 +135,7 @@ func runSearch(cmd *cobra.Command, args []string) error {
 	started := time.Now()
 	res, err := search.Search(ctx, searchers, req, scoring)
 	if err != nil {
-		return err
+		return res, nil, err
 	}
 	found := 0
 	for _, list := range res.Ranked {
@@ -118,33 +145,16 @@ func runSearch(cmd *cobra.Command, args []string) error {
 	for name, ferr := range res.Failed {
 		fmt.Fprintf(cmd.ErrOrStderr(), "searcher %s failed: %v\n", name, ferr)
 	}
-
-	var stats *store.CandidateStats
-	if searchFlags.save {
-		saved, err := stagehand.Store.ReplaceCandidates(ctx, candidateSets(res))
-		if err != nil {
-			return err
-		}
-		log.Info("candidates saved", "series", s.Name, "inserted", saved.Inserted, "updated", saved.Updated,
-			"unavailable", saved.Unavailable, "deleted", saved.Deleted)
-		stats = &saved
+	if !save {
+		return res, nil, nil
 	}
-
-	if rootFlags.json {
-		if stats == nil {
-			return printJSON(searchReport(wanted, res))
-		}
-		return printJSON(struct {
-			Episodes []episodeReport       `json:"episodes"`
-			Saved    *store.CandidateStats `json:"saved,omitempty"`
-		}{searchReport(wanted, res), stats})
+	saved, err := st.ReplaceCandidates(ctx, candidateSets(res))
+	if err != nil {
+		return res, nil, err
 	}
-	printSearch(stdout(cmd), wanted, res)
-	if stats != nil {
-		fmt.Fprintf(stdout(cmd), "\nsaved: %d new, %d updated, %d gone unavailable, %d deleted\n",
-			stats.Inserted, stats.Updated, stats.Unavailable, stats.Deleted)
-	}
-	return nil
+	log.Info("candidates saved", "series", s.Name, "inserted", saved.Inserted, "updated", saved.Updated,
+		"unavailable", saved.Unavailable, "deleted", saved.Deleted)
+	return res, &saved, nil
 }
 
 // candidateSets turns a search result into what the store records: for every episode each

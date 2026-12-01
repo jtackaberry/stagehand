@@ -521,3 +521,29 @@ func TestRecoveryKeepsTheOldFileOverABadOne(t *testing.T) {
 		t.Errorf("candidate %s", c.Disposition)
 	}
 }
+
+// An episode with nothing to try is searched for once, and what the search finds is tried.
+// One search per download: if everything it finds is rejected, the download says why.
+func TestSearchesWhenNothingToTry(t *testing.T) {
+	e := newEnv(t, 1)
+	searches := 0
+	e.d.opts.Search = func(ctx context.Context, episodeID int64) error {
+		searches++
+		e.offer("sd", 10, fixture(t, "sd-untagged.mkv"), episodeID)
+		if searches == 2 {
+			e.offer("hd", 5, fixture(t, "hd-eng-fre.mkv"), episodeID)
+		}
+		return nil
+	}
+	_, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0], Search: true})
+	if !errors.Is(err, store.ErrNoCandidate) || !strings.Contains(err.Error(), "1 rejected") || searches != 1 {
+		t.Fatalf("first download: %v after %d searches", err, searches)
+	}
+	if ep := e.episode(e.eps[0]); ep.RetrievalError == "" {
+		t.Error("no retrieval error after every candidate was rejected")
+	}
+	res, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0], Search: true})
+	if err != nil || !res.Retrieved() || searches != 2 {
+		t.Errorf("second download: %+v, %v after %d searches", res, err, searches)
+	}
+}

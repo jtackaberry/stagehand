@@ -608,3 +608,21 @@ func (s *Store) TempPathInUse(ctx context.Context, path string, maxAttempts int)
 func (s *Store) ForgetTempPath(ctx context.Context, path string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error { return forgetTempPath(ctx, tx, path) })
 }
+
+// RetryCandidates implements store.Store.
+func (s *Store) RetryCandidates(ctx context.Context, episodeIDs []int64) (int64, error) {
+	var n int64
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		for _, id := range episodeIDs {
+			res, err := tx.ExecContext(ctx, `UPDATE episode_candidates SET disposition = 'pending', attempts = 0, reason = NULL
+				WHERE episode_id = ? AND disposition IN ('pending', 'failed') AND (disposition = 'failed' OR attempts > 0)`, id)
+			if err != nil {
+				return fmt.Errorf("resetting episode %d's candidates: %w", id, err)
+			}
+			changed, _ := res.RowsAffected()
+			n += changed
+		}
+		return nil
+	})
+	return n, err
+}
