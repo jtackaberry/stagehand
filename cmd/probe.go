@@ -12,8 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.urandom.ca/stagehand/internal/media"
-	"go.urandom.ca/stagehand/internal/media/mkv"
-	"go.urandom.ca/stagehand/internal/media/mp4"
+	"go.urandom.ca/stagehand/internal/media/probes"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
@@ -50,11 +49,6 @@ func init() {
 	rootCmd.AddCommand(probeCmd)
 }
 
-// probes are the container parsers, in the order they're tried.
-func probes() []media.Probe {
-	return []media.Probe{mkv.New(), mp4.New()}
-}
-
 func runProbe(cmd *cobra.Command, args []string) error {
 	quality, err := tv.ParseQuality(probeFlags.quality)
 	if err != nil {
@@ -66,7 +60,7 @@ func runProbe(cmd *cobra.Command, args []string) error {
 	}
 	defer f.Close()
 
-	info, err := media.Detect(context.Background(), src, probes()...)
+	info, err := media.Detect(context.Background(), src, probes.All()...)
 	if err != nil {
 		contiguous, total := src.Available()
 		return fmt.Errorf("probing %d of %d bytes: %w", contiguous, total, err)
