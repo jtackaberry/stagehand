@@ -83,15 +83,20 @@ naming:
   # Windows.
   # separator: "_"
 
-  # These are Go text/template. Available fields are .Show, .Code, .Title, .Season, .Episode
-  # and .Date. A bad template or an unknown field fails at startup rather than three hours
-  # later when something tries to name a file.
+  # These are Go text/template. Available fields are .Show, .SafeShow, .Code, .Title,
+  # .SafeTitle, .Season, .Episode, .EndEpisode and .Date. The Safe forms hold only characters
+  # a shell never needs quoted (apostrophes are dropped, so "Don't" becomes "Dont").
+  # .EndEpisode is the last episode of a multi-episode file and zero otherwise. A bad
+  # template or an unknown field fails at startup rather than three hours later when
+  # something tries to name a file.
+  #
+  # An empty season_dir_format puts episodes directly in the series directory.
   #
   # Zero padding is printf, which is a little wordy but saves inventing a syntax:
   #   s{{printf "%02d" .Season}}e{{printf "%02d" .Episode}}   ->  s01e05
   #   {{.Season}}x{{printf "%02d" .Episode}}                  ->  1x05
   season_dir_format: "s{{.Season}}"
-  code_style: 's{{printf "%02d" .Season}}e{{printf "%02d" .Episode}}'
+  code_style: 's{{printf "%02d" .Season}}e{{printf "%02d" .Episode}}{{if .EndEpisode}}-e{{printf "%02d" .EndEpisode}}{{end}}'
 
   # A Go time layout, which spells out a format by example using the reference time
   # 2006-01-02 15:04:05. So "2006.01.02" means 2026.09.07, and "02-01-2006" means 07-09-2026.
@@ -99,7 +104,11 @@ naming:
   date_style: "2006.01.02"
 
   # .Code here is the result of code_style above, so this rarely needs printf.
-  episode_format: "{{.Show}}-{{.Code}}-{{.Title}}"
+  #
+  # The code and title are joined with "." rather than "-" on purpose. Kodi and Jellyfin read
+  # a title that starts with a number after "-" as more episode numbers, so
+  # "Show-s01e02-24_Hours" is taken to hold episodes 2 to 24.
+  episode_format: "{{.SafeShow}}-{{.Code}}.{{.SafeTitle}}"
 
 scoring:
   # Adjustments layered over the built-in table, yours winning. Keys are the release tokens

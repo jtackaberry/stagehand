@@ -2,12 +2,10 @@ package config
 
 import (
 	"fmt"
-	"io"
 	"slices"
-	"text/template"
-	"time"
 
 	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/naming"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
@@ -43,42 +41,12 @@ func validate(cfg *Root, last Root) error {
 	if _, err := cfg.Scoring.Bands(); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	for key, format := range map[string]string{
-		"naming.season_dir_format": cfg.Naming.SeasonDirFormat,
-		"naming.code_style":        cfg.Naming.CodeStyle,
-		"naming.episode_format":    cfg.Naming.EpisodeFormat,
-	} {
-		if err := validateNamingTemplate(format); err != nil {
-			return fmt.Errorf("config: %s: %w", key, err)
-		}
+	// Compile's errors start with the bare key, such as "episode_format: ...".
+	if _, err := naming.Compile(cfg.Naming.Format()); err != nil {
+		return fmt.Errorf("config: naming.%w", err)
 	}
 	// naming.date_style is deliberately unchecked. Any string is a syntactically valid Go
 	// time layout, so there is nothing to reject: a layout that doesn't do what the user
 	// meant still formats without error.
-	return nil
-}
-
-// validateNamingTemplate checks a naming format at load time rather than at first use, so a
-// typo fails startup instead of producing a badly named file three hours later.
-//
-// Parsing catches malformed syntax and executing against a sample catches a field that
-// doesn't exist, which parsing alone would let through: {{.Bogus}} is valid template syntax
-// and only fails when something tries to evaluate it.
-func validateNamingTemplate(format string) error {
-	tmpl, err := template.New("naming").Option("missingkey=error").Parse(format)
-	if err != nil {
-		return err
-	}
-	sample := NamingVars{
-		Show:    "Example Show",
-		Code:    "s01e01",
-		Title:   "Pilot",
-		Season:  1,
-		Episode: 1,
-		Date:    time.Now().UTC().Format("2006.01.02"),
-	}
-	if err := tmpl.Execute(io.Discard, sample); err != nil {
-		return err
-	}
 	return nil
 }

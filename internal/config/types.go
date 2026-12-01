@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"maps"
 	"time"
+
+	"go.urandom.ca/stagehand/internal/naming"
 )
 
 // Root is the whole configuration surface.
@@ -91,7 +93,7 @@ type Web struct {
 type Naming struct {
 	Rename    bool   `mapstructure:"rename"`
 	Separator string `mapstructure:"separator"`
-	// Templates over NamingVars. Executed once per path component.
+	// Templates over naming.Vars. Executed once per path component.
 	SeasonDirFormat string `mapstructure:"season_dir_format"`
 	CodeStyle       string `mapstructure:"code_style"`
 	// A Go reference-time layout, e.g. 2006.01.02.
@@ -99,18 +101,10 @@ type Naming struct {
 	EpisodeFormat string `mapstructure:"episode_format"`
 }
 
-// NamingVars are the values a naming template can reference.
-//
-// TODO: this belongs to internal/naming once that package exists, and should move there so
-// there is one definition rather than this and the expander's own idea of the fields. It
-// lives here for now because validation needs it and runs before that package will exist.
-type NamingVars struct {
-	Show    string
-	Code    string
-	Title   string
-	Season  int
-	Episode int
-	Date    string
+// Format converts to the naming package's form of the same settings.
+func (n Naming) Format() naming.Format {
+	return naming.Format{Rename: n.Rename, Separator: n.Separator, SeasonDir: n.SeasonDirFormat,
+		Code: n.CodeStyle, Date: n.DateStyle, Episode: n.EpisodeFormat}
 }
 
 type Scoring struct {

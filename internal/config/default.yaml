@@ -58,12 +58,12 @@ web:
 naming:
   rename: true
   # separator: "_" on Unix, " " on Windows -- computed
-  # text/template over the fields in config.NamingVars.
+  # text/template over the fields in naming.Vars.
   season_dir_format: "s{{.Season}}"
-  code_style: 's{{printf "%02d" .Season}}e{{printf "%02d" .Episode}}'
+  code_style: 's{{printf "%02d" .Season}}e{{printf "%02d" .Episode}}{{if .EndEpisode}}-e{{printf "%02d" .EndEpisode}}{{end}}'
   # A Go reference-time layout, not strftime.
   date_style: "2006.01.02"
-  episode_format: "{{.Show}}-{{.Code}}-{{.Title}}"
+  episode_format: "{{.SafeShow}}-{{.Code}}.{{.SafeTitle}}"
 
 scoring:
   # Merged over the built-in modifier table, user values winning. The built-in table lives

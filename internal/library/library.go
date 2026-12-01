@@ -14,7 +14,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +22,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/naming"
 	"go.urandom.ca/stagehand/internal/provider"
 	"go.urandom.ca/stagehand/internal/reconcile"
 	"go.urandom.ca/stagehand/internal/store"
@@ -654,16 +654,6 @@ func reconciledSet(res reconcile.Result, origin map[*reconcile.Episode]tv.Provid
 	return set
 }
 
-var (
-	// Path separators and colons become spaces. Colons are legal on most Unix filesystems,
-	// but a directory containing one can't be read over CIFS or from Windows, and libraries
-	// get copied between machines.
-	pathSpaced = regexp.MustCompile(`[/\\:]`)
-	// Characters Windows forbids outright are dropped.
-	pathDropped = regexp.MustCompile(`[?"*<>|]`)
-	spaces      = regexp.MustCompile(`\s+`)
-)
-
 // derivePath picks a directory for a new series: its title made safe for a filesystem, or, if
 // another series already has that, the title with the year it started, and failing that a
 // number. Only a collision earns a suffix, so most series get the plain title.
@@ -705,11 +695,14 @@ func (l *Library) derivePath(ctx context.Context, s *provider.Series) (string, e
 // seriesDir derives a directory name from a series title. It's computed once, when the series
 // is added, and stored: episode filenames are relative to it, so deriving it again later from
 // a title the provider has since changed would quietly relocate the series.
+//
+// It returns "" when the title has nothing usable, so the caller can ask for a path rather
+// than file the series under a placeholder.
 func seriesDir(name, separator string) string {
-	s := pathSpaced.ReplaceAllString(name, " ")
-	s = pathDropped.ReplaceAllString(s, "")
-	s = strings.TrimSpace(spaces.ReplaceAllString(s, " "))
-	return strings.ReplaceAll(s, " ", separator)
+	if strings.Trim(naming.Fixsep(name, separator), ". ") == "" {
+		return ""
+	}
+	return naming.Component(name, separator)
 }
 
 // ReconcileEpisodes converts a provider's episodes to the reconciler's form.
