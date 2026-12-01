@@ -13,6 +13,8 @@ const (
 	exitUsage    = 2
 	exitNotFound = 3
 	exitLocked   = 4
+	// exitRejected means a file was probed successfully but failed verification.
+	exitRejected = 5
 )
 
 // exitError carries the exit code a failure should produce. A command returns one of these
