@@ -49,6 +49,12 @@ type env struct {
 
 func newEnv(t *testing.T, episodes int) *env {
 	t.Helper()
+	return newEnvAt(t, episodes, "Some_Show")
+}
+
+// newEnvAt is newEnv with the series at path, relative to the TV directory or absolute.
+func newEnvAt(t *testing.T, episodes int, path string) *env {
+	t.Helper()
 	e := &env{t: t, tvdir: t.TempDir(), files: map[string][]byte{}, ranges: map[string][]string{}, stall: map[string]bool{}}
 	st, err := sqlite.Open(sqlite.Options{Path: filepath.Join(t.TempDir(), "db.sqlite"),
 		OpenOptions: store.OpenOptions{Migrate: true}})
@@ -65,7 +71,7 @@ func newEnv(t *testing.T, episodes int) *env {
 			Members: []tv.ProviderEpisode{{Provider: "a", ProviderID: strconv.Itoa(i), Season: 1, Episode: i,
 				Name: "Part " + strconv.Itoa(i), Airdate: "2020-01-0" + strconv.Itoa(i)}}})
 	}
-	sub := tv.Subscription{Preferred: "a", Quality: tv.QualityHD, Path: "Some_Show", Identifier: tv.IdentifierEpcode}
+	sub := tv.Subscription{Preferred: "a", Quality: tv.QualityHD, Path: path, Identifier: tv.IdentifierEpcode}
 	if e.series, err = st.AddSeries(context.Background(), sub, r); err != nil {
 		t.Fatal(err)
 	}
@@ -547,3 +553,56 @@ func TestSearchesWhenNothingToTry(t *testing.T) {
 		t.Errorf("second download: %+v, %v after %d searches", res, err, searches)
 	}
 }
+
+// A series can live outside the TV directory, perhaps on its own mount. The partial still goes
+// beside the destination, so moving it into place stays a rename within one directory.
+func TestSeriesOutsideTVDir(t *testing.T) {
+	elsewhere := filepath.Join(t.TempDir(), "Mounted_Show")
+	e := newEnvAt(t, 1, elsewhere)
+	e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	var temp string
+	res, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0],
+		Progress: func(c *tv.Candidate, _ retrieve.Progress) { temp = c.TempPath }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(elsewhere, "s1", "Some_Show-s01e01.Part_1.mkv"); res.Path != want {
+		t.Errorf("path %s, want %s", res.Path, want)
+	}
+	if filepath.Dir(temp) != filepath.Dir(res.Path) {
+		t.Errorf("downloaded to %s, not beside %s", temp, res.Path)
+	}
+}
+
+// A transport failure is the candidate's to retry: failed, the attempt counted, the partial
+// kept for resuming.
+func TestNetworkFailure(t *testing.T) {
+	e := newEnv(t, 1)
+	e.offer("broken", 20, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	e.d.opts.Retrievers = []retrieve.Retriever{retrieve.NewHTTP(failingClient(), nil)}
+	if _, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]}); err == nil ||
+		errors.Is(err, tv.ErrCandidateRejected) || errors.Is(err, tv.ErrRetrieverUnusable) {
+		t.Fatalf("got %v, want a plain failure", err)
+	}
+	c := e.candidate(e.eps[0], "broken")
+	if c.Disposition != tv.DispositionFailed || c.Attempts != 1 || c.TempPath == "" {
+		t.Errorf("after a network failure: %s, %d attempts, temp %q", c.Disposition, c.Attempts, c.TempPath)
+	}
+	// Retryable: it's what the next claim takes.
+	claim, err := e.st.ClaimCandidate(context.Background(), e.eps[0], store.ClaimOptions{Owner: "x",
+		Dir: filepath.Dir(c.TempPath), MaxAttempts: 3})
+	if err != nil || claim.Primary().ID != c.ID {
+		t.Errorf("next claim: %v, %v", claim, err)
+	}
+}
+
+// failingClient fails every request the way a dropped network does.
+func failingClient() *http.Client {
+	return &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("connection reset by peer")
+	})}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
