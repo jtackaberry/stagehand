@@ -36,6 +36,30 @@ so create it or bring it up to date first:
 - Check what's in it: `stagehand db status`
 - Take a backup (a timestamped file beside the database, or `-o path`): `stagehand db backup`
 
+## Running Stagehand
+
+`stagehand run` (or plain `stagehand`) is the long-running process. It checks for new episodes
+at startup and at each of `searchers.hours` (4, 11, 16 and 21 by default, at a random minute),
+syncs metadata from the providers once a day, downloads what the checks find, resumes downloads
+interrupted last time, and tells the notifiers what arrived. Only one can run per database.
+
+- Run it: `stagehand run`
+- Do one round and exit: `stagehand run --once` (`--force` also searches episodes searched in
+  the last `searchers.results_ttl`)
+- Check now, from another terminal: `kill -HUP <pid>`. Sync metadata now: `kill -USR1 <pid>`.
+
+Changes made with `config set` reach a running `stagehand run` within a minute or two. Changes
+to the configuration file need a restart.
+
+## Notifications
+
+When downloads finish, enabled notifiers (`notifiers.enabled`: `kodi`, `email`) hear about it
+once per batch. Kodi rescans the series' directories (or everything, without
+`notifiers.kodi.individual`) and shows a toast. Email sends a list of what arrived.
+
+- Send a test notification: `stagehand notify test`, or `--notifier kodi` for one
+- Ask Kodi to rescan a series, as a download would: `stagehand notify library-update --series 3`
+
 ## Conventions
 
 - **Series** are named by their number from `series list`, or by provider id, such as
@@ -68,6 +92,7 @@ so create it or bring it up to date first:
 - Search under other spellings: `stagehand series set 3 "search_string=Sousou no Frieren,Frieren"`
 - Pause, so nothing is searched or downloaded: `stagehand series set 3 paused=true`
 - Re-fetch metadata from the providers: `stagehand series refresh 3`, or `--all` for every series
+- Refresh only what the providers report as changed, as the daily sync does: `stagehand series sync`
 - Unsubscribe (files on disk are left alone): `stagehand series rm 3`
 
 ## Episodes
