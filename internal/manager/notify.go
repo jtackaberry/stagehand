@@ -33,6 +33,13 @@ func (m *Manager) Notifiers(ctx context.Context, name string) ([]notify.Notifier
 			continue
 		}
 		switch n {
+		case notify.EmailName:
+			em, err := newEmail(cfg)
+			if err != nil {
+				errs = append(errs, configErrorf("%v", err))
+				continue
+			}
+			out = append(out, em)
 		case notify.KodiName:
 			k, err := newKodi(cfg)
 			if err != nil {
@@ -41,10 +48,16 @@ func (m *Manager) Notifiers(ctx context.Context, name string) ([]notify.Notifier
 			}
 			out = append(out, k)
 		default:
-			errs = append(errs, configErrorf("notifiers.enabled: %q is not a notifier (want kodi)", n))
+			errs = append(errs, configErrorf("notifiers.enabled: %q is not a notifier (want email or kodi)", n))
 		}
 	}
 	return out, errors.Join(errs...)
+}
+
+func newEmail(cfg config.Root) (*notify.Email, error) {
+	e := cfg.Notifiers.Email
+	return notify.NewEmail(notify.EmailOptions{Host: e.Host, Port: e.Port, TLS: e.TLS,
+		Username: e.Username, Password: e.Password, From: e.From, To: e.To})
 }
 
 func newKodi(cfg config.Root) (*notify.Kodi, error) {

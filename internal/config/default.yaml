@@ -119,7 +119,7 @@ notifiers:
   email:
     host: ""
     port: 587
-    tls: true
+    tls: false
     username: ""
     password: ""
     from: ""

@@ -176,8 +176,12 @@ notifiers:
 
   email:
     host: ""
+    # 587 for submission with STARTTLS, 465 with tls on, or 25 for a relay.
     port: 587
-    tls: true
+    # true speaks TLS from the first byte, as port 465 expects. false upgrades to TLS with
+    # STARTTLS when the server offers it, and carries on without it when it doesn't, which a
+    # relay on a home network may well not. Logging in works either way.
+    tls: false
     username: ""
     password: ""
     from: ""

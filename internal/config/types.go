@@ -237,8 +237,10 @@ type Notifiers struct {
 }
 
 type EmailNotifier struct {
-	Host     string   `mapstructure:"host"`
-	Port     int      `mapstructure:"port"`
+	Host string `mapstructure:"host"`
+	Port int    `mapstructure:"port"`
+	// TLS speaks TLS from the start, as on port 465. Without it, STARTTLS is used when the
+	// server offers it, and the connection carries on in the clear when it doesn't.
 	TLS      bool     `mapstructure:"tls"`
 	Username string   `mapstructure:"username"`
 	Password string   `mapstructure:"password" sensitive:"true"`
