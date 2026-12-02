@@ -88,6 +88,17 @@ var (
 		RunE: runSeriesRm,
 	}
 
+	seriesSyncCmd = &cobra.Command{
+		Use:   "sync",
+		Short: "Refresh the series the providers report as changed, then want what has aired",
+		Long: "Asks each enabled provider what changed since its last sync and refreshes those " +
+			"series, or every series when the provider can't say. A provider's sync position only " +
+			"advances when all of its series refreshed. Then undecided episodes that have aired " +
+			"become wanted, as they would after a scheduled sync.",
+		Args: cobra.NoArgs,
+		RunE: runSeriesSync,
+	}
+
 	seriesRefreshCmd = &cobra.Command{
 		Use:   "refresh <series> | --all",
 		Short: "Re-fetch metadata from the provider",
@@ -134,7 +145,7 @@ func init() {
 	seriesAckCmd.Flags().BoolVar(&seriesFlags.undo, "undo", false, `withdraw the acknowledgement`)
 
 	seriesCmd.AddCommand(seriesAddCmd, seriesListCmd, seriesShowCmd, seriesSetCmd, seriesRmCmd, seriesRefreshCmd,
-		seriesAckCmd)
+		seriesSyncCmd, seriesAckCmd)
 	rootCmd.AddCommand(seriesCmd)
 }
 
@@ -540,6 +551,61 @@ func runSeriesRefresh(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	return watch(ctx, cmd, lib.Refresh(s.ID))
+}
+
+func runSeriesSync(cmd *cobra.Command, args []string) error {
+	ctx, stop := interruptible()
+	defer stop()
+	stagehand, lib, _, err := openLibrary(ctx)
+	if err != nil {
+		return err
+	}
+	defer stagehand.Close()
+
+	f := lib.Sync()
+	if err := watch(ctx, cmd, f.Handle); err != nil {
+		return err
+	}
+	res, err := f.Value(context.Background())
+	if err != nil {
+		return err
+	}
+	syncErr := res.Err()
+	// Promotion runs even after an incomplete sync: whatever did refresh may have brought
+	// aired episodes.
+	promoted, err := stagehand.Promote(ctx)
+	if err != nil {
+		return err
+	}
+	if rootFlags.json {
+		if err := printJSON(struct {
+			library.SyncResult
+			Promoted int `json:"promoted"`
+		}{res, promoted}); err != nil {
+			return err
+		}
+		return syncErr
+	}
+	out := stdout(cmd)
+	for _, p := range res.Providers {
+		how := fmt.Sprintf("%d changed", p.Changed)
+		if p.Full {
+			how = fmt.Sprintf("full refresh of %d", p.Changed)
+		}
+		status := "synced"
+		if p.Error != "" {
+			status = "incomplete: " + p.Error
+		}
+		fmt.Fprintf(out, "%-8s %s, %s\n", p.Provider, how, status)
+		for _, name := range p.Failed {
+			fmt.Fprintf(out, "         failed: %s\n", name)
+		}
+		for _, name := range p.Skipped {
+			fmt.Fprintf(out, "         skipped, can't be refreshed: %s\n", name)
+		}
+	}
+	fmt.Fprintf(out, "%d episodes now wanted\n", promoted)
+	return syncErr
 }
 
 func orDash(s string) string {

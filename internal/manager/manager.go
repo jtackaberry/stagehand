@@ -183,3 +183,14 @@ func (m *Manager) Downloader(ctx context.Context) (*download.Downloader, error) 
 	m.downloader = d
 	return d, nil
 }
+
+// Promote makes undecided episodes that have aired wanted, judging obsolescence by
+// misc.obsolete_days, and returns how many it promoted.
+func (m *Manager) Promote(ctx context.Context) (int, error) {
+	lib, err := m.Library(ctx)
+	if err != nil {
+		return 0, err
+	}
+	window := time.Duration(m.config(ctx).Misc.ObsoleteDays) * 24 * time.Hour
+	return lib.Promote(ctx, window)
+}

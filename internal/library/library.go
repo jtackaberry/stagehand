@@ -43,6 +43,9 @@ type Store interface {
 	SeriesByProviderID(ctx context.Context, provider, providerID string) (*tv.Series, error)
 	ListSeries(ctx context.Context) ([]*tv.Series, error)
 	PromoteEpisodes(ctx context.Context, episodeIDs []int64) (int, error)
+	ProviderState(ctx context.Context, provider string) (store.ProviderState, error)
+	RecordSyncAttempt(ctx context.Context, provider string, at time.Time) error
+	RecordSyncSuccess(ctx context.Context, provider string, watermark, at time.Time) error
 }
 
 // Providers finds the enabled providers.
@@ -57,7 +60,9 @@ type Providers interface {
 type Options struct {
 	// Separator replaces spaces in a series directory name derived from its title.
 	Separator string
-	// Now is the clock, for deciding what has already aired. Nil means time.Now.
+	// Now is the clock, for deciding what has already aired and for stamping syncs. Nil means
+	// time.Now. Providers judge sync watermarks by the wall clock, so anything but time.Now is
+	// only for tests.
 	Now func() time.Time
 	// CacheTTL and CacheMaxStale bound the use of cached provider data, zero meaning
 	// DefaultCacheTTL and DefaultCacheMaxStale.
@@ -121,6 +126,10 @@ type AddRequest struct {
 
 	Catalogue Catalogue
 }
+
+// errPreferredDisabled means a series can't be refreshed because its preferred provider isn't
+// enabled.
+var errPreferredDisabled = errors.New("preferred provider not enabled")
 
 // ErrAlreadySubscribed means the series being added is already subscribed.
 var ErrAlreadySubscribed = errors.New("already subscribed")
@@ -315,7 +324,8 @@ func applyCatalogue(set *tv.ReconciledSet, catalogue Catalogue, sched tv.Schedul
 func (l *Library) Refresh(seriesID int64) *task.Handle {
 	return l.tasks.Start(task.KindRefresh, fmt.Sprintf("series:%d", seriesID), func(ctx context.Context, em task.Emitter) error {
 		em.Progress(0, 0, fmt.Sprintf("refreshing series %d", seriesID))
-		return l.refresh(ctx, seriesID)
+		_, err := l.refresh(ctx, seriesID)
+		return err
 	})
 }
 
@@ -334,7 +344,7 @@ func (l *Library) RefreshAll() *task.Handle {
 			}
 			// Current counts series finished, so this reads as "i of n done, now on this one".
 			em.Progress(int64(i), int64(len(all)), "refreshing "+s.Name)
-			if err := l.refresh(ctx, s.ID); err != nil {
+			if _, err := l.refresh(ctx, s.ID); err != nil {
 				log.Warn("refresh failed", "series", s.ID, "name", s.Name, "error", err)
 				em.Log(fmt.Sprintf("%s: %v", s.Name, err))
 				failed = append(failed, s.Name)
@@ -425,7 +435,7 @@ func (l *Library) switchPreferred(ctx context.Context, em task.Emitter, req Swit
 	s.Preferred, s.Ordering = req.Provider, ""
 	em.Progress(0, 0, fmt.Sprintf("refreshing %s from %s", s.Name, req.Provider))
 	// A recent copy will do: switching back and forth shouldn't ask the providers each time.
-	refresh, _, err := l.collect(ctx, s, recentWillDo)
+	refresh, _, _, err := l.collect(ctx, s, recentWillDo)
 	if err != nil {
 		return tv.EpisodePlan{}, err
 	}
@@ -452,32 +462,34 @@ func WarnsOfConflicts(s *tv.Series) bool {
 // refresh refreshes a series, building the refresh again if the preferred provider changed
 // while it was being fetched. Once is enough: losing that race twice in a row takes a user
 // changing provider back and forth, and the next refresh will catch up anyway.
-func (l *Library) refresh(ctx context.Context, seriesID int64) error {
-	err := l.refreshOnce(ctx, seriesID)
+// refresh refreshes one series, and returns the providers other than the preferred one that
+// couldn't be fetched, since the refresh carries on without them.
+func (l *Library) refresh(ctx context.Context, seriesID int64) ([]string, error) {
+	failed, err := l.refreshOnce(ctx, seriesID)
 	if errors.Is(err, store.ErrPreferredChanged) {
 		log.Debug("preferred provider changed during refresh, retrying", "series", seriesID)
-		err = l.refreshOnce(ctx, seriesID)
+		failed, err = l.refreshOnce(ctx, seriesID)
 	}
-	return err
+	return failed, err
 }
 
-func (l *Library) refreshOnce(ctx context.Context, seriesID int64) error {
+func (l *Library) refreshOnce(ctx context.Context, seriesID int64) ([]string, error) {
 	s, err := l.store.Series(ctx, seriesID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, ok := s.Providers[s.Preferred]; !ok {
-		return fmt.Errorf("series %d (%s) has no %s id to refresh from", s.ID, s.Name, s.Preferred)
+		return nil, fmt.Errorf("series %d (%s) has no %s id to refresh from", s.ID, s.Name, s.Preferred)
 	}
 
 	// An explicit refresh asks every provider afresh: that's what refreshing means.
-	refresh, res, err := l.collect(ctx, s, mustAsk)
+	refresh, res, failed, err := l.collect(ctx, s, mustAsk)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	plan, err := l.store.ApplyRefresh(ctx, seriesID, refresh)
 	if err != nil {
-		return fmt.Errorf("storing %s: %w", s.Name, err)
+		return nil, fmt.Errorf("storing %s: %w", s.Name, err)
 	}
 	reportPlan(s, plan)
 	if refresh.Verdict != nil {
@@ -489,16 +501,20 @@ func (l *Library) refreshOnce(ctx context.Context, seriesID int64) error {
 				"ratio", fmt.Sprintf("%.2f", res.Ratio), "conflicts", res.RealConflicts)
 		}
 	}
-	return nil
+	return failed, nil
 }
 
 // collect builds a refresh of s from every provider that knows it, as s describes it: its
 // preferred provider and ordering decide the point of view.
-func (l *Library) collect(ctx context.Context, s *tv.Series, want freshness) (tv.SeriesRefresh, reconcile.Result, error) {
-	sources, complete, err := l.fetchAll(ctx, s, want)
+//
+// failed names the providers that couldn't be fetched, the preferred one aside, whose failure
+// is an error.
+func (l *Library) collect(ctx context.Context, s *tv.Series, want freshness) (tv.SeriesRefresh, reconcile.Result, []string, error) {
+	sources, failed, err := l.fetchAll(ctx, s, want)
 	if err != nil {
-		return tv.SeriesRefresh{}, reconcile.Result{}, fmt.Errorf("fetching %s: %w", s.Name, err)
+		return tv.SeriesRefresh{}, reconcile.Result{}, nil, fmt.Errorf("fetching %s: %w", s.Name, err)
 	}
+	complete := len(failed) == 0
 	// Providers that don't know the series yet are looked for by reference only. Searching is
 	// guesswork best done while the user is watching, at add time.
 	found, ok := l.resolveMissing(ctx, s, preferredFirst(sources, s.Preferred), resolveByReference)
@@ -512,7 +528,7 @@ func (l *Library) collect(ctx context.Context, s *tv.Series, want freshness) (tv
 	if complete && len(sources) > 1 {
 		refresh.Verdict = &tv.Verdict{Ratio: res.Ratio, ClearAck: res.Ratio <= ConflictThreshold}
 	}
-	return refresh, res, nil
+	return refresh, res, failed, nil
 }
 
 // source is one provider's fetched series.
@@ -523,13 +539,13 @@ type source struct {
 
 // fetchAll fetches a series from every enabled provider it has an id for, concurrently, and
 // returns them in configured provider order. The preferred provider failing fails the lot,
-// since it defines the numbering. Any other failing is logged and left out, and complete
-// reports whether that happened.
+// since it defines the numbering. Any other failing is logged and left out, and failed names
+// the providers that did.
 //
 // A secondary that fails is stood in for by its cached copy, if that's no older than
 // CacheMaxStale. It still counts against completeness: the copy is good for descriptions and
 // ids, but a conflict verdict should only come from what the providers say now.
-func (l *Library) fetchAll(ctx context.Context, s *tv.Series, want freshness) ([]source, bool, error) {
+func (l *Library) fetchAll(ctx context.Context, s *tv.Series, want freshness) (sources []source, failed []string, err error) {
 	var names []string
 	for _, name := range l.providers.Names() {
 		// A provider configured twice would otherwise be compared against itself.
@@ -540,7 +556,7 @@ func (l *Library) fetchAll(ctx context.Context, s *tv.Series, want freshness) ([
 	if !slices.Contains(names, s.Preferred) {
 		// Not enabled. ByName says why better than we could.
 		_, err := l.providers.ByName(s.Preferred)
-		return nil, false, cmp.Or(err, fmt.Errorf("provider %s is not enabled", s.Preferred))
+		return nil, nil, cmp.Or(err, fmt.Errorf("%w: provider %s is not enabled", errPreferredDisabled, s.Preferred))
 	}
 	for name := range s.Providers {
 		if !slices.Contains(names, name) {
@@ -562,16 +578,14 @@ func (l *Library) fetchAll(ctx context.Context, s *tv.Series, want freshness) ([
 	}
 	wg.Wait()
 
-	complete := true
-	var sources []source
 	for i, name := range names {
 		switch {
 		case errs[i] == nil:
 			sources = append(sources, source{name, fetched[i]})
 		case name == s.Preferred:
-			return nil, false, errs[i]
+			return nil, nil, errs[i]
 		default:
-			complete = false
+			failed = append(failed, name)
 			if c, age, ok := l.cached(ctx, name, s.Providers[name], ""); ok && age <= l.opts.CacheMaxStale {
 				log.Warn("provider failed, using its cached copy", "series", s.Name, "provider", name,
 					"age", age.Round(time.Minute), "error", errs[i])
@@ -581,7 +595,7 @@ func (l *Library) fetchAll(ctx context.Context, s *tv.Series, want freshness) ([
 			log.Warn("provider failed, refreshing without it", "series", s.Name, "provider", name, "error", errs[i])
 		}
 	}
-	return sources, complete, nil
+	return sources, failed, nil
 }
 
 // reportPlan logs what a committed refresh did. Only after commit, so the user-facing lines

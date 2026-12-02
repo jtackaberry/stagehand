@@ -34,6 +34,11 @@ type fakeProvider struct {
 	searches int
 	// fetches counts calls to Series.
 	fetches int
+	// broken fails fetches of these ids.
+	broken map[string]bool
+	// changed answers ChangedSince, and sinces records what it was asked.
+	changed func(since time.Time) ([]string, time.Time, error)
+	sinces  []time.Time
 }
 
 func (f *fakeProvider) Name() string { return f.name }
@@ -44,13 +49,20 @@ func (f *fakeProvider) Search(context.Context, string) ([]provider.SeriesSummary
 func (f *fakeProvider) Orderings(context.Context, string) ([]provider.Ordering, error) {
 	return nil, nil
 }
-func (f *fakeProvider) ChangedSince(context.Context, time.Time) ([]string, time.Time, error) {
+func (f *fakeProvider) ChangedSince(_ context.Context, since time.Time) ([]string, time.Time, error) {
+	f.sinces = append(f.sinces, since)
+	if f.changed != nil {
+		return f.changed(since)
+	}
 	return nil, time.Time{}, nil
 }
 func (f *fakeProvider) Series(_ context.Context, id, _ string) (*provider.Series, error) {
 	f.fetches++
 	if f.err != nil {
 		return nil, f.err
+	}
+	if f.broken[id] {
+		return nil, fmt.Errorf("fake: %s is broken", id)
 	}
 	s, ok := f.series[id]
 	if !ok {

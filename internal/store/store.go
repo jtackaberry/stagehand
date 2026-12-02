@@ -204,6 +204,17 @@ type Store interface {
 	// promotion acts on what it read a moment earlier, and the user may have decided since.
 	PromoteEpisodes(ctx context.Context, episodeIDs []int64) (int, error)
 
+	// ProviderState returns a provider's sync state. A provider never synced has zero times.
+	ProviderState(ctx context.Context, provider string) (ProviderState, error)
+
+	// RecordSyncAttempt notes that a sync of the provider started at the given time, whatever
+	// comes of it.
+	RecordSyncAttempt(ctx context.Context, provider string, at time.Time) error
+
+	// RecordSyncSuccess stores the change-feed watermark a completed sync earned, and when it
+	// completed. Only a sync that refreshed everything the provider flagged has earned one.
+	RecordSyncSuccess(ctx context.Context, provider string, watermark, at time.Time) error
+
 	// ReplaceCandidates records a search's results, atomically. Each set is everything one
 	// searcher returned for one episode it was asked about, which may be nothing.
 	//
@@ -357,6 +368,17 @@ type CandidateStats struct {
 	Updated     int `json:"updated"`
 	Unavailable int `json:"unavailable"`
 	Deleted     int `json:"deleted"`
+}
+
+// ProviderState is where a provider's metadata sync stands. Zero times mean never.
+type ProviderState struct {
+	Provider string `json:"provider"`
+	// Watermark is the change-feed position to ask from next. It only moves when a sync
+	// completes, so a sync that fails partway is repeated over the same window.
+	Watermark time.Time `json:"watermark,omitzero"`
+	// LastAttempt is when a sync last started, and LastSuccess when one last completed.
+	LastAttempt time.Time `json:"last_attempt,omitzero"`
+	LastSuccess time.Time `json:"last_success,omitzero"`
 }
 
 // EpisodeFilter narrows ListEpisodes. Every field set must match, and the zero value
