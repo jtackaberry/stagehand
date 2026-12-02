@@ -204,9 +204,13 @@ type Searchers struct {
 	// BindAddress overrides misc.bind_address for search traffic only. The special value
 	// "*" disables the global bind address rather than overriding it, so search traffic
 	// uses the OS default route.
-	BindAddress string           `mapstructure:"bind_address"`
-	Enabled     []string         `mapstructure:"enabled"`
-	Easynews    EasynewsSearcher `mapstructure:"easynews"`
+	BindAddress string   `mapstructure:"bind_address"`
+	Enabled     []string `mapstructure:"enabled"`
+	// ResultsTTL is how long an episode's saved candidates are trusted before a check searches
+	// for it again, so a check that runs soon after another doesn't repeat its searches.
+	// Explicit searches ignore it. Zero searches every time.
+	ResultsTTL time.Duration    `mapstructure:"results_ttl"`
+	Easynews   EasynewsSearcher `mapstructure:"easynews"`
 }
 
 type EasynewsSearcher struct {

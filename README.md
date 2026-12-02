@@ -118,10 +118,13 @@ Stagehand's is never overwritten.
   `stagehand download 3 s02e05 --dry-run`
 - Download a particular candidate, numbered as `candidates list` shows them: `stagehand download 3 s02e05 --candidate 2`
 - Use only what's already saved: `stagehand download 3 s02e05 --no-search`
+- Search again even though it was searched in the last `searchers.results_ttl` (4 hours by
+  default), which a download otherwise skips: `stagehand download 3 s02e05 --force-search`
 - Download without checking the file's contents: `stagehand download 3 s02e05 --no-verify`
 - Pause: press Ctrl-C. Running the same command again resumes from the partial file.
 - Try again after failures: `stagehand queue retry 3 s02e05`. This gives failed and exhausted
-  candidates another go, searching again if that leaves nothing.
+  candidates another go, searching again if that leaves nothing and the last search wasn't
+  recent. Add `--force-search` to search regardless.
 
 ## The queue
 

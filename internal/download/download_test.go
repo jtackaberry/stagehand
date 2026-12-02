@@ -517,13 +517,13 @@ func TestRecoveryKeepsTheOldFileOverABadOne(t *testing.T) {
 func TestSearchesWhenNothingToTry(t *testing.T) {
 	e := newEnv(t, 1)
 	searches := 0
-	e.d.opts.Search = func(ctx context.Context, episodeID int64) error {
+	e.d.opts.Search = func(ctx context.Context, episodeID int64, force bool) (bool, error) {
 		searches++
 		e.offer("sd", 10, fixture(t, "sd-untagged.mkv"), episodeID)
 		if searches == 2 {
 			e.offer("hd", 5, fixture(t, "hd-eng-fre.mkv"), episodeID)
 		}
-		return nil
+		return true, nil
 	}
 	_, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0], Search: true})
 	if !errors.Is(err, store.ErrNoCandidate) || !strings.Contains(err.Error(), "1 rejected") || searches != 1 {
@@ -590,3 +590,18 @@ func failingClient() *http.Client {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A search that declines, because the episode was searched recently, isn't asked again in a
+// loop, and the download says why it has nothing.
+func TestDeclinedSearch(t *testing.T) {
+	e := newEnv(t, 1)
+	asked := 0
+	e.d.opts.Search = func(context.Context, int64, bool) (bool, error) {
+		asked++
+		return false, nil
+	}
+	_, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0], Search: true})
+	if !errors.Is(err, store.ErrNoCandidate) || !strings.Contains(err.Error(), "searched recently") || asked != 1 {
+		t.Errorf("Episode = %v after %d searches, want ErrNoCandidate saying it was searched recently", err, asked)
+	}
+}

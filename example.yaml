@@ -144,6 +144,12 @@ searchers:
   enabled: []
   #  - easynews
 
+  # How long an episode's saved search results are trusted. A check within this long of the
+  # last search for an episode doesn't search for it again, so checking twice in a row, or
+  # marking another episode as wanted, doesn't repeat searches that just ran. Searching
+  # explicitly (search, download --force-search) ignores it. 0 searches every time.
+  results_ttl: 4h
+
   easynews:
     username: ""
     password: ""

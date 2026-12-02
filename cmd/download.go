@@ -26,7 +26,8 @@ var (
 		Short: "Download episodes now: claim, fetch, verify and file them in the library",
 		Long: "Runs the retrieval pipeline for each episode, moving on to the next candidate when " +
 			"one is rejected. An episode with nothing left to try is searched for first, and the " +
-			"results saved, unless --no-search. Interrupting pauses the download, and running it " +
+			"results saved, unless --no-search, or unless it was searched within searchers.results_ttl " +
+			"and not --force-search. Interrupting pauses the download, and running it " +
 			"again resumes. --dry-run shows the candidate and destination without downloading.\n\n" +
 			episodeCodesHelp,
 		Args: cobra.MinimumNArgs(2),
@@ -34,8 +35,8 @@ var (
 	}
 
 	downloadFlags struct {
-		dryRun, noVerify, noSearch bool
-		candidate                  int
+		dryRun, noVerify, noSearch, forceSearch bool
+		candidate                               int
 	}
 
 	queueCmd = &cobra.Command{
@@ -65,8 +66,10 @@ var (
 		Use:   "retry <series> <code>...",
 		Short: "Give failed and exhausted candidates another go, and download",
 		Long: "Resets the episodes' failed candidates, and those out of attempts, to pending, then " +
-			"downloads as download does, searching first if nothing is left to try. A candidate " +
-			"that's no longer available stays that way: the search is what finds what's there now.\n\n" +
+			"downloads as download does, searching first if nothing is left to try and the episode " +
+			"wasn't searched within searchers.results_ttl (--force-search searches regardless). A " +
+			"candidate that's no longer available stays that way: the search is what finds what's " +
+			"there now.\n\n" +
 			episodeCodesHelp,
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error { return downloadEpisodes(cmd, args, true) },
@@ -79,6 +82,8 @@ func init() {
 	f.BoolVar(&downloadFlags.noVerify, "no-verify", false, `skip checking the file's contents`)
 	f.IntVar(&downloadFlags.candidate, "candidate", 0, `download this candidate, numbered as candidates list shows them, rather than the best`)
 	f.BoolVar(&downloadFlags.noSearch, "no-search", false, `only try candidates already saved`)
+	f.BoolVar(&downloadFlags.forceSearch, "force-search", false,
+		`search when there's nothing left to try even if the episode was searched within searchers.results_ttl`)
 	rootCmd.AddCommand(downloadCmd)
 
 	queueRunCmd.Flags().IntVar(&queueRunFlags.limit, "limit", 0, `download at most this many episodes, 0 for all`)
@@ -123,6 +128,9 @@ func downloadEpisodes(cmd *cobra.Command, args []string, retry bool) error {
 	defer stagehand.Close()
 	cfg := stagehand.Settings.Config(ctx)
 
+	if downloadFlags.noSearch && downloadFlags.forceSearch {
+		return usageErrorf("--no-search and --force-search contradict each other")
+	}
 	_, eps, err := selectEpisodes(ctx, stagehand.Store, args[0], args[1:])
 	if err != nil {
 		return err
@@ -167,7 +175,7 @@ func downloadEpisodes(cmd *cobra.Command, args []string, retry bool) error {
 	var failed error
 	for _, ep := range eps {
 		f := stagehand.Download(download.Request{EpisodeID: ep.ID, CandidateID: candidateID,
-			NoVerify: downloadFlags.noVerify, Search: !downloadFlags.noSearch, Progress: progressPrinter(cmd.ErrOrStderr(), 5*time.Second)})
+			NoVerify: downloadFlags.noVerify, Search: !downloadFlags.noSearch, ForceSearch: downloadFlags.forceSearch, Progress: progressPrinter(cmd.ErrOrStderr(), 5*time.Second)})
 		// Not ctx: Ctrl-C stops the download through the manager, which pauses it, and the
 		// result says so once it has.
 		res, err := manager.DownloadOutcome(f.Value(context.Background()))

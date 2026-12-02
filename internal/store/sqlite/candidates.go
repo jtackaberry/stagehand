@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,6 +44,14 @@ func (s *Store) ReplaceCandidates(ctx context.Context, sets []store.CandidateSet
 }
 
 func replaceSet(ctx context.Context, tx *sql.Tx, set store.CandidateSet, now string, stats *store.CandidateStats) error {
+	// A set is a searcher's whole answer about the episode, so it's also when the episode was
+	// last searched there.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO episode_searches (episode_id, searcher, searched_at) VALUES (?, ?, ?)
+		ON CONFLICT (episode_id, searcher) DO UPDATE SET searched_at = excluded.searched_at`,
+		set.EpisodeID, set.Searcher, now); err != nil {
+		return fmt.Errorf("recording search of episode %d: %w", set.EpisodeID, err)
+	}
 	known := make(map[string]bool)
 	rows, err := tx.QueryContext(ctx, `SELECT dedup_key FROM episode_candidates WHERE episode_id = ? AND searcher = ?`,
 		set.EpisodeID, set.Searcher)
@@ -253,4 +262,44 @@ func scanCandidate(row scanner) (*tv.Candidate, error) {
 		return nil, fmt.Errorf("candidate %d: last_seen: %w", c.ID, err)
 	}
 	return &c, nil
+}
+
+// SearchedAt implements store.Store.
+func (s *Store) SearchedAt(ctx context.Context, episodeIDs []int64) (map[int64]map[string]time.Time, error) {
+	out := map[int64]map[string]time.Time{}
+	// In batches, comfortably inside SQLite's limit on bound parameters.
+	for chunk := range slices.Chunk(episodeIDs, 500) {
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := s.reader.QueryContext(ctx, `SELECT episode_id, searcher, searched_at FROM episode_searches
+			WHERE episode_id IN (`+placeholders(len(chunk))+`)`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("reading episode searches: %w", err)
+		}
+		for rows.Next() {
+			var id int64
+			var searcher, at string
+			if err := rows.Scan(&id, &searcher, &at); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			t, err := parseTime(at)
+			if err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("reading searches of episode %d: %w", id, err)
+			}
+			if out[id] == nil {
+				out[id] = map[string]time.Time{}
+			}
+			out[id][searcher] = t
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

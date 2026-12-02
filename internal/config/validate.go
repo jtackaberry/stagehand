@@ -28,6 +28,9 @@ func validate(cfg *Root, last Root) error {
 			return fmt.Errorf("config: searchers.hours: %d is not an hour of the day (0-23)", hour)
 		}
 	}
+	if cfg.Searchers.ResultsTTL < 0 {
+		return fmt.Errorf("config: searchers.results_ttl: %s is negative", cfg.Searchers.ResultsTTL)
+	}
 	if len(cfg.Misc.Audio) == 0 {
 		return fmt.Errorf("config: misc.audio: empty, so no audio would ever be acceptable (want e.g. [original])")
 	}

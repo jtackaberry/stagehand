@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sync"
 	"time"
 
@@ -55,7 +56,8 @@ type Options struct {
 // Components are built on first use rather than in New, so a command that never talks to a
 // provider doesn't fail because one is misconfigured. The error surfaces from the operation
 // that needed it instead. Searchers are the exception: they're cheap, so they're built per
-// search and pick up changed credentials or searchers.enabled without a restart.
+// search (over one shared client) and pick up changed credentials or searchers.enabled
+// without a restart.
 type Manager struct {
 	app    *app.App
 	opts   Options
@@ -66,6 +68,7 @@ type Manager struct {
 	providers  *provider.Registry
 	library    *library.Library
 	downloader *download.Downloader
+	searchHTTP *http.Client
 }
 
 // New builds a manager over an opened app. The app's store may be nil, for commands that only

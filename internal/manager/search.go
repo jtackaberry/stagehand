@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -87,22 +88,69 @@ func loadEpisodes(ctx context.Context, st store.Store, seriesID int64, ids []int
 
 // searchForDownload searches for one episode and saves what it finds, for a download that has
 // nothing left to try. It's already running inside the download's operation, so it searches
-// directly rather than starting another.
-func (m *Manager) searchForDownload(ctx context.Context, episodeID int64) error {
+// directly rather than starting another. Unless forced, it declines when the episode was
+// searched within searchers.results_ttl, and reports whether it searched.
+func (m *Manager) searchForDownload(ctx context.Context, episodeID int64, force bool) (bool, error) {
 	st, err := m.store()
 	if err != nil {
-		return err
+		return false, err
 	}
 	ep, err := st.Episode(ctx, episodeID)
 	if err != nil {
-		return err
+		return false, err
 	}
+	if !force {
+		due, err := dueForSearch(ctx, st, m.config(ctx), []*tv.Episode{ep}, time.Now())
+		if err != nil {
+			return false, err
+		}
+		if len(due) == 0 {
+			log.Info("searched recently, not searching again", "episode_id", episodeID, "code", ep.Code())
+			return false, nil
+		}
+	}
+	log.Info("nothing to download yet, searching", "episode_id", episodeID, "code", ep.Code())
 	s, all, wanted, err := loadEpisodes(ctx, st, ep.SeriesID, []int64{episodeID})
 	if err != nil {
-		return err
+		return false, err
 	}
 	_, err = m.search(ctx, st, s, all, wanted, true)
-	return err
+	return err == nil, err
+}
+
+// dueForSearch keeps the episodes that some enabled searcher hasn't answered about within
+// searchers.results_ttl. Until then the saved candidates are what a search would find, so
+// searching again only costs the indexer a request. Searchers answer, and fail, independently,
+// so one that hasn't answered lately makes the episode due even if another just did.
+//
+// That's exact with one searcher. With several it errs toward searching: the dispatcher stops
+// asking later searchers about an episode an earlier one satisfied, so they never answer and
+// the episode stays due.
+func dueForSearch(ctx context.Context, st store.Store, cfg config.Root, eps []*tv.Episode, now time.Time) ([]*tv.Episode, error) {
+	ttl := cfg.Searchers.ResultsTTL
+	// With no searchers enabled nothing is fresh, and the search itself is what says why it
+	// can't happen.
+	if ttl <= 0 || len(eps) == 0 || len(cfg.Searchers.Enabled) == 0 {
+		return eps, nil
+	}
+	ids := make([]int64, len(eps))
+	for i, e := range eps {
+		ids[i] = e.ID
+	}
+	searched, err := st.SearchedAt(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	var due []*tv.Episode
+	for _, e := range eps {
+		for _, name := range cfg.Searchers.Enabled {
+			if at, ok := searched[e.ID][name]; !ok || now.Sub(at) >= ttl {
+				due = append(due, e)
+				break
+			}
+		}
+	}
+	return due, nil
 }
 
 // search searches for some of a series' episodes, given all of them for context, and saves
@@ -182,12 +230,28 @@ func candidateSets(res search.Result) []store.CandidateSet {
 	return sets
 }
 
+// searchClient is the HTTP client searches share, built once so a run of searches reuses its
+// connections. What it captures (proxy, bind address, retries) takes a restart to change in a
+// long-running process.
+func (m *Manager) searchClient(cfg config.Root) (*http.Client, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.searchHTTP == nil {
+		client, err := m.client(cfg, purposeSearch)
+		if err != nil {
+			return nil, err
+		}
+		m.searchHTTP = client
+	}
+	return m.searchHTTP, nil
+}
+
 // searchers builds the enabled searchers in configured order, sharing one client.
 func (m *Manager) searchers(cfg config.Root) ([]search.Searcher, error) {
 	if len(cfg.Searchers.Enabled) == 0 {
 		return nil, configErrorf("no searchers are enabled (searchers.enabled)")
 	}
-	client, err := m.client(cfg, purposeSearch)
+	client, err := m.searchClient(cfg)
 	if err != nil {
 		return nil, err
 	}

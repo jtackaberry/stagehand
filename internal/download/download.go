@@ -48,8 +48,10 @@ type Options struct {
 	// Owner identifies this process's claims. Empty generates one.
 	Owner string
 	// Search, when set, searches for an episode and saves what it finds. A Request with Search
-	// set uses it when the episode has nothing left to try.
-	Search func(ctx context.Context, episodeID int64) error
+	// set uses it when the episode has nothing left to try. Unless force is set it may decline,
+	// because the episode was searched recently enough that its saved candidates are what a
+	// search would find, and it reports whether it searched.
+	Search func(ctx context.Context, episodeID int64, force bool) (searched bool, err error)
 }
 
 // Downloader runs downloads.
@@ -93,6 +95,8 @@ type Request struct {
 	// Search searches for the episode, once, when it has no candidate left to try: none were
 	// saved, or every one has been rejected or used up. A fresh search may turn up more.
 	Search bool
+	// ForceSearch makes that search happen even if the episode was searched recently.
+	ForceSearch bool
 	// Progress, when set, receives progress for whichever candidate is downloading.
 	Progress func(c *tv.Candidate, p retrieve.Progress)
 }
@@ -174,7 +178,9 @@ func (d *Downloader) Episode(ctx context.Context, req Request) (*Result, error) 
 		return res, fmt.Errorf("creating %s: %w", dir, err)
 	}
 	d.cleanStrays(ctx, dir, j.cfg.Retrievers.MaxAttempts)
-	searched := false
+	// searched is whether a search has been tried, and recent whether it declined because
+	// the episode was searched recently.
+	searched, recent := false, false
 	for {
 		if claim == nil {
 			claim, err = st.ClaimCandidate(ctx, ep.ID, store.ClaimOptions{Owner: d.opts.Owner, Dir: dir,
@@ -186,14 +192,17 @@ func (d *Downloader) Episode(ctx context.Context, req Request) (*Result, error) 
 			}
 			if errors.Is(err, store.ErrNoCandidate) && req.Search && !searched && req.CandidateID == 0 && d.opts.Search != nil {
 				searched = true
-				log.Info("nothing to download yet, searching", "series", j.series.Name, "code", ep.Code())
-				if err := d.opts.Search(ctx, ep.ID); err != nil {
+				did, err := d.opts.Search(ctx, ep.ID, req.ForceSearch)
+				if err != nil {
 					return res, err
 				}
-				continue
+				if did {
+					continue
+				}
+				recent = true
 			}
 			if errors.Is(err, store.ErrNoCandidate) {
-				why := d.whyNothing(ctx, ep.ID, j.cfg.Retrievers.MaxAttempts)
+				why := d.whyNothing(ctx, ep.ID, j.cfg.Retrievers.MaxAttempts, recent)
 				if len(res.Attempts) > 0 {
 					d.setError(ctx, []int64{ep.ID}, "every candidate was rejected")
 				}
@@ -216,10 +225,14 @@ func (d *Downloader) Episode(ctx context.Context, req Request) (*Result, error) 
 }
 
 // whyNothing explains an episode having no candidate to try, from what became of the ones it
-// has.
-func (d *Downloader) whyNothing(ctx context.Context, episodeID int64, maxAttempts int) string {
+// has. recent says a search was declined because the episode was searched recently.
+func (d *Downloader) whyNothing(ctx context.Context, episodeID int64, maxAttempts int, recent bool) string {
+	const again = "searched recently, so not again (force a search to look again)"
 	cands, err := d.opts.Store.ListCandidates(ctx, episodeID)
 	if err != nil || len(cands) == 0 {
+		if recent {
+			return "nothing found when last " + again
+		}
 		return "no candidates saved; search for it (search --save)"
 	}
 	counts := map[string]int{}
@@ -249,7 +262,11 @@ func (d *Downloader) whyNothing(ctx context.Context, episodeID int64, maxAttempt
 	for i, k := range order {
 		parts[i] = fmt.Sprintf("%d %s", counts[k], k)
 	}
-	return fmt.Sprintf("of %d candidates: %s", len(cands), strings.Join(parts, ", "))
+	why := fmt.Sprintf("of %d candidates: %s", len(cands), strings.Join(parts, ", "))
+	if recent {
+		why += "; " + again
+	}
+	return why
 }
 
 // staleClaimFor takes over an abandoned claim that includes the episode, if there is one. When a

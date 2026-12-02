@@ -56,7 +56,7 @@ func newEnv(t *testing.T, episodes int, settings ...string) *env {
 		"database.sqlite.path=" + filepath.Join(t.TempDir(), "db.sqlite"),
 		"misc.tvdir=" + e.tvdir,
 		"misc.logdir=",
-		"searchers.enabled=[]",
+		"searchers.enabled=",
 	}, settings...)
 	if _, err := loader.Load(nil, overrides); err != nil {
 		t.Fatal(err)
@@ -247,5 +247,61 @@ func TestDrainOrder(t *testing.T) {
 	}
 	if len(results) != 2 || results[0].EpisodeID != e.eps[0] || results[1].EpisodeID != e.eps[1] {
 		t.Errorf("drained %v, want episodes %v in air date order", results, e.eps)
+	}
+}
+
+// An episode a searcher answered about within the TTL isn't searched again, whether the answer
+// had candidates or none, until the TTL runs out. Another searcher's answer doesn't count.
+func TestSearchTTL(t *testing.T) {
+	e := newEnv(t, 3, "searchers.enabled=easynews", "searchers.results_ttl=4h")
+	ctx := context.Background()
+	e.offer("e1", []byte("x"), e.eps[0])
+	if _, err := e.st.ReplaceCandidates(ctx, []store.CandidateSet{
+		{EpisodeID: e.eps[1], Searcher: "easynews"},
+		{EpisodeID: e.eps[2], Searcher: "other"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var eps []*tv.Episode
+	for _, id := range e.eps {
+		ep, err := e.st.Episode(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eps = append(eps, ep)
+	}
+	due := func(at time.Time) []int64 {
+		t.Helper()
+		got, err := dueForSearch(ctx, e.st, e.m.config(ctx), eps, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []int64
+		for _, ep := range got {
+			ids = append(ids, ep.ID)
+		}
+		return ids
+	}
+	if got := due(time.Now()); len(got) != 1 || got[0] != e.eps[2] {
+		t.Errorf("due now: %v, want only %d", got, e.eps[2])
+	}
+	if got := due(time.Now().Add(4*time.Hour + time.Minute)); len(got) != 3 {
+		t.Errorf("due after the TTL: %v, want all three", got)
+	}
+
+	// A download with nothing left to try doesn't search an episode searched just now.
+	searched, err := e.m.searchForDownload(ctx, e.eps[1], false)
+	if err != nil || searched {
+		t.Errorf("searchForDownload = %t, %v, want it to decline", searched, err)
+	}
+}
+
+// With no searchers enabled nothing counts as searched recently, so the search goes ahead and
+// says why it can't.
+func TestSearchTTLWithoutSearchers(t *testing.T) {
+	e := newEnv(t, 1)
+	_, err := e.m.searchForDownload(context.Background(), e.eps[0], false)
+	if !errors.Is(err, ErrConfig) {
+		t.Errorf("searchForDownload = %v, want the configuration error", err)
 	}
 }

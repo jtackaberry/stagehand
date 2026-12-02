@@ -225,6 +225,10 @@ type Store interface {
 	// known-bad file isn't taken again if it reappears.
 	ReplaceCandidates(ctx context.Context, sets []CandidateSet) (CandidateStats, error)
 
+	// SearchedAt returns, for each of the episodes, when each searcher last answered about it
+	// through ReplaceCandidates. Episodes never searched are absent.
+	SearchedAt(ctx context.Context, episodeIDs []int64) (map[int64]map[string]time.Time, error)
+
 	// ListCandidates returns an episode's candidates in selection order: pinned first, then
 	// by score and size.
 	ListCandidates(ctx context.Context, episodeID int64) ([]*tv.Candidate, error)
