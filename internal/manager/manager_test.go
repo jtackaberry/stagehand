@@ -547,7 +547,7 @@ func TestSetEpisodeStatusChecks(t *testing.T) {
 }
 
 // withKodi are the settings that make the test server Kodi.
-var withKodi = []string{"notifiers.enabled=kodi", "notifiers.kodi.transport=http", "notifiers.kodi.hostname=127.0.0.1",
+var withKodi = []string{"notifiers.enabled=kodi", "notifiers.kodi.transport=http", "notifiers.kodi.host=127.0.0.1",
 	"notifiers.kodi.http_port={port}", "notifiers.kodi.individual=true", "notifiers.kodi.notify=true"}
 
 // A drain that downloads episodes of two series tells Kodi once: a scan of each series'

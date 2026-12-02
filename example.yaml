@@ -184,7 +184,7 @@ notifiers:
     to: []
 
   kodi:
-    hostname: localhost
+    host: localhost
     # How to reach Kodi: tcp uses its JSON-RPC port (tcp_port), which needs "Allow remote
     # control from applications on other systems" and no password. http uses its web server
     # (http_port), which needs "Allow remote control via HTTP" and usually the username and

@@ -117,7 +117,7 @@ func TestKodiUpdateLibrary(t *testing.T) {
 	for _, transport := range []string{"tcp", "http"} {
 		t.Run(transport, func(t *testing.T) {
 			f := &fakeKodi{busy: 2}
-			opts := KodiOptions{Hostname: "127.0.0.1", Transport: transport, Username: "kodi", Password: "secret",
+			opts := KodiOptions{Host: "127.0.0.1", Transport: transport, Username: "kodi", Password: "secret",
 				Individual: true, LocalTVDir: "/data/tv/", KodiTVDir: "smb://nas/tv", PollEvery: time.Millisecond}
 			if transport == "tcp" {
 				opts.TCPPort = f.serveTCP(t)
@@ -155,7 +155,7 @@ func TestKodiUpdateLibrary(t *testing.T) {
 // Without individual scans, one scan covers everything.
 func TestKodiFullScan(t *testing.T) {
 	f := &fakeKodi{}
-	k, err := NewKodi(KodiOptions{Hostname: "127.0.0.1", TCPPort: f.serveTCP(t)})
+	k, err := NewKodi(KodiOptions{Host: "127.0.0.1", TCPPort: f.serveTCP(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestKodiFullScan(t *testing.T) {
 // Wrong credentials say what to fix.
 func TestKodiHTTPUnauthorized(t *testing.T) {
 	f := &fakeKodi{}
-	k, err := NewKodi(KodiOptions{Hostname: "127.0.0.1", Transport: "http", HTTPPort: f.serveHTTP(t), Toast: true,
+	k, err := NewKodi(KodiOptions{Host: "127.0.0.1", Transport: "http", HTTPPort: f.serveHTTP(t), Toast: true,
 		Username: "kodi", Password: "wrong"})
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestKodiHTTPUnauthorized(t *testing.T) {
 // request to stop it.
 func TestKodiDoesntInterruptAScan(t *testing.T) {
 	f := &fakeKodi{busy: 1 << 30}
-	k, err := NewKodi(KodiOptions{Hostname: "127.0.0.1", TCPPort: f.serveTCP(t), PollEvery: time.Millisecond,
+	k, err := NewKodi(KodiOptions{Host: "127.0.0.1", TCPPort: f.serveTCP(t), PollEvery: time.Millisecond,
 		IdleWait: 20 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)

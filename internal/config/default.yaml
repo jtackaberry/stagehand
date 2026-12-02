@@ -125,7 +125,7 @@ notifiers:
     from: ""
     to: []
   kodi:
-    hostname: localhost
+    host: localhost
     # tcp or http.
     transport: tcp
     tcp_port: 9090

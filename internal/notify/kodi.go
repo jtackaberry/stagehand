@@ -34,7 +34,7 @@ const (
 
 // KodiOptions configure the Kodi notifier.
 type KodiOptions struct {
-	Hostname string
+	Host string
 	// Transport is "tcp", JSON-RPC over the raw TCP port, or "http", over the web server.
 	Transport string
 	TCPPort   int
@@ -70,8 +70,8 @@ func NewKodi(opts KodiOptions) (*Kodi, error) {
 	default:
 		return nil, fmt.Errorf("notify: kodi transport %q is neither tcp nor http", opts.Transport)
 	}
-	if opts.Hostname == "" {
-		return nil, errors.New("notify: kodi needs a hostname")
+	if opts.Host == "" {
+		return nil, errors.New("notify: kodi needs a host (notifiers.kodi.host)")
 	}
 	if opts.Client == nil {
 		opts.Client = &http.Client{}
@@ -196,9 +196,9 @@ type kodiConn interface {
 
 func (k *Kodi) connect(ctx context.Context) (kodiConn, error) {
 	if k.opts.Transport == "http" {
-		return &kodiHTTP{k: k, url: "http://" + net.JoinHostPort(k.opts.Hostname, strconv.Itoa(k.opts.HTTPPort)) + "/jsonrpc"}, nil
+		return &kodiHTTP{k: k, url: "http://" + net.JoinHostPort(k.opts.Host, strconv.Itoa(k.opts.HTTPPort)) + "/jsonrpc"}, nil
 	}
-	addr := net.JoinHostPort(k.opts.Hostname, strconv.Itoa(k.opts.TCPPort))
+	addr := net.JoinHostPort(k.opts.Host, strconv.Itoa(k.opts.TCPPort))
 	dctx, cancel := context.WithTimeout(ctx, kodiCallTimeout)
 	defer cancel()
 	nc, err := (&net.Dialer{}).DialContext(dctx, "tcp", addr)

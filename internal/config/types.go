@@ -247,7 +247,7 @@ type EmailNotifier struct {
 }
 
 type KodiNotifier struct {
-	Hostname string `mapstructure:"hostname"`
+	Host string `mapstructure:"host"`
 	// Transport is tcp, JSON-RPC on TCPPort, which needs no credentials, or http, on Kodi's
 	// web server at HTTPPort, which usually wants Username and Password.
 	Transport  string `mapstructure:"transport"`

@@ -50,7 +50,7 @@ func (m *Manager) Notifiers(ctx context.Context, name string) ([]notify.Notifier
 func newKodi(cfg config.Root) (*notify.Kodi, error) {
 	k := cfg.Notifiers.Kodi
 	return notify.NewKodi(notify.KodiOptions{
-		Hostname: k.Hostname, Transport: k.Transport, TCPPort: k.TCPPort, HTTPPort: k.HTTPPort,
+		Host: k.Host, Transport: k.Transport, TCPPort: k.TCPPort, HTTPPort: k.HTTPPort,
 		Username: k.Username, Password: k.Password, Toast: k.Notify, Individual: k.Individual,
 		LocalTVDir: cfg.Misc.TVDir, KodiTVDir: k.TVDir,
 	})
