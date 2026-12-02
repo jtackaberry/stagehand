@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,8 @@ type tvmazeShow struct {
 	Runtime   int      `json:"runtime"`
 	Status    string   `json:"status"`
 	Genres    []string `json:"genres"`
+	// Type is TVmaze's broad classification, such as "Scripted" or "Talk Show".
+	Type string `json:"type"`
 	// Language is the name of the language the show was made in, such as "Japanese".
 	Language string `json:"language"`
 	Schedule struct {
@@ -259,6 +262,14 @@ func (t *TVmaze) Series(ctx context.Context, id, ordering string) (*Series, erro
 		if name := strings.ToLower(strings.TrimSpace(genre)); name != "" {
 			series.Genres = append(series.Genres, name)
 		}
+	}
+	// TVmaze files some of what other providers call genres under the show's type instead: a
+	// talk show is type "Talk Show" with genres like ["Comedy"], and a newscast is type "News"
+	// with no genres at all. Folding the type in makes the genres mean the same thing whichever
+	// provider they came from. "Scripted" is the type of most drama and comedy, and says
+	// nothing a genre would, so it's left out.
+	if t := strings.ToLower(strings.TrimSpace(show.Type)); t != "" && t != "scripted" && !slices.Contains(series.Genres, t) {
+		series.Genres = append(series.Genres, t)
 	}
 	if show.Externals.TheTVDB > 0 {
 		series.Refs[tv.RefKindTheTVDB] = strconv.FormatInt(show.Externals.TheTVDB, 10)

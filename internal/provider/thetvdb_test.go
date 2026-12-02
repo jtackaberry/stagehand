@@ -552,7 +552,7 @@ func TestWatermarkNeverRetreats(t *testing.T) {
 	t.Parallel()
 	since := time.Now().Add(-time.Hour)
 	stale := since.Add(-24 * time.Hour).Unix()
-	if got := watermark(since, stale); !got.Equal(since) {
+	if got := watermark(time.Now(), since, stale); !got.Equal(since) {
 		t.Errorf("watermark = %v, want it held at %v rather than moving back", got, since)
 	}
 }

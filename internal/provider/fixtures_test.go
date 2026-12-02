@@ -204,7 +204,10 @@ func TestTheTVDBAgainstCapturedResponses(t *testing.T) {
 			stamps = append(stamps, update.TimeStamp)
 		}
 
-		ids, watermark, err := client.ChangedSince(ctx, oldestTimestamp(t, stamps))
+		// Replayed as though just captured, since the feed only reaches back so far.
+		since := oldestTimestamp(t, stamps)
+		client.now = func() time.Time { return since.Add(24 * time.Hour) }
+		ids, watermark, err := client.ChangedSince(ctx, since)
 		if err != nil {
 			t.Fatal(err)
 		}

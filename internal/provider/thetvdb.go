@@ -152,6 +152,9 @@ type TheTVDB struct {
 	pin      string
 	baseURL  string
 	language string // TheTVDB's code, or empty for original-language names
+	// now is the clock the updates window is judged by, so a test can replay a captured feed
+	// as though it were fresh.
+	now func() time.Time
 
 	// The token is held in memory only. Persisting it would save one request per start and
 	// buy a class of problem -- a stored credential that outlives its validity -- that is not
@@ -182,7 +185,8 @@ func NewTheTVDB(opts TheTVDBOptions) *TheTVDB {
 	if client == nil {
 		client = http.DefaultClient
 	}
-	return &TheTVDB{client: client, pin: opts.PIN, baseURL: theTVDBBaseURL, language: theTVDBLanguage(opts.Language)}
+	return &TheTVDB{client: client, pin: opts.PIN, baseURL: theTVDBBaseURL, language: theTVDBLanguage(opts.Language),
+		now: time.Now}
 }
 
 // TheTVDB answers the Provider interface, checked here so that it fails to build rather than
@@ -563,7 +567,7 @@ func (t *TheTVDB) ChangedSince(ctx context.Context, since time.Time) ([]string, 
 		// Nothing has been recorded, so there is no window to ask about.
 		return nil, time.Time{}, ErrFullRefreshRequired
 	}
-	if elapsed := time.Since(since); elapsed > theTVDBUpdateWindow {
+	if elapsed := t.now().Sub(since); elapsed > theTVDBUpdateWindow {
 		log.Info("the updates feed does not reach back far enough, refreshing everything",
 			"since", since, "elapsed", elapsed.Round(time.Hour))
 		return nil, time.Time{}, ErrFullRefreshRequired
@@ -598,7 +602,7 @@ func (t *TheTVDB) ChangedSince(ctx context.Context, since time.Time) ([]string, 
 		next := t.nextPath(env)
 		if next == "" {
 			log.Debug("thetvdb updates", "since", since, "records", records, "changed", len(ids))
-			return ids, watermark(since, latest), nil
+			return ids, watermark(t.now(), since, latest), nil
 		}
 		path = next
 	}
@@ -618,8 +622,8 @@ const watermarkSkew = 5 * time.Minute
 //
 // It never goes backwards. A watermark that retreated would widen the window every poll until
 // it crossed the feed's horizon and forced a full refresh for no reason.
-func watermark(since time.Time, latest int64) time.Time {
-	candidate := time.Now().Add(-watermarkSkew)
+func watermark(now, since time.Time, latest int64) time.Time {
+	candidate := now.Add(-watermarkSkew)
 	if latest > 0 {
 		candidate = time.Unix(latest, 0)
 	}

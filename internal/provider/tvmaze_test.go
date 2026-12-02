@@ -156,6 +156,7 @@ func TestSeriesMapsExternalsIntoRefs(t *testing.T) {
 			"runtime": 60, "status": "Ended",
 			"schedule":  map[string]any{"time": "21:00"},
 			"genres":    []string{" Drama ", "Fantasy"},
+			"type":      "Scripted",
 			"image":     map[string]any{"medium": "small.jpg", "original": "big.jpg"},
 			"externals": map[string]any{"thetvdb": 121361, "imdb": "tt0944947", "tvrage": 24493},
 			"_embedded": map[string]any{"episodes": []any{}},
@@ -176,7 +177,20 @@ func TestSeriesMapsExternalsIntoRefs(t *testing.T) {
 		t.Errorf("poster = %q, want the original rather than the thumbnail", got)
 	}
 	if fmt.Sprint(series.Genres) != "[drama fantasy]" {
-		t.Errorf("genres = %v, want them trimmed and lowercased", series.Genres)
+		t.Errorf("genres = %v, want them trimmed and lowercased, without the Scripted type", series.Genres)
+	}
+
+	// A talk show's type is where TVmaze says so, and it joins the genres.
+	fake.paths["/shows/263"] = func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"id": 263, "name": "Last Week Tonight", "type": "Talk Show",
+			"genres": []string{"Comedy"}, "_embedded": map[string]any{"episodes": []any{}}})
+	}
+	talk, err := fake.provider().Series(context.Background(), "263", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(talk.Genres) != "[comedy talk show]" {
+		t.Errorf("talk show genres = %v, want the type folded in", talk.Genres)
 	}
 	if series.Airtime != "21:00" {
 		t.Errorf("airtime = %q", series.Airtime)
