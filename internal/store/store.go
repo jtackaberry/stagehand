@@ -199,6 +199,11 @@ type Store interface {
 	// none are changed.
 	SetEpisodeStatus(ctx context.Context, episodeIDs []int64, status tv.Status) error
 
+	// PromoteEpisodes sets each episode that's still undecided to StatusNeed, and returns how
+	// many it changed. An episode that's no longer undecided, or no longer exists, is skipped:
+	// promotion acts on what it read a moment earlier, and the user may have decided since.
+	PromoteEpisodes(ctx context.Context, episodeIDs []int64) (int, error)
+
 	// ReplaceCandidates records a search's results, atomically. Each set is everything one
 	// searcher returned for one episode it was asked about, which may be nothing.
 	//

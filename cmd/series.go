@@ -119,7 +119,7 @@ func init() {
 	f.StringVar(&seriesFlags.quality, "quality", "HD", `quality to look for: UHD, HD, SD or Any`)
 	f.StringVar(&seriesFlags.path, "path", "", `series directory (default: derived from the series name)`)
 	f.BoolVar(&seriesFlags.flat, "flat", false, `put episodes directly in the series directory, without season directories`)
-	f.StringVar(&seriesFlags.identifier, "identifier", "epcode", `how releases name episodes: epcode or date`)
+	f.StringVar(&seriesFlags.identifier, "identifier", "", `how releases name episodes: epcode or date (default: date for talk shows and news, otherwise epcode)`)
 	f.StringVar(&seriesFlags.searchString, "search-string", "", `query these comma-separated spellings instead of the series name, and accept them in release names`)
 	f.StringVar(&seriesFlags.audio, "audio", "", `audio languages to accept, most preferred first, overriding misc.audio (e.g. "en,original")`)
 	f.StringVar(&seriesFlags.catalogue, "catalogue", "none", `episodes already aired: none or aired`)
@@ -143,9 +143,12 @@ func runSeriesAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return usageErrorf("%v", err)
 	}
-	identifier, err := tv.ParseIdentifier(seriesFlags.identifier)
-	if err != nil {
-		return usageErrorf("%v", err)
+	// Empty lets the library choose from the series' genres.
+	var identifier tv.Identifier
+	if seriesFlags.identifier != "" {
+		if identifier, err = tv.ParseIdentifier(seriesFlags.identifier); err != nil {
+			return usageErrorf("%v", err)
+		}
 	}
 	catalogue, err := library.ParseCatalogue(seriesFlags.catalogue)
 	if err != nil {

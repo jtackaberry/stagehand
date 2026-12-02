@@ -42,6 +42,7 @@ type Store interface {
 	Series(ctx context.Context, seriesID int64) (*tv.Series, error)
 	SeriesByProviderID(ctx context.Context, provider, providerID string) (*tv.Series, error)
 	ListSeries(ctx context.Context) ([]*tv.Series, error)
+	PromoteEpisodes(ctx context.Context, episodeIDs []int64) (int, error)
 }
 
 // Providers finds the enabled providers.
@@ -159,6 +160,9 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 	found, complete := l.resolveMissing(ctx, nil, sources, resolveBySearch)
 	sources = l.inConfiguredOrder(append(sources, found...))
 	checkRefs(sources, req.Provider, true)
+	if sub.Identifier == "" {
+		sub.Identifier = defaultIdentifier(sources)
+	}
 	refresh, res := buildRefresh(req.Provider, sources)
 	if complete && len(sources) > 1 {
 		refresh.Verdict = &tv.Verdict{Ratio: res.Ratio}
@@ -201,15 +205,80 @@ func (l *Library) normalizeSubscription(req AddRequest) (tv.Subscription, error)
 	} else if sub.Quality, err = tv.ParseQuality(string(sub.Quality)); err != nil {
 		return tv.Subscription{}, err
 	}
-	if sub.Identifier == "" {
-		sub.Identifier = tv.IdentifierEpcode
-	} else if sub.Identifier, err = tv.ParseIdentifier(string(sub.Identifier)); err != nil {
-		return tv.Subscription{}, err
+	// An empty identifier is left for add to default, once it knows the series' genres.
+	if sub.Identifier != "" {
+		if sub.Identifier, err = tv.ParseIdentifier(string(sub.Identifier)); err != nil {
+			return tv.Subscription{}, err
+		}
 	}
 	if _, err := ParseCatalogue(string(req.Catalogue)); err != nil {
 		return tv.Subscription{}, err
 	}
 	return sub, nil
+}
+
+// Promote makes every undecided episode that has become eligible (aired, not yet obsolete, not
+// a special) wanted, across every series, and returns how many it promoted.
+//
+// Paused series are promoted too. Pausing stops searching and downloading, not wanting, so
+// unpausing picks up everything that aired in the meantime. Orphaned episodes are left alone:
+// the preferred provider no longer lists them, so there's probably nothing to find.
+func (l *Library) Promote(ctx context.Context, obsoleteWindow time.Duration) (int, error) {
+	orphaned := false
+	undecided, err := l.store.ListEpisodes(ctx, store.EpisodeFilter{Statuses: []tv.Status{tv.StatusNone},
+		Orphaned: &orphaned})
+	if err != nil {
+		return 0, err
+	}
+	all, err := l.store.ListSeries(ctx)
+	if err != nil {
+		return 0, err
+	}
+	series := make(map[int64]*tv.Series, len(all))
+	for _, s := range all {
+		series[s.ID] = s
+	}
+	now := l.opts.Now()
+	var ids []int64
+	for _, e := range undecided {
+		s := series[e.SeriesID]
+		if s == nil || !e.Eligible(now, s.Schedule(), obsoleteWindow) {
+			continue
+		}
+		log.Debug("promoting", "series", s.Name, "code", e.Code(), "airdate", e.Airdate)
+		ids = append(ids, e.ID)
+	}
+	if len(ids) == 0 {
+		log.Debug("nothing to promote", "undecided", len(undecided))
+		return 0, nil
+	}
+	n, err := l.store.PromoteEpisodes(ctx, ids)
+	if err != nil {
+		return 0, err
+	}
+	if n > 0 {
+		log.Info("episodes now wanted", "count", n)
+	}
+	return n, nil
+}
+
+// dateGenres are the genres whose shows are posted by air date rather than episode code.
+var dateGenres = []string{"talk show", "news"}
+
+// defaultIdentifier picks how a new subscription's releases are named: by date for talk shows
+// and news, by episode code for everything else. Any provider's genres count, since providers
+// classify shows differently and one saying "talk show" is enough. It's only a default for
+// subscribing: changing the identifier later sticks, whatever the genres say.
+func defaultIdentifier(sources []source) tv.Identifier {
+	for _, src := range sources {
+		for _, g := range src.series.Genres {
+			if slices.ContainsFunc(dateGenres, func(d string) bool { return strings.EqualFold(g, d) }) {
+				log.Debug("defaulting to date identifier", "provider", src.provider, "genre", g)
+				return tv.IdentifierDate
+			}
+		}
+	}
+	return tv.IdentifierEpcode
 }
 
 // applyCatalogue sets each episode's initial status, returning how many got each.

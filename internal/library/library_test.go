@@ -927,3 +927,89 @@ func TestConflictedMatchesRealConflicts(t *testing.T) {
 		t.Errorf("corpus has %d stage-6 rescues and %d specials-only conflicts; want some of each", rescues, specialsOnly)
 	}
 }
+
+// Promotion wants what has aired since subscribing, unless it's already obsolete or a special,
+// and doesn't overrule a decision made after it read the episodes.
+func TestPromote(t *testing.T) {
+	st := newStore(t)
+	fp := &fakeProvider{name: "fake", series: map[string]*provider.Series{}}
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	lib := New(st, fakeProviders{fp}, task.NewRegistry(context.Background()),
+		Options{Separator: "_", Now: func() time.Time { return now }})
+	ctx := context.Background()
+	fp.series["1"] = &provider.Series{ID: "1", Name: "Show", Runtime: 30, Episodes: []provider.Episode{
+		{ID: "e1", Season: 1, Episode: 1, Airdate: "2026-06-05"}, // obsolete by the time we look
+		{ID: "e2", Season: 1, Episode: 2, Airdate: "2026-06-20"},
+		{ID: "e3", Season: 1, Episode: 3, Airdate: "2026-07-01"}, // not aired yet
+		{ID: "e4", Season: 1, Episode: 4},                        // no air date
+		{ID: "s1", Season: 0, Episode: 1, Airdate: "2026-06-20"},
+	}}
+	// Paused, which stops searching but not wanting.
+	id, err := lib.Add(AddRequest{Provider: "fake", ID: "1", Subscription: tv.Subscription{Paused: true}}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := statuses(t, st, id), "[s00e01:none s01e01:none s01e02:none s01e03:none s01e04:none]"; got != want {
+		t.Fatalf("after add: %s, want %s", got, want)
+	}
+
+	now = time.Date(2026, 6, 25, 12, 0, 0, 0, time.UTC)
+	n, err := lib.Promote(ctx, 14*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := statuses(t, st, id), "[s00e01:none s01e01:none s01e02:need s01e03:none s01e04:none]"; n != 1 || got != want {
+		t.Errorf("after promote: %d promoted, %s, want 1 and %s", n, got, want)
+	}
+
+	// The user ignores e3 between promotion reading it and writing: it stays ignored.
+	eps, err := st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e3 := eps[3].ID
+	if err := st.SetEpisodeStatus(ctx, []int64{e3}, tv.StatusIgnore); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.PromoteEpisodes(ctx, []int64{e3, eps[4].ID}); err != nil || n != 1 {
+		t.Errorf("PromoteEpisodes = %d, %v, want 1", n, err)
+	}
+	if got, want := statuses(t, st, id), "[s00e01:none s01e01:none s01e02:need s01e03:ignore s01e04:need]"; got != want {
+		t.Errorf("after a decision: %s, want %s", got, want)
+	}
+}
+
+// Talk shows and news are posted by date, so they default to the date identifier, from any
+// provider's genres. An identifier given explicitly wins.
+func TestAddDefaultsIdentifierFromGenres(t *testing.T) {
+	lib, fp, st := setup(t)
+	ctx := context.Background()
+	fp.series["1"] = show("1", "Late Show")
+	fp.series["1"].Genres = []string{"comedy", "talk show"}
+	fp.series["2"] = show("2", "Evening News")
+	fp.series["2"].Genres = []string{"news"}
+	fp.series["3"] = show("3", "Morning News")
+	fp.series["3"].Genres = []string{"news"}
+
+	for _, tc := range []struct {
+		id   string
+		ask  tv.Identifier
+		want tv.Identifier
+	}{
+		{"1", "", tv.IdentifierDate},
+		{"2", tv.IdentifierEpcode, tv.IdentifierEpcode},
+		{"3", "", tv.IdentifierDate},
+	} {
+		sid, err := lib.Add(AddRequest{Provider: "fake", ID: tc.id, Subscription: tv.Subscription{Identifier: tc.ask}}).Value(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := st.Series(ctx, sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Identifier != tc.want {
+			t.Errorf("series %s asked %q: identifier %q, want %q", tc.id, tc.ask, s.Identifier, tc.want)
+		}
+	}
+}

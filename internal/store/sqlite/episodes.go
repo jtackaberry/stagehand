@@ -384,6 +384,34 @@ func (s *Store) SetEpisodeStatus(ctx context.Context, episodeIDs []int64, status
 	})
 }
 
+// PromoteEpisodes sets episodes that are still undecided to StatusNeed, all in one transaction.
+func (s *Store) PromoteEpisodes(ctx context.Context, episodeIDs []int64) (int, error) {
+	n := 0
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		for _, id := range episodeIDs {
+			// The retrieval error and failure notice belong to an earlier wanting, so they go,
+			// as they do for any status change.
+			res, err := tx.ExecContext(ctx, `
+				UPDATE episodes SET status = ?, notified_failed_at = NULL, retrieval_error = NULL,
+					retrieval_error_at = NULL
+				WHERE id = ? AND status = ?`, int(tv.StatusNeed), id, int(tv.StatusNone))
+			if err != nil {
+				return fmt.Errorf("promoting episode %d: %w", id, err)
+			}
+			changed, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			n += int(changed)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
 // airstamp keeps the provider's original offset, which is the information the column exists
 // to carry.
 func airstamp(t *time.Time) any {
