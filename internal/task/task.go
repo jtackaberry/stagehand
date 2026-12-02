@@ -33,6 +33,8 @@ const (
 	KindSync     Kind = "sync"
 	KindSearch   Kind = "search"
 	KindDownload Kind = "download"
+	// KindCheck is a cycle of the schedule: sync, promote and search.
+	KindCheck Kind = "check"
 )
 
 // EventType distinguishes the events an operation produces.

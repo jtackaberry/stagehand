@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.urandom.ca/stagehand/internal/app"
@@ -43,6 +45,10 @@ type env struct {
 	together int
 	arrived  map[string]bool
 	full     chan struct{}
+	// releases are what the fake Easynews at /rss lists, as filenames served from /files/,
+	// and searches counts its searches.
+	releases []string
+	searches int
 }
 
 func newEnv(t *testing.T, episodes int, settings ...string) *env {
@@ -50,49 +56,11 @@ func newEnv(t *testing.T, episodes int, settings ...string) *env {
 	e := &env{t: t, tvdir: t.TempDir(), files: map[string][]byte{}, broken: map[string]bool{},
 		refused: map[string]bool{}, hits: map[string]int{}}
 	ctx := context.Background()
-
-	loader := config.New()
-	overrides := append([]string{
-		"database.sqlite.path=" + filepath.Join(t.TempDir(), "db.sqlite"),
-		"misc.tvdir=" + e.tvdir,
-		"misc.logdir=",
-		"searchers.enabled=",
-	}, settings...)
-	if _, err := loader.Load(nil, overrides); err != nil {
-		t.Fatal(err)
-	}
-	a, err := app.Open(ctx, loader, app.Options{Migrate: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.m = New(ctx, a, Options{UserAgent: "test"})
-	e.st = a.Store
-	t.Cleanup(func() {
-		e.m.Close(context.Background())
-		a.Close()
-	})
-
-	r := tv.SeriesRefresh{Preferred: "a", Sources: []tv.SeriesSource{{Provider: "a", ID: "1",
-		Info: tv.SeriesInfo{Name: "Some Show"}}}}
-	for i := 1; i <= episodes; i++ {
-		r.Episodes.Groups = append(r.Episodes.Groups, tv.EpisodeGroup{Status: tv.StatusNeed,
-			Members: []tv.ProviderEpisode{{Provider: "a", ProviderID: strconv.Itoa(i), Season: 1, Episode: i,
-				Name: "Part " + strconv.Itoa(i), Airdate: "2020-01-0" + strconv.Itoa(i)}}})
-	}
-	sub := tv.Subscription{Preferred: "a", Quality: tv.QualityHD, Path: "Some_Show", Identifier: tv.IdentifierEpcode}
-	id, err := e.st.AddSeries(ctx, sub, r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	eps, err := e.st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &id})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ep := range eps {
-		e.eps = append(e.eps, ep.ID)
-	}
-
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/rss" {
+			e.rss(w)
+			return
+		}
 		e.mu.Lock()
 		body, ok := e.files[r.URL.Path]
 		broken, refused := e.broken[r.URL.Path], e.refused[r.URL.Path]
@@ -135,8 +103,85 @@ func newEnv(t *testing.T, episodes int, settings ...string) *env {
 	}))
 	t.Cleanup(srv.Close)
 	e.url = srv.URL
+
+	loader := config.New()
+	overrides := slices.Clone([]string{
+		"database.sqlite.path=" + filepath.Join(t.TempDir(), "db.sqlite"),
+		"misc.tvdir=" + e.tvdir,
+		"misc.logdir=",
+		"searchers.enabled=",
+	})
+	// Settings can name the test server, which only now has an address.
+	for _, set := range settings {
+		overrides = append(overrides, strings.ReplaceAll(set, "{url}", e.url))
+	}
+	if _, err := loader.Load(nil, overrides); err != nil {
+		t.Fatal(err)
+	}
+	a, err := app.Open(ctx, loader, app.Options{Migrate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.m = New(ctx, a, Options{UserAgent: "test"})
+	e.st = a.Store
+	t.Cleanup(func() {
+		e.m.Close(context.Background())
+		a.Close()
+	})
+
+	r := tv.SeriesRefresh{Preferred: "a", Sources: []tv.SeriesSource{{Provider: "a", ID: "1",
+		Info: tv.SeriesInfo{Name: "Some Show"}}}}
+	for i := 1; i <= episodes; i++ {
+		r.Episodes.Groups = append(r.Episodes.Groups, tv.EpisodeGroup{Status: tv.StatusNeed,
+			Members: []tv.ProviderEpisode{{Provider: "a", ProviderID: strconv.Itoa(i), Season: 1, Episode: i,
+				Name: "Part " + strconv.Itoa(i), Airdate: "2020-01-0" + strconv.Itoa(i)}}})
+	}
+	sub := tv.Subscription{Preferred: "a", Quality: tv.QualityHD, Path: "Some_Show", Identifier: tv.IdentifierEpcode}
+	id, err := e.st.AddSeries(ctx, sub, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eps, err := e.st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ep := range eps {
+		e.eps = append(e.eps, ep.ID)
+	}
+
 	return e
 }
+
+// rss answers a search the way Easynews does, listing every release regardless of the query,
+// which matching then sorts out. Each claims to be a gigabyte, so ranking takes it seriously,
+// whatever the file served turns out to be.
+func (e *env) rss(w http.ResponseWriter) {
+	e.mu.Lock()
+	e.searches++
+	releases := e.releases
+	e.mu.Unlock()
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0"?><rss version="2.0"><channel>`)
+	for i, name := range releases {
+		b.WriteString(`<item><title>` + name + `</title><pubDate>Thu, 05 Dec 2019 14:04:58 +0000</pubDate>` +
+			`<enclosure url="` + e.url + `/files/` + strconv.Itoa(i) + `0123456789abcdef0123456789abcdef/` + name +
+			`" length="1.0 GB"/></item>`)
+	}
+	b.WriteString(`</channel></rss>`)
+	w.Write([]byte(b.String()))
+}
+
+// release lists name on the fake Easynews, serving body for it.
+func (e *env) release(name string, body []byte) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.files["/files/"+strconv.Itoa(len(e.releases))+"0123456789abcdef0123456789abcdef/"+name] = body
+	e.releases = append(e.releases, name)
+}
+
+// withSearcher are the settings that enable the fake Easynews.
+var withSearcher = []string{"searchers.enabled=easynews", "searchers.easynews.username=u",
+	"searchers.easynews.password=p", "searchers.easynews.url={url}/rss?gps={keywords}"}
 
 // offer serves body as key, recorded as the episode's only candidate.
 func (e *env) offer(key string, body []byte, ep int64) {
@@ -304,4 +349,147 @@ func TestSearchTTLWithoutSearchers(t *testing.T) {
 	if !errors.Is(err, ErrConfig) {
 		t.Errorf("searchForDownload = %v, want the configuration error", err)
 	}
+}
+
+// A cycle searches the wanted episodes and saves what it finds, for the queue to download. Run again soon
+// after, it doesn't search what it just searched, unless forced. A paused series isn't
+// searched at all.
+func TestCycle(t *testing.T) {
+	e := newEnv(t, 2, withSearcher...)
+	ctx := context.Background()
+	e.release("Some.Show.S01E01.1080p.WEB-DL.x264-GRP.mkv", fixture(t, "hd-eng-fre.mkv"))
+	run := func(sc scope) CycleResult {
+		t.Helper()
+		res, err := e.m.cycle(cycleOptions{check: sc}).Value(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+
+	res := run(scope{all: true})
+	if res.Wanted != 2 || res.Searched != 2 || res.Found != 1 || e.searches == 0 {
+		t.Fatalf("first cycle: %+v after %d searches", res, e.searches)
+	}
+	if _, err := e.m.Drain(ctx, DrainOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if e.status(e.eps[0]) != tv.StatusHave || e.status(e.eps[1]) != tv.StatusNeed {
+		t.Errorf("after the first cycle: %v %v", e.status(e.eps[0]), e.status(e.eps[1]))
+	}
+
+	searches := e.searches
+	if res := run(scope{all: true}); res.Searched != 0 || e.searches != searches {
+		t.Errorf("second cycle searched %d episodes (%d requests), want none within the TTL", res.Searched, e.searches-searches)
+	}
+	if res := run(scope{all: true, forceAll: true}); res.Searched != 1 || e.searches == searches {
+		t.Errorf("forced cycle: %+v, want the one wanted episode searched", res)
+	}
+
+	ep, err := e.st.Episode(ctx, e.eps[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := e.st.Series(ctx, ep.SeriesID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := s.Subscription
+	sub.Paused = true
+	if err := e.st.UpdateSubscription(ctx, s.ID, sub); err != nil {
+		t.Fatal(err)
+	}
+	searches = e.searches
+	if res := run(scope{all: true, forceAll: true}); res.Wanted != 0 || e.searches != searches {
+		t.Errorf("paused series: %+v after %d requests, want it left alone", res, e.searches-searches)
+	}
+}
+
+// Merging check requests keeps force per series.
+func TestScopeMerge(t *testing.T) {
+	var sc scope
+	sc.add(CheckRequest{SeriesIDs: []int64{1}, Force: true})
+	sc.add(CheckRequest{})
+	sc.add(CheckRequest{SeriesIDs: []int64{2}})
+	sc.add(CheckRequest{SeriesIDs: []int64{1}}) // doesn't undo the earlier force
+	if !sc.includes(3) || !sc.forced(1) || sc.forced(2) || sc.forced(3) {
+		t.Errorf("merged scope %+v: includes 3 %t, forced 1 %t 2 %t 3 %t", sc, sc.includes(3), sc.forced(1), sc.forced(2), sc.forced(3))
+	}
+}
+
+// The loop checks at startup and again at each listed hour, picks up a change to the hours
+// without a restart, and stops when its context does. It runs in a bubble, where time is fake
+// and only moves when everything is waiting, so a day of schedule takes no time at all.
+//
+// Only Run's goroutines are in the bubble. The test server, and any connection to it, would be
+// blocked on the network, which never counts as waiting, so nothing here searches.
+func TestRunSchedule(t *testing.T) {
+	e := newEnv(t, 1, "providers.enabled=")
+	// Stored, as config set does, since an override in the environment would outrank the
+	// later change.
+	if err := e.m.app.Settings.Set(context.Background(), "searchers.hours", "6"); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		// A manager of its own, so that its channels and timers belong to the bubble: a
+		// goroutine waiting on anything from outside it doesn't count as waiting.
+		ctx, stop := context.WithCancel(context.Background())
+		m := New(ctx, e.m.app, Options{UserAgent: "test"})
+		defer m.Close(context.Background())
+		var mu sync.Mutex
+		checks := 0
+		m.loop.started = func(o cycleOptions) {
+			mu.Lock()
+			defer mu.Unlock()
+			if !o.check.empty() {
+				checks++
+			}
+		}
+		count := func() int {
+			synctest.Wait()
+			mu.Lock()
+			defer mu.Unlock()
+			return checks
+		}
+		done := make(chan error, 1)
+		go func() { done <- m.Run(ctx) }()
+		// Whatever fails, the loop stops before the bubble ends.
+		defer func() { stop(); <-done }()
+
+		// The bubble's clock starts at midnight UTC, 2000-01-01.
+		start := time.Now()
+		at := func(h int) time.Duration {
+			first := nextCheck(start, []int{h}, 0)
+			return first.Sub(time.Now()) + time.Hour
+		}
+		if got := count(); got != 1 {
+			t.Fatalf("%d checks at startup, want 1", got)
+		}
+		time.Sleep(at(6) - 2*time.Hour)
+		if got := count(); got != 1 {
+			t.Errorf("%d checks before 06:00, want still 1", got)
+		}
+		time.Sleep(2 * time.Hour)
+		if got := count(); got != 2 {
+			t.Errorf("%d checks after 06:00, want the 06:xx check", got)
+		}
+
+		// The hours change in the database while it runs.
+		// Set invalidates the settings cache, which matters here: the cache was filled outside
+		// the bubble, by the wall clock, and the bubble's clock is years behind it, so its TTL
+		// would never run out.
+		if err := m.app.Settings.Set(ctx, "searchers.hours", "9"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(at(9))
+		if got := count(); got != 3 {
+			t.Errorf("%d checks after 09:00, want the 09:xx check too", got)
+		}
+
+		stop()
+		if err := <-done; err != nil {
+			t.Errorf("Run = %v", err)
+		}
+		done <- nil // for the deferred stop
+	})
 }

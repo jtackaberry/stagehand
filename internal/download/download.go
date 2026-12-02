@@ -104,6 +104,7 @@ type Request struct {
 // Result is what became of an episode's download.
 type Result struct {
 	EpisodeID int64 `json:"episode_id"`
+	SeriesID  int64 `json:"series_id"`
 	// Path is the file the episode is now in, when it was retrieved.
 	Path string `json:"path,omitempty"`
 	// Episodes are every episode the file was recorded for.
@@ -163,7 +164,7 @@ func (d *Downloader) Episode(ctx context.Context, req Request) (*Result, error) 
 	if err != nil {
 		return nil, err
 	}
-	res := &Result{EpisodeID: ep.ID}
+	res := &Result{EpisodeID: ep.ID, SeriesID: ep.SeriesID}
 
 	claim, err := d.staleClaimFor(ctx, ep.ID, req.CandidateID)
 	if err != nil {

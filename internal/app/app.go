@@ -93,7 +93,7 @@ func Open(ctx context.Context, loader *config.Loader, opts Options) (*App, error
 		return nil, err
 	}
 	a.Settings.WarnShadowed(ctx)
-	a.applyLogging(ctx)
+	a.ApplyLogging(ctx)
 	return a, nil
 }
 
@@ -121,11 +121,13 @@ func (a *App) Close() error {
 	return a.Store.Close()
 }
 
-// applyLogging re-applies the log level and file now that stored overrides are in play.
+// ApplyLogging re-applies the log level and file from the resolved configuration, stored
+// overrides included. Open does it once, and a long-running process does it again whenever the
+// configuration changes them.
 //
 // The startup pass could only see files, flags and the environment, because the database
 // naming the log level lives behind the configuration that says where the database is.
-func (a *App) applyLogging(ctx context.Context) {
+func (a *App) ApplyLogging(ctx context.Context) {
 	cfg := a.Settings.Config(ctx)
 	err := log.SetOptions(log.Options{
 		Level: log.Option(log.GetLevelFromString(cfg.Misc.LogLevel)),

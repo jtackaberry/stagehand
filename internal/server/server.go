@@ -6,11 +6,8 @@ import (
 	"hash/fnv"
 	"net"
 	"net/http"
-	"os"
-	"os/signal"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"go.urandom.ca/stagehand/assets"
@@ -97,9 +94,10 @@ func (s *Server) basePathMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// Run starts the server and blocks until a signal shuts it down. It returns an error only
-// when the listener couldn't be established or the shutdown didn't complete.
-func (s *Server) Run() error {
+// Run starts the server and blocks until ctx is cancelled and the server has shut down. It
+// returns an error only when the listener couldn't be established or the shutdown didn't
+// complete.
+func (s *Server) Run(ctx context.Context) error {
 	router := http.NewServeMux()
 
 	// Compression is wrapped by logging, where there is logging, so that compression time
@@ -122,27 +120,14 @@ func (s *Server) Run() error {
 	// Shutdown reports back through a channel so a failed or timed-out shutdown surfaces as
 	// an error from Run rather than a panic out of a goroutine.
 	shutdownErr := make(chan error, 1)
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGUSR1)
 	go func() {
-		for {
-			sig := <-signals
-			if sig == nil {
-				return
-			}
-			log.Info("received signal", "signal", sig)
-			if sig == syscall.SIGUSR1 {
-				log.Info("USR1")
-				continue
-			}
-			if s.shutdownGrace > 0 {
-				log.Info("waiting before shutdown", "grace", s.shutdownGrace)
-				time.Sleep(s.shutdownGrace)
-			}
-			log.Info("shutting down now")
-			shutdownErr <- server.Shutdown(context.Background())
-			return
+		<-ctx.Done()
+		if s.shutdownGrace > 0 {
+			log.Info("waiting before shutdown", "grace", s.shutdownGrace)
+			time.Sleep(s.shutdownGrace)
 		}
+		log.Info("shutting down now")
+		shutdownErr <- server.Shutdown(context.Background())
 	}()
 	// Only handles for / exactly
 	router.HandleFunc("GET /{$}", s.handleIndex)

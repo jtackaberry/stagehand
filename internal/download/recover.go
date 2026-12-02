@@ -85,7 +85,7 @@ func (d *Downloader) recoverClaim(ctx context.Context, claim *store.Claim, tempE
 	}
 	// Recovery's writes outlive an interrupt, so a half-recovered claim isn't misread next time.
 	ctx = context.WithoutCancel(ctx)
-	res, attempt := &Result{EpisodeID: ep.ID}, &Attempt{CandidateID: c.ID, Filename: c.Filename}
+	res, attempt := &Result{EpisodeID: ep.ID, SeriesID: ep.SeriesID}, &Attempt{CandidateID: c.ID, Filename: c.Filename}
 	release := d.releaser(ctx, c, attempt)
 
 	dest := c.DestPath
