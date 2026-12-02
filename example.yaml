@@ -185,13 +185,19 @@ notifiers:
 
   kodi:
     hostname: localhost
-    http_port: 8080
-    # Unused. Stagehand talks to Kodi over its JSON-RPC HTTP endpoint, and the key is only
-    # still accepted so an older config doesn't fail to load.
+    # How to reach Kodi: tcp uses its JSON-RPC port (tcp_port), which needs "Allow remote
+    # control from applications on other systems" and no password. http uses its web server
+    # (http_port), which needs "Allow remote control via HTTP" and usually the username and
+    # password set there.
+    transport: tcp
     tcp_port: 9090
-    # Show a toast in Kodi when an episode arrives.
+    http_port: 8080
+    username: ""
+    password: ""
+    # Show a toast in Kodi when episodes arrive.
     notify: true
-    # One notification per episode rather than one per batch.
+    # Scan only the directories of the series that got episodes. Off, any new episode
+    # rescans the whole library.
     individual: true
     # Where Kodi sees the library, if it differs from misc.tvdir. Leave empty when Kodi runs
     # on the same host with the same paths.

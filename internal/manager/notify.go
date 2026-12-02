@@ -1,0 +1,143 @@
+package manager
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"go.urandom.ca/stagehand/internal/config"
+	"go.urandom.ca/stagehand/internal/download"
+	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/notify"
+	"go.urandom.ca/stagehand/internal/tv"
+)
+
+// notifyTimeout bounds each notifier, long enough for a Kodi that's partway through a scan to
+// finish it first.
+const notifyTimeout = 3 * time.Minute
+
+// Notifiers builds the enabled notifiers, or only the one named, which must be enabled too.
+// They're built per use, so a changed setting applies to the next notification. Any that
+// can't be built are reported in the error, alongside those that could.
+func (m *Manager) Notifiers(ctx context.Context, name string) ([]notify.Notifier, error) {
+	cfg := m.config(ctx)
+	if name != "" && !slices.Contains(cfg.Notifiers.Enabled, name) {
+		return nil, configErrorf("notifier %q isn't enabled (notifiers.enabled is %v)", name, cfg.Notifiers.Enabled)
+	}
+	var out []notify.Notifier
+	var errs []error
+	for _, n := range cfg.Notifiers.Enabled {
+		if name != "" && n != name {
+			continue
+		}
+		switch n {
+		case notify.KodiName:
+			k, err := newKodi(cfg)
+			if err != nil {
+				errs = append(errs, configErrorf("%v", err))
+				continue
+			}
+			out = append(out, k)
+		default:
+			errs = append(errs, configErrorf("notifiers.enabled: %q is not a notifier (want kodi)", n))
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
+func newKodi(cfg config.Root) (*notify.Kodi, error) {
+	k := cfg.Notifiers.Kodi
+	return notify.NewKodi(notify.KodiOptions{
+		Hostname: k.Hostname, Transport: k.Transport, TCPPort: k.TCPPort, HTTPPort: k.HTTPPort,
+		Username: k.Username, Password: k.Password, Toast: k.Notify, Individual: k.Individual,
+		LocalTVDir: cfg.Misc.TVDir, KodiTVDir: k.TVDir,
+	})
+}
+
+// notifyRetrieved tells the notifiers what a drain downloaded, as one event grouped by series:
+// library updates first, so a toast announcing an episode doesn't arrive before Kodi can play
+// it. Failures are logged and dropped. A broken notifier must never hold up downloading, and a
+// notification that missed its moment isn't worth sending late.
+func (m *Manager) notifyRetrieved(ctx context.Context, results []*download.Result) {
+	ev, err := m.retrievedEvent(ctx, results)
+	if err != nil {
+		log.Info("couldn't describe the downloads to notify about", "error", err)
+		return
+	}
+	if len(ev.Items) == 0 {
+		return
+	}
+	// One notifier that can't be built is no reason to leave the others silent.
+	notifiers, err := m.Notifiers(ctx, "")
+	if err != nil {
+		log.Warn("some notifiers can't be used", "error", err)
+	}
+	dirs := make([]string, len(ev.Items))
+	for i, it := range ev.Items {
+		dirs[i] = it.Dir
+	}
+	for _, n := range notifiers {
+		if u, ok := n.(notify.LibraryUpdater); ok {
+			nctx, cancel := context.WithTimeout(ctx, notifyTimeout)
+			if err := u.UpdateLibrary(nctx, dirs); err != nil {
+				log.Info("library update failed", "notifier", n.Name(), "error", err)
+			}
+			cancel()
+		}
+	}
+	for _, n := range notifiers {
+		nctx, cancel := context.WithTimeout(ctx, notifyTimeout)
+		if err := n.Notify(nctx, ev); err != nil {
+			log.Info("notification failed", "notifier", n.Name(), "error", err)
+		} else {
+			log.Debug("notified", "notifier", n.Name(), "episodes", ev.Episodes())
+		}
+		cancel()
+	}
+}
+
+// retrievedEvent groups what a drain retrieved by series, in the order the series first
+// appear, with each file's episodes.
+func (m *Manager) retrievedEvent(ctx context.Context, results []*download.Result) (notify.Event, error) {
+	ev := notify.Event{Kind: notify.KindRetrieved}
+	st, err := m.store()
+	if err != nil {
+		return ev, err
+	}
+	cfg := m.config(ctx)
+	index := map[int64]int{}
+	for _, r := range results {
+		if !r.Retrieved() {
+			continue
+		}
+		i, ok := index[r.SeriesID]
+		if !ok {
+			s, err := st.Series(ctx, r.SeriesID)
+			if err != nil {
+				return ev, err
+			}
+			i = len(ev.Items)
+			index[r.SeriesID] = i
+			ev.Items = append(ev.Items, notify.Item{Series: s, Dir: download.SeriesDir(cfg, s)})
+		}
+		ids := r.Episodes
+		if len(ids) == 0 {
+			ids = []int64{r.EpisodeID}
+		}
+		for _, id := range ids {
+			ep, err := st.Episode(ctx, id)
+			if err != nil {
+				return ev, err
+			}
+			ev.Items[i].Episodes = append(ev.Items[i].Episodes, ep)
+		}
+	}
+	for i := range ev.Items {
+		slices.SortFunc(ev.Items[i].Episodes, func(a, b *tv.Episode) int {
+			return cmp.Or(cmp.Compare(a.Season, b.Season), cmp.Compare(a.Episode, b.Episode))
+		})
+	}
+	return ev, nil
+}

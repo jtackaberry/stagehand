@@ -76,7 +76,8 @@ type DrainOptions struct {
 }
 
 // Drain downloads everything queued, retrievers.parallel at a time, and returns what became
-// of each episode it tried. It resumes interrupted downloads first.
+// of each episode it tried. It resumes interrupted downloads first, and when it's done, tells
+// the notifiers what arrived, once for the whole drain.
 //
 // The queue is read again whenever a download finishes, so an episode that becomes
 // downloadable mid-drain is included. Each episode is tried once per drain, though: a failed
@@ -112,6 +113,18 @@ func (m *Manager) Drain(ctx context.Context, opts DrainOptions) ([]*download.Res
 	tried := map[int64]bool{}
 	var results []*download.Result
 	var unusable error
+	// However the drain ends, what it did download is announced.
+	defer func() {
+		if ctx.Err() == nil {
+			m.notifyRetrieved(ctx, results)
+			return
+		}
+		// Interrupted, but what did arrive is in the library, and a media centre left not
+		// knowing would never show it. Briefly, so stopping isn't held up for long.
+		nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		m.notifyRetrieved(nctx, results)
+		cancel()
+	}()
 	running, started := 0, 0
 	for {
 		if unusable == nil && ctx.Err() == nil && (opts.Limit == 0 || started < opts.Limit) {

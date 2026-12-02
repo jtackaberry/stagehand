@@ -149,11 +149,16 @@ func (d *Downloader) newJob(ctx context.Context, seriesID int64, req Request) (*
 	if err != nil {
 		return nil, err
 	}
-	dir := s.Path
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(cfg.Misc.TVDir, dir)
+	return &job{series: s, seriesDir: SeriesDir(cfg, s), cfg: cfg, namer: namer, req: req}, nil
+}
+
+// SeriesDir is a series' directory, absolute: its path, under misc.tvdir unless the path is
+// absolute already.
+func SeriesDir(cfg config.Root, s *tv.Series) string {
+	if filepath.IsAbs(s.Path) {
+		return s.Path
 	}
-	return &job{series: s, seriesDir: dir, cfg: cfg, namer: namer, req: req}, nil
+	return filepath.Join(cfg.Misc.TVDir, s.Path)
 }
 
 // Episode downloads an episode: it resumes a claim another process abandoned, if there is one,

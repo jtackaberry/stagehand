@@ -28,6 +28,9 @@ func validate(cfg *Root, last Root) error {
 			return fmt.Errorf("config: searchers.hours: %d is not an hour of the day (0-23)", hour)
 		}
 	}
+	if t := cfg.Notifiers.Kodi.Transport; t != "tcp" && t != "http" {
+		return fmt.Errorf("config: notifiers.kodi.transport: %q is neither tcp nor http", t)
+	}
 	if cfg.Searchers.ResultsTTL < 0 {
 		return fmt.Errorf("config: searchers.results_ttl: %s is negative", cfg.Searchers.ResultsTTL)
 	}

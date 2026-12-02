@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 
 	"go.urandom.ca/stagehand/internal/app"
 	"go.urandom.ca/stagehand/internal/config"
+	"go.urandom.ca/stagehand/internal/download"
 	"go.urandom.ca/stagehand/internal/retrieve"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
@@ -49,6 +51,8 @@ type env struct {
 	// and searches counts its searches.
 	releases []string
 	searches int
+	// kodi records the JSON-RPC calls made to /jsonrpc, which answers as Kodi does.
+	kodi []string
 }
 
 func newEnv(t *testing.T, episodes int, settings ...string) *env {
@@ -59,6 +63,27 @@ func newEnv(t *testing.T, episodes int, settings ...string) *env {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/rss" {
 			e.rss(w)
+			return
+		}
+		if r.URL.Path == "/jsonrpc" {
+			var req struct {
+				Method string         `json:"method"`
+				Params map[string]any `json:"params"`
+				ID     int64          `json:"id"`
+			}
+			json.NewDecoder(r.Body).Decode(&req)
+			call := req.Method
+			if dir, ok := req.Params["directory"].(string); ok {
+				call += " " + dir
+			}
+			e.mu.Lock()
+			e.kodi = append(e.kodi, call)
+			e.mu.Unlock()
+			var result any = "OK"
+			if req.Method == "XBMC.GetInfoBooleans" {
+				result = map[string]bool{"library.isscanning": false}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 			return
 		}
 		e.mu.Lock()
@@ -112,8 +137,9 @@ func newEnv(t *testing.T, episodes int, settings ...string) *env {
 		"searchers.enabled=",
 	})
 	// Settings can name the test server, which only now has an address.
+	port := e.url[strings.LastIndex(e.url, ":")+1:]
 	for _, set := range settings {
-		overrides = append(overrides, strings.ReplaceAll(set, "{url}", e.url))
+		overrides = append(overrides, strings.NewReplacer("{url}", e.url, "{port}", port).Replace(set))
 	}
 	if _, err := loader.Load(nil, overrides); err != nil {
 		t.Fatal(err)
@@ -518,4 +544,86 @@ func TestSetEpisodeStatusChecks(t *testing.T) {
 	if sc := pending(); sc.all || len(sc.series) != 1 || !sc.includes(ep.SeriesID) || sc.forced(ep.SeriesID) {
 		t.Errorf("wanting asked for %+v, want an unforced check of series %d", sc, ep.SeriesID)
 	}
+}
+
+// withKodi are the settings that make the test server Kodi.
+var withKodi = []string{"notifiers.enabled=kodi", "notifiers.kodi.transport=http", "notifiers.kodi.hostname=127.0.0.1",
+	"notifiers.kodi.http_port={port}", "notifiers.kodi.individual=true", "notifiers.kodi.notify=true"}
+
+// A drain that downloads episodes of two series tells Kodi once: a scan of each series'
+// directory, then one toast. A drain that downloads nothing tells it nothing.
+func TestDrainNotifies(t *testing.T) {
+	e := newEnv(t, 1, withKodi...)
+	ctx := context.Background()
+	// A second series, with an episode of its own.
+	r := tv.SeriesRefresh{Preferred: "a", Sources: []tv.SeriesSource{{Provider: "a", ID: "2", Info: tv.SeriesInfo{Name: "Other Show"}}},
+		Episodes: tv.ReconciledSet{Groups: []tv.EpisodeGroup{{Status: tv.StatusNeed, Members: []tv.ProviderEpisode{
+			{Provider: "a", ProviderID: "o1", Season: 1, Episode: 1, Airdate: "2020-02-01"}}}}}}
+	other, err := e.st.AddSeries(ctx, tv.Subscription{Preferred: "a", Quality: tv.QualityHD, Path: "Other_Show",
+		Identifier: tv.IdentifierEpcode}, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oeps, err := e.st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hd := fixture(t, "hd-eng-fre.mkv")
+	e.offer("e1", hd, e.eps[0])
+	e.offer("o1", hd, oeps[0].ID)
+
+	if _, err := e.m.Drain(ctx, DrainOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	var calls []string
+	for _, c := range e.kodi {
+		if c != "XBMC.GetInfoBooleans" && c != "JSONRPC.SetConfiguration" {
+			calls = append(calls, c)
+		}
+	}
+	e.mu.Unlock()
+	want := []string{"VideoLibrary.Scan " + e.tvdir + "/Some_Show/", "VideoLibrary.Scan " + e.tvdir + "/Other_Show/",
+		"GUI.ShowNotification"}
+	if !slices.Equal(calls, want) {
+		t.Errorf("kodi calls %q, want %q", calls, want)
+	}
+
+	e.mu.Lock()
+	e.kodi = nil
+	e.mu.Unlock()
+	if _, err := e.m.Drain(ctx, DrainOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.kodi) != 0 {
+		t.Errorf("a drain with nothing to download called kodi: %q", e.kodi)
+	}
+}
+
+// Episodes of one series group into one item, in episode order, and so does a file that holds
+// several.
+func TestRetrievedEvent(t *testing.T) {
+	e := newEnv(t, 3)
+	ev, err := e.m.retrievedEvent(context.Background(), []*download.Result{
+		{EpisodeID: e.eps[2], SeriesID: e.series(), Path: "/x/3"},
+		{EpisodeID: e.eps[1], SeriesID: e.series()}, // not retrieved
+		{EpisodeID: e.eps[0], SeriesID: e.series(), Path: "/x/1", Episodes: e.eps[:2]},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ev.Items) != 1 || ev.Episodes() != 3 || ev.Items[0].Episodes[0].ID != e.eps[0] || ev.Items[0].Episodes[2].ID != e.eps[2] {
+		t.Errorf("event %+v, want one item of three episodes in order", ev)
+	}
+}
+
+func (e *env) series() int64 {
+	e.t.Helper()
+	ep, err := e.st.Episode(context.Background(), e.eps[0])
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return ep.SeriesID
 }

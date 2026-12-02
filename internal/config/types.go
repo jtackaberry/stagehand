@@ -248,12 +248,15 @@ type EmailNotifier struct {
 
 type KodiNotifier struct {
 	Hostname string `mapstructure:"hostname"`
-	HTTPPort int    `mapstructure:"http_port"`
-	// TCPPort is unused: we reach Kodi over its JSON-RPC HTTP endpoint instead. The key is
-	// still accepted so that a config setting it doesn't fail validation.
-	TCPPort    int  `mapstructure:"tcp_port"`
-	Notify     bool `mapstructure:"notify"`
-	Individual bool `mapstructure:"individual"`
+	// Transport is tcp, JSON-RPC on TCPPort, which needs no credentials, or http, on Kodi's
+	// web server at HTTPPort, which usually wants Username and Password.
+	Transport  string `mapstructure:"transport"`
+	HTTPPort   int    `mapstructure:"http_port"`
+	TCPPort    int    `mapstructure:"tcp_port"`
+	Username   string `mapstructure:"username"`
+	Password   string `mapstructure:"password" sensitive:"true"`
+	Notify     bool   `mapstructure:"notify"`
+	Individual bool   `mapstructure:"individual"`
 	// TVDir is Kodi's view of misc.tvdir, for path remapping when Kodi runs elsewhere.
 	TVDir string `mapstructure:"tvdir"`
 }

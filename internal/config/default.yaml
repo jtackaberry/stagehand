@@ -126,10 +126,12 @@ notifiers:
     to: []
   kodi:
     hostname: localhost
-    http_port: 8080
-    # Unused: the implementation talks to Kodi's JSON-RPC HTTP endpoint. Kept so existing
-    # configs don't fail validation.
+    # tcp or http.
+    transport: tcp
     tcp_port: 9090
+    http_port: 8080
+    username: ""
+    password: ""
     notify: true
     individual: true
     # Kodi's view of misc.tvdir, for path remapping when Kodi runs elsewhere.
