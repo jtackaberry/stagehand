@@ -28,15 +28,17 @@ import (
 var ErrConfig = errors.New("configuration")
 
 // configError is an ErrConfig whose message is only the problem, since "configuration" in front
-// of "no searchers are enabled (searchers.enabled)" says nothing the key doesn't.
-type configError struct{ msg string }
+// of "no searchers are enabled (searchers.enabled)" says nothing the key doesn't. It unwraps to
+// whatever it was made from, so a caller can still look for the underlying cause.
+type configError struct{ err error }
 
-func (e configError) Error() string        { return e.msg }
+func (e configError) Error() string        { return e.err.Error() }
+func (e configError) Unwrap() error        { return e.err }
 func (e configError) Is(target error) bool { return target == ErrConfig }
 
-// configErrorf returns an error that is ErrConfig.
+// configErrorf returns an error that is ErrConfig, formatted as fmt.Errorf does.
 func configErrorf(format string, args ...any) error {
-	return configError{fmt.Sprintf(format, args...)}
+	return configError{fmt.Errorf(format, args...)}
 }
 
 // Options configure a Manager.
@@ -135,7 +137,7 @@ func (m *Manager) providersLocked(ctx context.Context) (*provider.Registry, erro
 		TheTVDB: provider.TheTVDBOptions{PIN: cfg.Providers.TheTVDB.PIN, Language: cfg.Misc.Language},
 	})
 	if err != nil {
-		return nil, configErrorf("%v", err)
+		return nil, configErrorf("%w", err)
 	}
 	m.providers = registry
 	return registry, nil

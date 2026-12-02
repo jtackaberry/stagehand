@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -82,7 +83,9 @@ func runSearch(cmd *cobra.Command, args []string) error {
 	if err := watch(ctx, cmd, f.Handle); err != nil {
 		return managerError(err)
 	}
-	found, err := f.Value(ctx)
+	// The operation has finished, so this can't block, and using ctx would let a Ctrl-C
+	// arriving now report a completed (and saved) search as cancelled.
+	found, err := f.Value(context.Background())
 	if err != nil {
 		return err
 	}

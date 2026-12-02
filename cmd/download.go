@@ -14,6 +14,7 @@ import (
 	"go.urandom.ca/stagehand/internal/app"
 	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/download"
+	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/retrieve"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
@@ -188,7 +189,17 @@ func downloadEpisodes(cmd *cobra.Command, args []string, retry bool) error {
 	} else {
 		printResults(stdout(cmd), results)
 	}
-	if failed != nil && errors.Is(failed, store.ErrNoCandidate) {
+	return downloadExit(failed)
+}
+
+// downloadExit picks the exit code for a download's failures, which may be several episodes'
+// joined. A configuration problem wins over nothing to download, since fixing it is what makes
+// a retry worthwhile.
+func downloadExit(failed error) error {
+	switch {
+	case errors.Is(failed, manager.ErrConfig):
+		return managerError(failed)
+	case errors.Is(failed, store.ErrNoCandidate):
 		return exitWith(exitNotFound, failed)
 	}
 	return failed

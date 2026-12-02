@@ -1,12 +1,16 @@
 package cmd
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/manager"
+	"go.urandom.ca/stagehand/internal/store"
 )
 
 func writeConfig(t *testing.T, body string) string {
@@ -137,5 +141,26 @@ func TestRunFlagDefaultsMatchConfig(t *testing.T) {
 	// Loopback by default, because nothing authenticates this listener.
 	if web.BindAddress != "127.0.0.1" {
 		t.Errorf("web.bind_address default = %q, want 127.0.0.1", web.BindAddress)
+	}
+}
+
+// A download's failures arrive joined and wrapped per episode, and a configuration problem in
+// the search it falls back on has to come out as a usage error, not a plain failure.
+func TestDownloadExitCodes(t *testing.T) {
+	cfgErr := fmt.Errorf("s02e05: %w", manager.ErrConfig)
+	none := fmt.Errorf("s02e06: %w", store.ErrNoCandidate)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"config", cfgErr, exitUsage},
+		{"nothing to download", none, exitNotFound},
+		{"config wins over nothing", errors.Join(none, cfgErr), exitUsage},
+		{"other", errors.New("boom"), exitFailure},
+	} {
+		if got := exitCode(downloadExit(tc.err)); got != tc.want {
+			t.Errorf("%s: exit code = %d, want %d", tc.name, got, tc.want)
+		}
 	}
 }

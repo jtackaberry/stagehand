@@ -39,8 +39,8 @@ func (m *Manager) Search(req SearchRequest) *task.Future[SearchResult] {
 	ids := slices.Clone(req.EpisodeIDs)
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
-	// Save is part of the key: a search that saves mustn't be satisfied by joining one that
-	// doesn't, and the reverse would write candidates its caller didn't ask for.
+	// Save is part of the key, since a search that saves mustn't be satisfied by joining one
+	// that doesn't.
 	parts := make([]string, len(ids))
 	for i, id := range ids {
 		parts[i] = strconv.FormatInt(id, 10)
@@ -197,7 +197,7 @@ func (m *Manager) searchers(cfg config.Root) ([]search.Searcher, error) {
 		case search.EasynewsName:
 			e, err := search.NewEasynews(client, cfg.Searchers.Easynews)
 			if err != nil {
-				return nil, configErrorf("%v", err)
+				return nil, configErrorf("%w", err)
 			}
 			out = append(out, e)
 		default:
