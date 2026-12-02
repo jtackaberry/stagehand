@@ -120,6 +120,7 @@ notifiers:
     host: ""
     port: 587
     tls: false
+    tls_verify: true
     username: ""
     password: ""
     from: ""

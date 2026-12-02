@@ -182,6 +182,9 @@ notifiers:
     # STARTTLS when the server offers it, and carries on without it when it doesn't, which a
     # relay on a home network may well not. Logging in works either way.
     tls: false
+    # Check the server's certificate, for either kind of TLS. Turn it off only for a server
+    # with a self-signed certificate, since it no longer proves who you're talking to.
+    tls_verify: true
     username: ""
     password: ""
     from: ""

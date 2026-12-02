@@ -3,10 +3,12 @@ package notify
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"io"
 	"mime/quotedprintable"
 	"net"
+	"net/http/httptest"
 	"net/mail"
 	"runtime"
 	"strings"
@@ -20,10 +22,12 @@ import (
 // it's told.
 type fakeSMTP struct {
 	mechs string
-	mu    sync.Mutex
-	auth  string // the decoded credentials, user and password joined by a colon
-	rcpt  []string
-	data  string
+	// cert, when set, has the server offer STARTTLS with it, and AUTH only once it's done.
+	cert *tls.Certificate
+	mu   sync.Mutex
+	auth string // the decoded credentials, user and password joined by a colon
+	rcpt []string
+	data string
 }
 
 func (f *fakeSMTP) serve(t *testing.T) int {
@@ -46,8 +50,9 @@ func (f *fakeSMTP) serve(t *testing.T) int {
 }
 
 func (f *fakeSMTP) session(c net.Conn) {
-	defer c.Close()
+	defer func() { c.Close() }()
 	r := bufio.NewReader(c)
+	secure := f.cert == nil
 	say := func(s string) { io.WriteString(c, s+"\r\n") }
 	// A read that fails (the client hung up) ends the session.
 	read := func() string {
@@ -65,7 +70,18 @@ func (f *fakeSMTP) session(c net.Conn) {
 		switch {
 		case cmd == "EHLO":
 			say("250-fake")
+			if !secure {
+				say("250 STARTTLS")
+				continue
+			}
 			say("250 AUTH " + f.mechs)
+		case cmd == "STARTTLS":
+			say("220 go ahead")
+			tc := tls.Server(c, &tls.Config{Certificates: []tls.Certificate{*f.cert}})
+			if err := tc.Handshake(); err != nil {
+				return
+			}
+			c, r, secure = tc, bufio.NewReader(tc), true
 		case strings.HasPrefix(strings.ToUpper(line), "AUTH PLAIN"):
 			parts := strings.SplitN(decode(strings.Fields(line)[2]), "\x00", 3)
 			f.mu.Lock()
@@ -165,5 +181,32 @@ func TestEmailUnsupportedAuth(t *testing.T) {
 	}
 	if err := e.Notify(context.Background(), event()); err == nil || !strings.Contains(err.Error(), "PLAIN and LOGIN") {
 		t.Errorf("Notify = %v, want it to say which mechanisms work", err)
+	}
+}
+
+// STARTTLS checks the certificate unless told not to, and a certificate that fails the check
+// fails the send rather than carrying on in the clear.
+func TestEmailSTARTTLS(t *testing.T) {
+	// httptest's certificate is self-signed, as a home relay's often is.
+	srv := httptest.NewTLSServer(nil)
+	cert := srv.TLS.Certificates[0]
+	srv.Close()
+	for _, verify := range []bool{true, false} {
+		f := &fakeSMTP{mechs: "PLAIN", cert: &cert}
+		e, err := NewEmail(EmailOptions{Host: "127.0.0.1", Port: f.serve(t), TLSVerify: verify, Username: "me",
+			Password: "pw", From: "stagehand@example.com", To: []string{"a@example.com"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = e.Notify(context.Background(), event())
+		f.mu.Lock()
+		auth := f.auth
+		f.mu.Unlock()
+		switch {
+		case verify && (err == nil || auth != ""):
+			t.Errorf("verifying: Notify = %v, logged in as %q, want a certificate error before logging in", err, auth)
+		case !verify && (err != nil || auth != "me:pw"):
+			t.Errorf("not verifying: Notify = %v, logged in as %q", err, auth)
+		}
 	}
 }

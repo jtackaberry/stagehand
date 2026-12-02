@@ -56,7 +56,7 @@ func (m *Manager) Notifiers(ctx context.Context, name string) ([]notify.Notifier
 
 func newEmail(cfg config.Root) (*notify.Email, error) {
 	e := cfg.Notifiers.Email
-	return notify.NewEmail(notify.EmailOptions{Host: e.Host, Port: e.Port, TLS: e.TLS,
+	return notify.NewEmail(notify.EmailOptions{Host: e.Host, Port: e.Port, TLS: e.TLS, TLSVerify: e.TLSVerify,
 		Username: e.Username, Password: e.Password, From: e.From, To: e.To})
 }
 

@@ -36,6 +36,9 @@ type EmailOptions struct {
 	// upgraded with STARTTLS when the server offers it, and carries on in the clear when it
 	// doesn't.
 	TLS bool
+	// TLSVerify checks the server's certificate, for either kind of TLS. Off, any certificate
+	// is accepted, which still encrypts but no longer proves who's at the other end.
+	TLSVerify bool
 	// Username and Password log in, when set.
 	Username, Password string
 	From               string
@@ -171,10 +174,11 @@ func (e *Email) send(ctx context.Context, msg []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, emailTimeout)
 	defer cancel()
 	addr := net.JoinHostPort(e.opts.Host, strconv.Itoa(e.opts.Port))
+	tlsConfig := &tls.Config{ServerName: e.opts.Host, InsecureSkipVerify: !e.opts.TLSVerify}
 	var conn net.Conn
 	var err error
 	if e.opts.TLS {
-		conn, err = (&tls.Dialer{Config: &tls.Config{ServerName: e.opts.Host}}).DialContext(ctx, "tcp", addr)
+		conn, err = (&tls.Dialer{Config: tlsConfig}).DialContext(ctx, "tcp", addr)
 	} else {
 		conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	}
@@ -199,14 +203,12 @@ func (e *Email) send(ctx context.Context, msg []byte) error {
 	}
 	if !e.opts.TLS {
 		if ok, _ := c.Extension("STARTTLS"); ok {
-			// Opportunistic, so the certificate isn't checked. This mode already carries on in
-			// the clear with a server that offers no TLS, and refusing one whose certificate
-			// can't be verified (a home relay's self-signed one, typically) would be stricter
-			// about a server that does better. Encryption without verification still keeps the
-			// password from anyone merely listening. tls on is the mode for a verified
-			// connection.
-			if err := c.StartTLS(&tls.Config{ServerName: e.opts.Host, InsecureSkipVerify: true}); err != nil {
-				return err
+			// A certificate that fails the check fails the send, rather than falling back to
+			// the clear, since a server offering TLS that can't be trusted is no better than
+			// one that can't be reached. tls_verify off is for servers known to have such a
+			// certificate.
+			if err := c.StartTLS(tlsConfig); err != nil {
+				return fmt.Errorf("STARTTLS: %w (notifiers.email.tls_verify off accepts any certificate)", err)
 			}
 		} else {
 			log.Debug("the mail server doesn't offer STARTTLS, carrying on without it", "host", e.opts.Host)

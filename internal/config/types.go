@@ -241,11 +241,13 @@ type EmailNotifier struct {
 	Port int    `mapstructure:"port"`
 	// TLS speaks TLS from the start, as on port 465. Without it, STARTTLS is used when the
 	// server offers it, and the connection carries on in the clear when it doesn't.
-	TLS      bool     `mapstructure:"tls"`
-	Username string   `mapstructure:"username"`
-	Password string   `mapstructure:"password" sensitive:"true"`
-	From     string   `mapstructure:"from"`
-	To       []string `mapstructure:"to"`
+	TLS bool `mapstructure:"tls"`
+	// TLSVerify checks the server's certificate, for TLS and STARTTLS alike.
+	TLSVerify bool     `mapstructure:"tls_verify"`
+	Username  string   `mapstructure:"username"`
+	Password  string   `mapstructure:"password" sensitive:"true"`
+	From      string   `mapstructure:"from"`
+	To        []string `mapstructure:"to"`
 }
 
 type KodiNotifier struct {
