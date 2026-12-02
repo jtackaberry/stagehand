@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -22,6 +23,8 @@ import (
 	"go.urandom.ca/stagehand/internal/retrieve"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
+
+	_ "modernc.org/sqlite"
 )
 
 // env is a manager over a real database, with a series of episodes and an HTTP server for
@@ -626,4 +629,65 @@ func (e *env) series() int64 {
 		e.t.Fatal(err)
 	}
 	return ep.SeriesID
+}
+
+// A process killed mid-download leaves a claim whose lease is still fresh when a quick restart
+// drains the queue. Once the lease lapses, the loop resumes it, without waiting for a check.
+func TestRunResumesDeadClaim(t *testing.T) {
+	e := newEnv(t, 1, "searchers.hours=")
+	ctx := context.Background()
+	e.offer("e1", fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	dir := filepath.Join(e.tvdir, "Some_Show", "s1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The dead process's claim, renewed just before it died.
+	if _, err := e.st.ClaimCandidate(ctx, e.eps[0], store.ClaimOptions{Owner: "dead", Dir: dir, MaxAttempts: 3}); err != nil {
+		t.Fatal(err)
+	}
+	rctx, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- e.m.Run(rctx) }()
+	defer func() { stop(); <-done }()
+
+	// The startup drain finds the lease fresh and leaves it alone.
+	time.Sleep(200 * time.Millisecond)
+	if e.status(e.eps[0]) != tv.StatusNeed {
+		t.Fatal("the fresh claim was taken over")
+	}
+	// The lease lapses, as it would a minute after the process died.
+	db, err := sql.Open("sqlite", e.m.config(ctx).Database.SQLite.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE episode_candidates SET heartbeat_at = ? WHERE claim_owner = 'dead'`,
+		time.Now().Add(-2*download.StaleAfter).UTC().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	e.m.loop.wake <- struct{}{} // instead of waiting for the next tick
+	for deadline := time.Now().Add(10 * time.Second); e.status(e.eps[0]) != tv.StatusHave; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the abandoned download was never resumed")
+		}
+	}
+}
+
+// A notifier that fails (here, Kodi on a port nothing listens on) fails neither the drain nor
+// the next one.
+func TestNotifierFailureDoesntStopTheQueue(t *testing.T) {
+	e := newEnv(t, 2, "notifiers.enabled=kodi", "notifiers.kodi.host=127.0.0.1", "notifiers.kodi.tcp_port=1")
+	ctx := context.Background()
+	hd := fixture(t, "hd-eng-fre.mkv")
+	e.offer("e1", hd, e.eps[0])
+	if _, err := e.m.Drain(ctx, DrainOptions{}); err != nil {
+		t.Fatalf("Drain = %v, want a failing notifier not to fail it", err)
+	}
+	e.offer("e2", hd, e.eps[1])
+	if _, err := e.m.Drain(ctx, DrainOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if e.status(e.eps[0]) != tv.StatusHave || e.status(e.eps[1]) != tv.StatusHave {
+		t.Errorf("statuses %v %v, want both had", e.status(e.eps[0]), e.status(e.eps[1]))
+	}
 }

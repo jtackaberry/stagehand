@@ -5,10 +5,13 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.urandom.ca/stagehand/internal/config"
+	"go.urandom.ca/stagehand/internal/download"
 	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/task"
 )
 
@@ -26,6 +29,8 @@ type loop struct {
 	syncAsked bool
 	wake      chan struct{}
 	drain     chan struct{}
+	// draining is set while the queue processor is draining.
+	draining atomic.Bool
 	// started, when set, hears about each cycle the loop starts. It's for tests, which can
 	// then watch the schedule without anything a cycle does touching the network.
 	started func(cycleOptions)
@@ -113,6 +118,13 @@ func (m *Manager) Run(ctx context.Context) error {
 			logNext(next)
 		}
 
+		// A download whose process died holds its claim until the lease lapses, a minute on,
+		// which is after the startup drain when the process restarts quickly. Resuming it then
+		// means not waiting for the next check, hours away.
+		if !m.loop.draining.Load() && m.resumable(ctx, cfg) {
+			poke(m.loop.drain)
+		}
+
 		if running != nil {
 			select {
 			case <-running.Finished():
@@ -190,7 +202,9 @@ func (m *Manager) processQueue(ctx context.Context) {
 			return
 		case <-m.loop.drain:
 		}
+		m.loop.draining.Store(true)
 		results, err := m.Drain(ctx, DrainOptions{})
+		m.loop.draining.Store(false)
 		if err != nil && ctx.Err() == nil {
 			log.Info("the download queue stopped early", "error", err)
 		}
@@ -204,6 +218,21 @@ func (m *Manager) processQueue(ctx context.Context) {
 			log.Info("downloads finished", "retrieved", retrieved)
 		}
 	}
+}
+
+// resumable reports whether the queue holds a download some process abandoned, which a drain
+// would resume.
+func (m *Manager) resumable(ctx context.Context, cfg config.Root) bool {
+	st, err := m.store()
+	if err != nil {
+		return false
+	}
+	items, err := st.Queue(ctx, cfg.Retrievers.MaxAttempts, time.Now().Add(-download.StaleAfter))
+	if err != nil {
+		log.Debug("can't read the queue", "error", err)
+		return false
+	}
+	return slices.ContainsFunc(items, func(it store.QueueItem) bool { return it.Resume })
 }
 
 // syncIsDue reports whether any enabled provider is due a metadata sync.
