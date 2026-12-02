@@ -493,3 +493,29 @@ func TestRunSchedule(t *testing.T) {
 		done <- nil // for the deferred stop
 	})
 }
+
+// Wanting an aired episode asks for a check of its series. Not wanting one asks for nothing.
+func TestSetEpisodeStatusChecks(t *testing.T) {
+	e := newEnv(t, 2)
+	ctx := context.Background()
+	pending := func() scope {
+		e.m.loop.mu.Lock()
+		defer e.m.loop.mu.Unlock()
+		sc := e.m.loop.pending
+		e.m.loop.pending = scope{}
+		return sc
+	}
+	if err := e.m.SetEpisodeStatus(ctx, e.eps[:1], tv.StatusIgnore); err != nil {
+		t.Fatal(err)
+	}
+	if sc := pending(); !sc.empty() {
+		t.Errorf("ignoring asked for a check: %+v", sc)
+	}
+	if err := e.m.SetEpisodeStatus(ctx, e.eps, tv.StatusNeed); err != nil {
+		t.Fatal(err)
+	}
+	ep, _ := e.st.Episode(ctx, e.eps[0])
+	if sc := pending(); sc.all || len(sc.series) != 1 || !sc.includes(ep.SeriesID) || sc.forced(ep.SeriesID) {
+		t.Errorf("wanting asked for %+v, want an unforced check of series %d", sc, ep.SeriesID)
+	}
+}

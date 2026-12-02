@@ -36,6 +36,9 @@ var (
 	// ErrDestinationExists means a file that isn't ours is where the download would go. It's
 	// never overwritten.
 	ErrDestinationExists = errors.New("destination already exists")
+
+	// ErrUnwanted means the download stopped because none of its episodes is wanted any more.
+	ErrUnwanted = errors.New("no longer wanted")
 )
 
 // Options configure a Downloader.
@@ -57,6 +60,9 @@ type Options struct {
 // Downloader runs downloads.
 type Downloader struct {
 	opts Options
+	// heartbeat is how often a download renews its lease and checks it's still wanted, which
+	// is HeartbeatEvery outside tests.
+	heartbeat time.Duration
 }
 
 // New builds a Downloader.
@@ -64,7 +70,7 @@ func New(opts Options) *Downloader {
 	if opts.Owner == "" {
 		opts.Owner = NewOwner()
 	}
-	return &Downloader{opts: opts}
+	return &Downloader{opts: opts, heartbeat: HeartbeatEvery}
 }
 
 // NewOwner makes a token identifying one process's claims: the host and PID for whoever reads
@@ -383,7 +389,7 @@ func (d *Downloader) run(ctx context.Context, j *job, claim *store.Claim, res *R
 	if !j.req.NoVerify {
 		verifier = retrieve.NewMediaVerifier(j.criteria(c), d.opts.Probes)
 	}
-	dctx, stop := d.keepAlive(ctx, c.ID)
+	dctx, stop := d.keepAlive(ctx, claim)
 	err = r.Retrieve(dctx, retrieve.Request{Candidate: c, Dest: sink, Verify: verifier,
 		Progress: func(p retrieve.Progress) {
 			if j.req.Progress != nil {
@@ -405,6 +411,12 @@ func (d *Downloader) run(ctx context.Context, j *job, claim *store.Claim, res *R
 		log.Info("another process took over the download", "candidate_id", c.ID)
 		attempt.Outcome, attempt.Reason = tv.DispositionActive, "taken over"
 		return cause
+	case errors.Is(cause, ErrUnwanted):
+		// Kept, and the attempt given back, in case the episode is wanted again: that's a
+		// resume rather than a fresh download.
+		log.Info("download stopped: no longer wanted", "candidate_id", c.ID)
+		return errors.Join(ErrUnwanted, release(store.Release{Disposition: tv.DispositionPending,
+			Reason: "no longer wanted", Refund: true, KeepTemp: true}))
 	case errors.Is(cause, task.ErrCancelled):
 		// Someone doesn't want this download, so its partial goes. Any other cancellation is
 		// the process stopping, which pauses the download to resume later.
@@ -453,14 +465,24 @@ func (d *Downloader) releaser(ctx context.Context, c *tv.Candidate, attempt *Att
 	}
 }
 
-// keepAlive renews the claim's lease while a download runs. The returned stop ends it and
+// keepAlive renews the claim's lease while a download runs, and stops the download when its
+// episodes stop being wanted. Checking on each beat means a status change made anywhere,
+// another process included, reaches the download within a beat. The returned stop ends it and
 // reports why the download's context was cancelled, if it was.
-func (d *Downloader) keepAlive(ctx context.Context, candidateID int64) (context.Context, func() error) {
+//
+// Only a change counts. A download of an episode that wasn't wanted when it started (asked for
+// by hand, say, to replace a file already had) is left to finish.
+func (d *Downloader) keepAlive(ctx context.Context, claim *store.Claim) (context.Context, func() error) {
+	candidateID := claim.Primary().ID
+	watch, err := d.wanted(ctx, claim)
+	if err != nil {
+		log.Debug("can't tell whether the download is wanted, so not watching", "candidate_id", candidateID, "error", err)
+	}
 	dctx, cancel := context.WithCancelCause(ctx)
 	var wg sync.WaitGroup
 	done := make(chan struct{})
 	wg.Go(func() {
-		ticker := time.NewTicker(HeartbeatEvery)
+		ticker := time.NewTicker(d.heartbeat)
 		defer ticker.Stop()
 		for {
 			select {
@@ -477,6 +499,17 @@ func (d *Downloader) keepAlive(ctx context.Context, candidateID int64) (context.
 				if err != nil {
 					// A missed beat or two is what StaleAfter allows for.
 					log.Debug("heartbeat failed", "candidate_id", candidateID, "error", err)
+					continue
+				}
+				if !watch {
+					continue
+				}
+				switch wanted, err := d.wanted(dctx, claim); {
+				case err != nil:
+					log.Debug("can't tell whether the download is still wanted", "candidate_id", candidateID, "error", err)
+				case !wanted:
+					cancel(ErrUnwanted)
+					return
 				}
 			}
 		}
@@ -488,6 +521,22 @@ func (d *Downloader) keepAlive(ctx context.Context, candidateID int64) (context.
 		cancel(nil)
 		return cause
 	}
+}
+
+// wanted reports whether any episode the claim covers is wanted. Unlike stillWanted, a paused
+// series doesn't count: pausing leaves a running download alone, but ignoring its episode
+// mustn't, paused or not.
+func (d *Downloader) wanted(ctx context.Context, claim *store.Claim) (bool, error) {
+	for _, c := range claim.Candidates {
+		ep, err := d.opts.Store.Episode(ctx, c.EpisodeID)
+		if err != nil {
+			return false, err
+		}
+		if !ep.Orphaned && ep.Status.Wanted() {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (j *job) criteria(c *tv.Candidate) media.Criteria {

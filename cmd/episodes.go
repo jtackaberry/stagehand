@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.urandom.ca/stagehand/internal/app"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
 )
@@ -300,7 +301,7 @@ func runEpisodesStatus(cmd *cobra.Command, args []string) error {
 
 func setEpisodeStatus(cmd *cobra.Command, seriesArg string, codes []string, status tv.Status) error {
 	ctx := context.Background()
-	stagehand, err := openStore(ctx)
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
@@ -314,7 +315,7 @@ func setEpisodeStatus(cmd *cobra.Command, seriesArg string, codes []string, stat
 	for i, e := range eps {
 		ids[i] = e.ID
 	}
-	if err := stagehand.Store.SetEpisodeStatus(ctx, ids, status); err != nil {
+	if err := stagehand.SetEpisodeStatus(ctx, ids, status); err != nil {
 		return err
 	}
 	for _, e := range eps {

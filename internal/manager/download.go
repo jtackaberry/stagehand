@@ -165,8 +165,9 @@ func (m *Manager) Drain(ctx context.Context, opts DrainOptions) ([]*download.Res
 				log.Info("stopping the queue: a retriever is unusable", "error", o.err)
 			}
 			unusable = o.err
-		case errors.Is(o.err, task.ErrCancelled), errors.Is(o.err, context.Canceled):
-			// Cancelled by someone, or paused with the manager stopping. Neither is a failure.
+		case errors.Is(o.err, task.ErrCancelled), errors.Is(o.err, context.Canceled), errors.Is(o.err, download.ErrUnwanted):
+			// Cancelled by someone, paused with the manager stopping, or no longer wanted. None
+			// is a failure.
 			log.Debug("download stopped", "series", o.item.Series, "code", o.item.Code, "error", o.err)
 		case errors.Is(o.err, store.ErrEpisodeBusy):
 			// Another process is downloading it, which is no failure.

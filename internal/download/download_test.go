@@ -46,6 +46,8 @@ type env struct {
 	url    string
 	// stall makes the server send the first part of a file, then nothing.
 	stall map[string]bool
+	// slow delays every response, so a download lasts long enough for heartbeats.
+	slow bool
 }
 
 func newEnv(t *testing.T, episodes int) *env {
@@ -87,12 +89,15 @@ func newEnvAt(t *testing.T, episodes int, path string) *env {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		e.mu.Lock()
 		body, ok := e.files[r.URL.Path]
-		stall := e.stall[r.URL.Path]
+		stall, slow := e.stall[r.URL.Path], e.slow
 		e.ranges[r.URL.Path] = append(e.ranges[r.URL.Path], r.Header.Get("Range"))
 		e.mu.Unlock()
 		if !ok {
 			http.NotFound(w, r)
 			return
+		}
+		if slow {
+			time.Sleep(50 * time.Millisecond)
 		}
 		if stall {
 			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
@@ -603,5 +608,60 @@ func TestDeclinedSearch(t *testing.T) {
 	_, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0], Search: true})
 	if !errors.Is(err, store.ErrNoCandidate) || !strings.Contains(err.Error(), "searched recently") || asked != 1 {
 		t.Errorf("Episode = %v after %d searches, want ErrNoCandidate saying it was searched recently", err, asked)
+	}
+}
+
+// An episode that stops being wanted mid-download, from any process, stops its download at the
+// next heartbeat. The partial is kept and the attempt given back, in case it's wanted again.
+func TestUnwantedStopsDownload(t *testing.T) {
+	e := newEnv(t, 1)
+	e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	e.stall["/hd"] = true
+	e.d.heartbeat = 20 * time.Millisecond
+	// Stopped on the way out whatever happens, or a stalled request would hold the test
+	// server open until it timed out.
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.d.Episode(ctx, Request{EpisodeID: e.eps[0]})
+		done <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); len(e.parts()) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the download never started")
+		}
+	}
+	if err := e.st.SetEpisodeStatus(context.Background(), e.eps[:1], tv.StatusIgnore); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrUnwanted) {
+			t.Errorf("Episode = %v, want ErrUnwanted", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the download carried on after its episode was ignored")
+	}
+	if c := e.candidate(e.eps[0], "hd"); c.Disposition != tv.DispositionPending || c.Attempts != 0 ||
+		len(e.parts()) != 1 || c.TempPath != e.parts()[0] {
+		t.Errorf("after stopping: %s, %d attempts, temp %q, partials %v", c.Disposition, c.Attempts, c.TempPath, e.parts())
+	}
+}
+
+// A download of an episode that wasn't wanted when it started, asked for by hand, is left to
+// finish.
+func TestUnwantedFromTheStartFinishes(t *testing.T) {
+	e := newEnv(t, 1)
+	e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	if err := e.st.SetEpisodeStatus(context.Background(), e.eps[:1], tv.StatusIgnore); err != nil {
+		t.Fatal(err)
+	}
+	e.d.heartbeat = time.Millisecond
+	e.mu.Lock()
+	e.slow = true
+	e.mu.Unlock()
+	if res, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]}); err != nil || !res.Retrieved() {
+		t.Errorf("Episode = %+v, %v, want it retrieved", res, err)
 	}
 }

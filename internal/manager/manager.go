@@ -10,7 +10,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 	"go.urandom.ca/stagehand/internal/provider"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/task"
+	"go.urandom.ca/stagehand/internal/tv"
 )
 
 // ErrConfig means the configuration doesn't allow what was asked, such as a search with no
@@ -197,4 +200,47 @@ func (m *Manager) Promote(ctx context.Context) (int, error) {
 	}
 	window := time.Duration(m.config(ctx).Misc.ObsoleteDays) * 24 * time.Hour
 	return lib.Promote(ctx, window)
+}
+
+// SetEpisodeStatus changes episodes' status and acts on it: episodes that became searchable
+// (forced, or needed and aired) are checked for soon, while Run is running. An episode that
+// stopped being wanted needs nothing here: its download, in this process or another, notices at
+// its next heartbeat and stops, keeping the partial in case it's wanted again.
+func (m *Manager) SetEpisodeStatus(ctx context.Context, ids []int64, status tv.Status) error {
+	st, err := m.store()
+	if err != nil {
+		return err
+	}
+	if err := st.SetEpisodeStatus(ctx, ids, status); err != nil {
+		return err
+	}
+	if !status.Wanted() {
+		return nil
+	}
+	// The status is set by now, so a failure from here on only costs the prompt check, and the
+	// next scheduled one picks the episodes up anyway.
+	now := time.Now()
+	series := map[int64]bool{}
+	for _, id := range ids {
+		ep, err := st.Episode(ctx, id)
+		if err != nil {
+			log.Debug("not checking for a newly wanted episode", "episode_id", id, "error", err)
+			continue
+		}
+		if series[ep.SeriesID] {
+			continue
+		}
+		s, err := st.Series(ctx, ep.SeriesID)
+		if err != nil {
+			log.Debug("not checking for a newly wanted episode", "episode_id", id, "error", err)
+			continue
+		}
+		if status == tv.StatusNeedForced || ep.Aired(now, s.Schedule()) {
+			series[ep.SeriesID] = true
+		}
+	}
+	if len(series) > 0 {
+		m.Check(CheckRequest{SeriesIDs: slices.Sorted(maps.Keys(series))})
+	}
+	return nil
 }
