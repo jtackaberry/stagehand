@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sync"
 	"time"
 
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/media"
-	"go.urandom.ca/stagehand/internal/retrieve"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
 )
@@ -184,63 +182,4 @@ func exists(path string) bool {
 	}
 	_, err := os.Lstat(path)
 	return err == nil
-}
-
-// RunQueue recovers what it can, then downloads every queued episode, up to limit (zero for
-// all), with retrievers.parallel workers. It stops early when a retriever is unusable, since
-// every later download would fail the same way, and returns that error.
-func (d *Downloader) RunQueue(ctx context.Context, limit int, progress func(*tv.Candidate, retrieve.Progress)) ([]*Result, error) {
-	if err := d.Recover(ctx); err != nil {
-		return nil, err
-	}
-	cfg := d.opts.Config(ctx)
-	items, err := d.opts.Store.Queue(ctx, cfg.Retrievers.MaxAttempts, time.Now().Add(-StaleAfter))
-	if err != nil {
-		return nil, err
-	}
-	if limit > 0 && len(items) > limit {
-		items = items[:limit]
-	}
-	log.Info("download queue", "episodes", len(items))
-
-	// Stopping the feed doesn't cancel downloads already running: they may be on another
-	// retriever, and if not, they'll find out for themselves.
-	feedCtx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
-	feed := make(chan store.QueueItem)
-	var mu sync.Mutex
-	var results []*Result
-	var wg sync.WaitGroup
-	for range max(cfg.Retrievers.Parallel, 1) {
-		wg.Go(func() {
-			for it := range feed {
-				res, err := d.Episode(ctx, Request{EpisodeID: it.EpisodeID, Progress: progress})
-				mu.Lock()
-				if res != nil {
-					results = append(results, res)
-				}
-				mu.Unlock()
-				switch {
-				case errors.Is(err, tv.ErrRetrieverUnusable):
-					stop(err)
-				case err != nil && !errors.Is(err, store.ErrNoCandidate) && ctx.Err() == nil:
-					log.Info("download failed", "series", it.Series, "code", it.Code, "error", err)
-				}
-			}
-		})
-	}
-feeding:
-	for _, it := range items {
-		select {
-		case feed <- it:
-		case <-feedCtx.Done():
-			break feeding
-		}
-	}
-	close(feed)
-	wg.Wait()
-	if cause := context.Cause(feedCtx); errors.Is(cause, tv.ErrRetrieverUnusable) {
-		return results, cause
-	}
-	return results, nil
 }

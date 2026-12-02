@@ -21,6 +21,7 @@ import (
 	"go.urandom.ca/stagehand/internal/naming"
 	"go.urandom.ca/stagehand/internal/retrieve"
 	"go.urandom.ca/stagehand/internal/store"
+	"go.urandom.ca/stagehand/internal/task"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
@@ -32,11 +33,6 @@ const (
 )
 
 var (
-	// ErrCancelled is the cancellation cause that means the user doesn't want this download.
-	// Any other cancellation is the process stopping, which pauses the download to resume
-	// later.
-	ErrCancelled = errors.New("download cancelled")
-
 	// ErrDestinationExists means a file that isn't ours is where the download would go. It's
 	// never overwritten.
 	ErrDestinationExists = errors.New("destination already exists")
@@ -391,9 +387,11 @@ func (d *Downloader) run(ctx context.Context, j *job, claim *store.Claim, res *R
 		log.Info("another process took over the download", "candidate_id", c.ID)
 		attempt.Outcome, attempt.Reason = tv.DispositionActive, "taken over"
 		return cause
-	case errors.Is(cause, ErrCancelled):
+	case errors.Is(cause, task.ErrCancelled):
+		// Someone doesn't want this download, so its partial goes. Any other cancellation is
+		// the process stopping, which pauses the download to resume later.
 		log.Info("download cancelled", "candidate_id", c.ID)
-		return errors.Join(ErrCancelled, release(store.Release{Disposition: tv.DispositionPending,
+		return errors.Join(task.ErrCancelled, release(store.Release{Disposition: tv.DispositionPending,
 			Reason: "cancelled", Refund: true}))
 	case ctx.Err() != nil:
 		// The process is stopping. The claim stays active, to be resumed.
@@ -472,13 +470,6 @@ func (d *Downloader) keepAlive(ctx context.Context, candidateID int64) (context.
 		cancel(nil)
 		return cause
 	}
-}
-
-// Cancel returns a context whose cancellation means the user cancelled the download, rather
-// than the process stopping.
-func Cancel(ctx context.Context) (context.Context, func()) {
-	ctx, cancel := context.WithCancelCause(ctx)
-	return ctx, func() { cancel(ErrCancelled) }
 }
 
 func (j *job) criteria(c *tv.Candidate) media.Criteria {

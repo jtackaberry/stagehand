@@ -19,6 +19,7 @@ import (
 	"go.urandom.ca/stagehand/internal/retrieve"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/store/sqlite"
+	"go.urandom.ca/stagehand/internal/task"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
@@ -410,26 +411,6 @@ func TestRecovery(t *testing.T) {
 	}
 }
 
-func TestQueue(t *testing.T) {
-	e := newEnv(t, 3)
-	e.offer("e2", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[1])
-	e.offer("e1", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
-	results, err := e.d.RunQueue(context.Background(), 0, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []int64
-	for _, r := range results {
-		if r.Retrieved() {
-			got = append(got, r.EpisodeID)
-		}
-	}
-	// In air date order, and the third has nothing to download.
-	if !slices.Equal(got, e.eps[:2]) {
-		t.Errorf("retrieved %v, want %v", got, e.eps[:2])
-	}
-}
-
 // A user's cancel discards the download and gives the attempt back. The process stopping only
 // pauses it, keeping the partial and the claim for the next run.
 func TestCancelAndPause(t *testing.T) {
@@ -438,15 +419,18 @@ func TestCancelAndPause(t *testing.T) {
 			e := newEnv(t, 1)
 			e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
 			e.stall["/hd"] = true
-			ctx, stop := context.WithCancel(context.Background())
-			if userCancel {
-				ctx, stop = Cancel(context.Background())
-			}
-			done := make(chan error)
-			go func() {
+			// As the manager runs it: a task, cancelled by its handle, or stopped with the
+			// registry when the process exits.
+			ctx, stopAll := context.WithCancel(context.Background())
+			defer stopAll()
+			h := task.NewRegistry(ctx).Start(task.KindDownload, "", func(ctx context.Context, _ task.Emitter) error {
 				_, err := e.d.Episode(ctx, Request{EpisodeID: e.eps[0]})
-				done <- err
-			}()
+				return err
+			})
+			stop := stopAll
+			if userCancel {
+				stop = h.Cancel
+			}
 			// Wait for the partial to have something in it.
 			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 				if p := e.parts(); len(p) == 1 {
@@ -459,7 +443,7 @@ func TestCancelAndPause(t *testing.T) {
 				}
 			}
 			stop()
-			<-done
+			<-h.Finished()
 			c := e.candidate(e.eps[0], "hd")
 			if userCancel {
 				if c.Disposition != tv.DispositionPending || c.Attempts != 0 || len(e.parts()) != 0 {

@@ -97,7 +97,7 @@ type Handle struct {
 	id     string
 	kind   Kind
 	key    string
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 	done   chan struct{}
 
 	mu       sync.Mutex
@@ -117,9 +117,9 @@ func (h *Handle) Kind() Kind { return h.kind }
 // Key is the deduplication key the operation was started with, or empty.
 func (h *Handle) Key() string { return h.key }
 
-// Cancel asks the operation to stop, by cancelling its context. It still ends with Done or
-// Failed, depending on what the operation makes of the cancellation.
-func (h *Handle) Cancel() { h.cancel() }
+// Cancel asks the operation to stop, by cancelling its context with ErrCancelled as the cause.
+// It still ends with Done or Failed, depending on what the operation makes of the cancellation.
+func (h *Handle) Cancel() { h.cancel(ErrCancelled) }
 
 // Finished is closed when the operation ends.
 func (h *Handle) Finished() <-chan struct{} { return h.done }
@@ -390,7 +390,7 @@ func (r *Registry) start(kind Kind, key string, fn func(context.Context, Emitter
 	}
 
 	r.next++
-	ctx, cancel := context.WithCancel(r.ctx)
+	ctx, cancel := context.WithCancelCause(r.ctx)
 	h := &Handle{
 		id:     fmt.Sprintf("%s-%d", kind, r.next),
 		kind:   kind,
@@ -426,7 +426,7 @@ func (r *Registry) run(ctx context.Context, h *Handle, fn func(context.Context, 
 		if !returned {
 			err = ErrAborted
 		}
-		h.cancel()
+		h.cancel(nil)
 
 		// Out of the registry before the terminal event, so that anyone reacting to Done by
 		// starting the same operation again gets a new one rather than this finished one.
@@ -477,6 +477,12 @@ func protect(ctx context.Context, h *Handle, fn func(context.Context, Emitter) (
 }
 
 var (
+	// ErrCancelled is the cancellation cause of an operation someone asked to stop, through
+	// Handle.Cancel. An operation whose context is cancelled for any other reason is seeing the
+	// process stop, and an operation where that difference matters (a download, discarding its
+	// partial file or keeping it to resume) tells them apart with context.Cause.
+	ErrCancelled = errors.New("cancelled")
+
 	// ErrPanicked wraps the value of a panic recovered from an operation.
 	ErrPanicked = errors.New("operation panicked")
 

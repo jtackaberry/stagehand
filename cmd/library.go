@@ -99,6 +99,10 @@ func interruptible() (context.Context, context.CancelFunc) {
 //
 // It's an observer like any other: the operation doesn't know it's being printed, which is the
 // same arrangement the web UI will use to stream progress to a browser.
+//
+// ctx must be the one the session was opened with, or an ancestor of it. Ctrl-C stops the
+// operation by cancelling the session's operations, so with an unrelated ctx, watch would wait
+// for the whole operation to finish.
 func watch(ctx context.Context, cmd *cobra.Command, h *task.Handle) error {
 	sub := h.Subscribe()
 	defer sub.Close()
@@ -111,9 +115,10 @@ func watch(ctx context.Context, cmd *cobra.Command, h *task.Handle) error {
 			}
 			renderEvent(out, e)
 		case <-ctx.Done():
-			// Ask the operation to stop and wait for it to say it has, so nothing is left
-			// half-written when the process exits.
-			h.Cancel()
+			// The manager's operations run under ctx too, so they're already stopping, and
+			// stopping that way (not Cancel, which says the work isn't wanted) lets a download
+			// pause rather than throw its partial away. Wait so nothing is left half-written
+			// when the process exits.
 			<-h.Finished()
 			return ctx.Err()
 		}

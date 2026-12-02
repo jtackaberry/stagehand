@@ -166,8 +166,11 @@ func downloadEpisodes(cmd *cobra.Command, args []string, retry bool) error {
 	var results []*download.Result
 	var failed error
 	for _, ep := range eps {
-		res, err := d.Episode(ctx, download.Request{EpisodeID: ep.ID, CandidateID: candidateID,
+		f := stagehand.Download(download.Request{EpisodeID: ep.ID, CandidateID: candidateID,
 			NoVerify: downloadFlags.noVerify, Search: !downloadFlags.noSearch, Progress: progressPrinter(cmd.ErrOrStderr(), 5*time.Second)})
+		// Not ctx: Ctrl-C stops the download through the manager, which pauses it, and the
+		// result says so once it has.
+		res, err := manager.DownloadOutcome(f.Value(context.Background()))
 		if res != nil {
 			results = append(results, res)
 		}
@@ -305,11 +308,11 @@ func runQueueRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer stagehand.Close()
-	d, err := stagehand.Downloader(ctx)
+	results, err := stagehand.Drain(ctx, manager.DrainOptions{Limit: queueRunFlags.limit,
+		Progress: progressPrinter(cmd.ErrOrStderr(), 5*time.Second)})
 	if err != nil {
-		return managerError(err)
+		err = managerError(err)
 	}
-	results, err := d.RunQueue(ctx, queueRunFlags.limit, progressPrinter(cmd.ErrOrStderr(), 5*time.Second))
 	if rootFlags.json {
 		if jerr := printJSON(results); jerr != nil {
 			return jerr

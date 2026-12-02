@@ -247,3 +247,38 @@ func TestFuture(t *testing.T) {
 		t.Error("a typed future joined to an untyped operation returned no error")
 	}
 }
+
+// An operation can tell being cancelled from the registry stopping, which is what lets a
+// download discard its partial file for one and keep it for the other.
+func TestCancelCause(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	r := NewRegistry(ctx)
+	cause := func(h *Handle, causes chan error) error {
+		t.Helper()
+		if err := h.Wait(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return <-causes
+	}
+	run := func(causes chan error) func(ctx context.Context, _ Emitter) error {
+		return func(ctx context.Context, _ Emitter) error {
+			<-ctx.Done()
+			causes <- context.Cause(ctx)
+			return nil
+		}
+	}
+
+	c1 := make(chan error, 1)
+	h := r.Start(KindDownload, "", run(c1))
+	h.Cancel()
+	if got := cause(h, c1); !errors.Is(got, ErrCancelled) {
+		t.Errorf("cancelled: cause %v, want ErrCancelled", got)
+	}
+
+	c2 := make(chan error, 1)
+	h = r.Start(KindDownload, "", run(c2))
+	stop()
+	if got := cause(h, c2); errors.Is(got, ErrCancelled) || got == nil {
+		t.Errorf("registry stopped: cause %v, want a plain cancellation", got)
+	}
+}
