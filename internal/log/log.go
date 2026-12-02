@@ -375,7 +375,12 @@ func (s sink) replaceAttr(groups []string, a slog.Attr) slog.Attr {
 			a.Value = slog.StringValue(s.ansi(s.messageKey+"=", ansiFaint) + val)
 		}
 	case slog.LevelKey:
-		level := a.Value.Any().(slog.Level)
+		// A caller's own attribute can be called "level" too, and only the record's level is
+		// a slog.Level. Anything else is left as it is.
+		level, ok := a.Value.Any().(slog.Level)
+		if !ok {
+			return a
+		}
 		strLevel := GetLevelAsString(level)
 		var goid string
 		if s.goroutine {

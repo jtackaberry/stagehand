@@ -174,3 +174,19 @@ func TestFileSinkError(t *testing.T) {
 		t.Errorf("console logging broke after a file sink failure: %q", console)
 	}
 }
+
+// An attribute of the caller's own called "level" is just an attribute. It used to be taken
+// for the record's level and crash the logger.
+func TestLevelAttribute(t *testing.T) {
+	reset(t)
+	for _, logfmt := range []Tristate{Always, Never} {
+		readStderr := captureStderr(t)
+		if err := SetOptions(Options{Level: Option(LevelInfo), Colorize: Option(Never), Logfmt: Option(logfmt)}); err != nil {
+			t.Fatal(err)
+		}
+		Info("logging changing", "level", "debug")
+		if out := readStderr(); !strings.Contains(out, "logging changing") || !strings.Contains(out, "debug") {
+			t.Errorf("logfmt %v: %q", logfmt, out)
+		}
+	}
+}

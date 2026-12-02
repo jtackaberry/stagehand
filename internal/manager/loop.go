@@ -99,7 +99,7 @@ func (m *Manager) Run(ctx context.Context) error {
 		if l := loggingOf(cfg); l != logging {
 			logging = l
 			// Said before it takes effect, so lowering the level doesn't hide its own news.
-			log.Info("logging changing", "level", cfg.Misc.LogLevel, "file", l.file)
+			log.Info("logging changing", "loglevel", cfg.Misc.LogLevel, "file", l.file)
 			m.app.ApplyLogging(ctx)
 		}
 
