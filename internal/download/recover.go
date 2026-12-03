@@ -16,12 +16,16 @@ import (
 // Recover deals with abandoned claims that need no downloading: those that got as far as
 // naming their destination, and those whose partial file has gone. A claim with a partial to
 // resume is left alone, for Episode to pick up when the episode's turn comes.
-func (d *Downloader) Recover(ctx context.Context) error {
+//
+// It returns what became of each claim it recovered. Some of those finish a download, putting
+// a file in the library, which whoever runs the batch has to announce like any other.
+func (d *Downloader) Recover(ctx context.Context) ([]*Result, error) {
 	before := time.Now().Add(-StaleAfter)
 	claims, err := d.opts.Store.StaleClaims(ctx, before)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var results []*Result
 	for _, claim := range claims {
 		c := claim.Primary()
 		tempExists := exists(c.TempPath)
@@ -46,13 +50,17 @@ func (d *Downloader) Recover(ctx context.Context) error {
 			continue
 		}
 		if err != nil {
-			return err
+			return results, err
 		}
-		if err := d.recoverClaim(ctx, taken, tempExists); err != nil {
+		res, err := d.recoverClaim(ctx, taken, tempExists)
+		if err != nil {
 			log.Info("couldn't recover an interrupted download", "candidate_id", c.ID, "error", err)
 		}
+		if res != nil {
+			results = append(results, res)
+		}
 	}
-	return nil
+	return results, nil
 }
 
 // stillWanted reports whether any of a claim's episodes is wanted, current, and in a series
@@ -73,21 +81,29 @@ func (d *Downloader) stillWanted(ctx context.Context, claim *store.Claim) (bool,
 	return false, nil
 }
 
-func (d *Downloader) recoverClaim(ctx context.Context, claim *store.Claim, tempExists bool) error {
+func (d *Downloader) recoverClaim(ctx context.Context, claim *store.Claim, tempExists bool) (*Result, error) {
 	c := claim.Primary()
 	ep, err := d.opts.Store.Episode(ctx, c.EpisodeID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	j, err := d.newJob(ctx, ep.SeriesID, Request{EpisodeID: ep.ID})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Recovery's writes outlive an interrupt, so a half-recovered claim isn't misread next time.
 	ctx = context.WithoutCancel(ctx)
 	res, attempt := &Result{EpisodeID: ep.ID, SeriesID: ep.SeriesID}, &Attempt{CandidateID: c.ID, Filename: c.Filename}
 	release := d.releaser(ctx, c, attempt)
+	err = d.recoverState(ctx, j, claim, tempExists, res, attempt, release)
+	res.Attempts = append(res.Attempts, *attempt)
+	return res, err
+}
 
+// recoverState finishes or resets a claim according to which of its files survived.
+func (d *Downloader) recoverState(ctx context.Context, j *job, claim *store.Claim, tempExists bool, res *Result,
+	attempt *Attempt, release func(store.Release) error) error {
+	c := claim.Primary()
 	dest := c.DestPath
 	destExists := dest != "" && exists(dest)
 	switch {

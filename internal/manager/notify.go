@@ -69,11 +69,20 @@ func newKodi(cfg config.Root) (*notify.Kodi, error) {
 	})
 }
 
-// notifyRetrieved tells the notifiers what a drain downloaded, as one event grouped by series:
-// library updates first, so a toast announcing an episode doesn't arrive before Kodi can play
-// it. Failures are logged and dropped. A broken notifier must never hold up downloading, and a
-// notification that missed its moment isn't worth sending late.
-func (m *Manager) notifyRetrieved(ctx context.Context, results []*download.Result) {
+// NotifyRetrieved tells the notifiers what a batch of downloads retrieved, as one event
+// grouped by series: library updates first, so a toast announcing an episode doesn't arrive
+// before Kodi can play it. Results that retrieved nothing are skipped, and with none left
+// nothing is sent. Failures are logged and dropped. A broken notifier must never hold up
+// downloading, and a notification that missed its moment isn't worth sending late.
+//
+// A cancelled ctx still notifies, briefly. The batch was interrupted, but what did arrive is
+// in the library, and a media centre left not knowing would never show it.
+func (m *Manager) NotifyRetrieved(ctx context.Context, results []*download.Result) {
+	if ctx.Err() != nil {
+		nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		ctx = nctx
+	}
 	ev, err := m.retrievedEvent(ctx, results)
 	if err != nil {
 		log.Info("couldn't describe the downloads to notify about", "error", err)

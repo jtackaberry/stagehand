@@ -22,6 +22,10 @@ import (
 // Cancelling the operation through its handle means the download isn't wanted: the partial
 // file is discarded and the attempt refunded. The manager stopping pauses it instead, to
 // resume next time.
+//
+// It doesn't notify. Notifications go out once per batch, so whoever runs the batch (Drain,
+// or a caller downloading several episodes itself) passes the results to NotifyRetrieved.
+// Notifying here as well would announce every episode of a drain twice.
 func (m *Manager) Download(req download.Request) *task.Future[*download.Result] {
 	key := fmt.Sprintf("episode:%d", req.EpisodeID)
 	return task.Start(m.tasks, task.KindDownload, key, func(ctx context.Context, em task.Emitter) (*download.Result, error) {
@@ -100,7 +104,9 @@ func (m *Manager) Drain(ctx context.Context, opts DrainOptions) ([]*download.Res
 	if err != nil {
 		return nil, err
 	}
-	if err := d.Recover(ctx); err != nil {
+	// What recovery finishes counts as this drain's, so it's announced with the rest.
+	results, err := d.Recover(ctx)
+	if err != nil {
 		return nil, err
 	}
 
@@ -111,20 +117,9 @@ func (m *Manager) Drain(ctx context.Context, opts DrainOptions) ([]*download.Res
 	}
 	done := make(chan outcome)
 	tried := map[int64]bool{}
-	var results []*download.Result
 	var unusable error
 	// However the drain ends, what it did download is announced.
-	defer func() {
-		if ctx.Err() == nil {
-			m.notifyRetrieved(ctx, results)
-			return
-		}
-		// Interrupted, but what did arrive is in the library, and a media centre left not
-		// knowing would never show it. Briefly, so stopping isn't held up for long.
-		nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		m.notifyRetrieved(nctx, results)
-		cancel()
-	}()
+	defer func() { m.NotifyRetrieved(ctx, results) }()
 	running, started := 0, 0
 	for {
 		if unusable == nil && ctx.Err() == nil && (opts.Limit == 0 || started < opts.Limit) {

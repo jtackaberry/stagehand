@@ -167,11 +167,11 @@ func downloadEpisodes(cmd *cobra.Command, args []string, retry bool) error {
 		}
 		fmt.Fprintf(cmd.ErrOrStderr(), "%d candidates reset to try again\n", n)
 	}
-	if err := d.Recover(ctx); err != nil {
+	// Recovery can finish a download, which is announced along with the rest.
+	results, err := d.Recover(ctx)
+	if err != nil {
 		return err
 	}
-
-	var results []*download.Result
 	var failed error
 	for _, ep := range eps {
 		f := stagehand.Download(download.Request{EpisodeID: ep.ID, CandidateID: candidateID,
@@ -193,6 +193,8 @@ func downloadEpisodes(cmd *cobra.Command, args []string, retry bool) error {
 			}
 		}
 	}
+	// Once for everything this command downloaded, as a drain does.
+	stagehand.NotifyRetrieved(ctx, results)
 	if rootFlags.json {
 		if err := printJSON(results); err != nil {
 			return err

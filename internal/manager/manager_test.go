@@ -605,6 +605,44 @@ func TestDrainNotifies(t *testing.T) {
 	}
 }
 
+// A download a dead process renamed into place but never recorded is finished by recovery,
+// and announced like any other: it's in the library, and Kodi needs to know.
+func TestDrainNotifiesRecovered(t *testing.T) {
+	e := newEnv(t, 1, withKodi...)
+	ctx := context.Background()
+	e.offer("e1", fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	dir := filepath.Join(e.tvdir, "Some_Show", "s1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := e.st.ClaimCandidate(ctx, e.eps[0], store.ClaimOptions{Owner: "dead", Dir: dir, MaxAttempts: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(dir, "Some_Show-s01e01.Part_1.mkv")
+	if err := os.WriteFile(dest, fixture(t, "hd-eng-fre.mkv"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetDestPath(ctx, claim.Primary().ID, "dead", dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.PauseClaims(ctx, "dead"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := e.m.Drain(ctx, DrainOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if e.status(e.eps[0]) != tv.StatusHave {
+		t.Fatal("the recovered download wasn't recorded")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !slices.Contains(e.kodi, "VideoLibrary.Scan "+e.tvdir+"/Some_Show/") || !slices.Contains(e.kodi, "GUI.ShowNotification") {
+		t.Errorf("kodi calls %q, want a scan of the series and a toast", e.kodi)
+	}
+}
+
 // Episodes of one series group into one item, in episode order, and so does a file that holds
 // several.
 func TestRetrievedEvent(t *testing.T) {

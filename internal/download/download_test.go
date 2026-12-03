@@ -392,8 +392,15 @@ func TestRecovery(t *testing.T) {
 				}
 			}
 
-			if err := e.d.Recover(ctx); err != nil {
+			results, err := e.d.Recover(ctx)
+			if err != nil {
 				t.Fatal(err)
+			}
+			// Whatever recovery put in the library is reported as retrieved, since that's what
+			// gets it announced.
+			retrieved := slices.ContainsFunc(results, (*Result).Retrieved)
+			if retrieved != (tc.status == tv.StatusHave) {
+				t.Errorf("results %+v report retrieved %v, want %v", results, retrieved, tc.status == tv.StatusHave)
 			}
 			if got := e.candidate(e.eps[0], "hd"); got.Disposition != tc.disposition {
 				t.Errorf("candidate %s, want %s", got.Disposition, tc.disposition)
@@ -506,7 +513,7 @@ func TestRecoveryKeepsTheOldFileOverABadOne(t *testing.T) {
 	if err := e.st.PauseClaims(ctx, "dead"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.d.Recover(ctx); err != nil {
+	if _, err := e.d.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(res.Path); string(b) != string(hd) {
