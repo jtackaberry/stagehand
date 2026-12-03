@@ -24,7 +24,7 @@ clean:
 
 .PHONY: live
 live:
-	air -c .air.toml -build.args_bin="run --port 7088"
+	go tool air -c .air.toml -build.args_bin="run --port 7088"
 
 .PHONY: image
 image:
@@ -39,9 +39,9 @@ image:
 
 .PHONY: update-tools
 update-tools:
+	go get -tool github.com/air-verse/air@latest
 	go get -tool github.com/a-h/templ/cmd/templ@latest
-	go get -tool github.com/templui/templui/cmd/templui@latest
-
+	go get -tool github.com/axadrn/shadcn-templ/v2/cmd/shadcn-templ@latest
 
 .PHONY: test
 test:
