@@ -6,7 +6,7 @@ tmp_dir = "tmp"
   # Defined in Makefile
   # args_bin = []
   cmd = "make tmp/app OUT=tmp/app"
-  post_cmd = ["ls -l tmp/app"]
+  #post_cmd = ["ls -l tmp/app"]
   delay = 250
   kill_delay = 250
   exclude_dir = []
@@ -18,8 +18,8 @@ tmp_dir = "tmp"
 
 [proxy]
   enabled = true
-  proxy_port = 8081
-  app_port = 7081
+  proxy_port = 8088
+  app_port = 7088
 
 [log]
   time = true

@@ -51,7 +51,7 @@ web:
   bind_address: 127.0.0.1
   port: 8088
   # Request logging.
-  logging: false
+  logging: true
   base_prefix: ""
   shutdown_grace_period: 0s
 

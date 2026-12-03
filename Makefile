@@ -24,7 +24,7 @@ clean:
 
 .PHONY: live
 live:
-	air -c .air.toml -build.args_bin="serve --port 7081"
+	air -c .air.toml -build.args_bin="run --port 7088"
 
 .PHONY: image
 image:
