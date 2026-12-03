@@ -373,3 +373,33 @@ func testStaleMultiClaim(t *testing.T, name string, new backendFunc) {
 		}
 	}
 }
+
+// Removing a series while one of its episodes downloads hands back the partial's path, which
+// nothing else would ever clean up, and the download's next heartbeat finds its lease gone.
+func testRemoveSeriesUnderClaim(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+	ep := candidateEpisodes(t, st, 1)[0]
+	if _, err := st.ReplaceCandidates(ctx, []store.CandidateSet{{EpisodeID: ep, Searcher: "easynews",
+		Candidates: []tv.Candidate{cand("a", 10)}}}); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := st.ClaimCandidate(ctx, ep, claimOpts(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := st.Episode(ctx, ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	temps, err := st.RemoveSeries(ctx, e.SeriesID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(temps) != 1 || temps[0] != claim.Primary().TempPath {
+		t.Errorf("RemoveSeries returned %q, want the claim's %q", temps, claim.Primary().TempPath)
+	}
+	if err := st.Heartbeat(ctx, claim.Primary().ID, owner); !errors.Is(err, store.ErrLeaseLost) {
+		t.Errorf("heartbeat after removal = %v, want ErrLeaseLost", err)
+	}
+}

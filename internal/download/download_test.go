@@ -618,41 +618,56 @@ func TestDeclinedSearch(t *testing.T) {
 	}
 }
 
-// An episode that stops being wanted mid-download, from any process, stops its download at the
-// next heartbeat. The partial is kept and the attempt given back, in case it's wanted again.
+// A download whose episode stops being wanted stops, keeping its partial and refunding the
+// attempt. The heartbeat notices on its own, and Recheck makes it notice at once, here with a
+// heartbeat an hour away.
 func TestUnwantedStopsDownload(t *testing.T) {
-	e := newEnv(t, 1)
-	e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
-	e.stall["/hd"] = true
-	e.d.heartbeat = 20 * time.Millisecond
-	// Stopped on the way out whatever happens, or a stalled request would hold the test
-	// server open until it timed out.
-	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
-	done := make(chan error, 1)
-	go func() {
-		_, err := e.d.Episode(ctx, Request{EpisodeID: e.eps[0]})
-		done <- err
-	}()
-	for deadline := time.Now().Add(5 * time.Second); len(e.parts()) == 0; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the download never started")
-		}
-	}
-	if err := e.st.SetEpisodeStatus(context.Background(), e.eps[:1], tv.StatusIgnore); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-done:
-		if !errors.Is(err, ErrUnwanted) {
-			t.Errorf("Episode = %v, want ErrUnwanted", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the download carried on after its episode was ignored")
-	}
-	if c := e.candidate(e.eps[0], "hd"); c.Disposition != tv.DispositionPending || c.Attempts != 0 ||
-		len(e.parts()) != 1 || c.TempPath != e.parts()[0] {
-		t.Errorf("after stopping: %s, %d attempts, temp %q, partials %v", c.Disposition, c.Attempts, c.TempPath, e.parts())
+	for _, tc := range []struct {
+		name      string
+		heartbeat time.Duration
+		recheck   bool
+	}{
+		{"heartbeat", 20 * time.Millisecond, false},
+		{"recheck", time.Hour, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, 1)
+			e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+			e.stall["/hd"] = true
+			e.d.heartbeat = tc.heartbeat
+			// Stopped on the way out whatever happens, or a stalled request would hold the
+			// test server open until it timed out.
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			done := make(chan error, 1)
+			go func() {
+				_, err := e.d.Episode(ctx, Request{EpisodeID: e.eps[0]})
+				done <- err
+			}()
+			for deadline := time.Now().Add(5 * time.Second); len(e.parts()) == 0; time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the download never started")
+				}
+			}
+			if err := e.st.SetEpisodeStatus(context.Background(), e.eps[:1], tv.StatusIgnore); err != nil {
+				t.Fatal(err)
+			}
+			if tc.recheck {
+				e.d.Recheck(e.eps[:1])
+			}
+			select {
+			case err := <-done:
+				if !errors.Is(err, ErrUnwanted) {
+					t.Errorf("Episode = %v, want ErrUnwanted", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the download carried on after its episode was ignored")
+			}
+			if c := e.candidate(e.eps[0], "hd"); c.Disposition != tv.DispositionPending || c.Attempts != 0 ||
+				len(e.parts()) != 1 || c.TempPath != e.parts()[0] {
+				t.Errorf("after stopping: %s, %d attempts, temp %q, partials %v", c.Disposition, c.Attempts, c.TempPath, e.parts())
+			}
+		})
 	}
 }
 

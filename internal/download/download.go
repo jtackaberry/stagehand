@@ -63,6 +63,11 @@ type Downloader struct {
 	// heartbeat is how often a download renews its lease and checks it's still wanted, which
 	// is HeartbeatEvery outside tests.
 	heartbeat time.Duration
+
+	mu sync.Mutex
+	// wakes holds, by episode id, the channels that bring forward the heartbeat of each running
+	// download covering that episode.
+	wakes map[int64]map[chan struct{}]bool
 }
 
 // New builds a Downloader.
@@ -472,8 +477,9 @@ func (d *Downloader) releaser(ctx context.Context, c *tv.Candidate, attempt *Att
 
 // keepAlive renews the claim's lease while a download runs, and stops the download when its
 // episodes stop being wanted. Checking on each beat means a status change made anywhere,
-// another process included, reaches the download within a beat. The returned stop ends it and
-// reports why the download's context was cancelled, if it was.
+// another process included, reaches the download within a beat, and Recheck brings the beat
+// forward for a change made in this process. The returned stop ends it and reports why the
+// download's context was cancelled, if it was.
 //
 // Only a change counts. A download of an episode that wasn't wanted when it started (asked for
 // by hand, say, to replace a file already had) is left to finish.
@@ -484,6 +490,32 @@ func (d *Downloader) keepAlive(ctx context.Context, claim *store.Claim) (context
 		log.Debug("can't tell whether the download is wanted, so not watching", "candidate_id", candidateID, "error", err)
 	}
 	dctx, cancel := context.WithCancelCause(ctx)
+	wake, unregister := d.register(claim)
+	// beat renews the lease and, when watching, checks the download is still wanted. It
+	// reports whether the download has been stopped.
+	beat := func() bool {
+		err := d.opts.Store.Heartbeat(dctx, candidateID, d.opts.Owner)
+		if errors.Is(err, store.ErrLeaseLost) {
+			cancel(err)
+			return true
+		}
+		if err != nil {
+			// A missed beat or two is what StaleAfter allows for.
+			log.Debug("heartbeat failed", "candidate_id", candidateID, "error", err)
+			return false
+		}
+		if !watch {
+			return false
+		}
+		switch wanted, err := d.wanted(dctx, claim); {
+		case err != nil:
+			log.Debug("can't tell whether the download is still wanted", "candidate_id", candidateID, "error", err)
+		case !wanted:
+			cancel(ErrUnwanted)
+			return true
+		}
+		return false
+	}
 	var wg sync.WaitGroup
 	done := make(chan struct{})
 	wg.Go(func() {
@@ -495,25 +527,13 @@ func (d *Downloader) keepAlive(ctx context.Context, claim *store.Claim) (context
 				return
 			case <-dctx.Done():
 				return
-			case <-ticker.C:
-				err := d.opts.Store.Heartbeat(dctx, candidateID, d.opts.Owner)
-				if errors.Is(err, store.ErrLeaseLost) {
-					cancel(err)
+			case <-wake:
+				log.Trace("heartbeat brought forward", "candidate_id", candidateID)
+				if beat() {
 					return
 				}
-				if err != nil {
-					// A missed beat or two is what StaleAfter allows for.
-					log.Debug("heartbeat failed", "candidate_id", candidateID, "error", err)
-					continue
-				}
-				if !watch {
-					continue
-				}
-				switch wanted, err := d.wanted(dctx, claim); {
-				case err != nil:
-					log.Debug("can't tell whether the download is still wanted", "candidate_id", candidateID, "error", err)
-				case !wanted:
-					cancel(ErrUnwanted)
+			case <-ticker.C:
+				if beat() {
 					return
 				}
 			}
@@ -522,9 +542,59 @@ func (d *Downloader) keepAlive(ctx context.Context, claim *store.Claim) (context
 	return dctx, func() error {
 		close(done)
 		wg.Wait()
+		unregister()
 		cause := context.Cause(dctx)
 		cancel(nil)
 		return cause
+	}
+}
+
+// register makes a claim's downloads wakeable by Recheck, through the returned channel, until
+// unregister is called.
+func (d *Downloader) register(claim *store.Claim) (wake <-chan struct{}, unregister func()) {
+	// Buffered, so a Recheck arriving mid-beat isn't lost, and a burst of them is one beat.
+	ch := make(chan struct{}, 1)
+	ids := claim.Episodes
+	for _, c := range claim.Candidates {
+		ids = append(ids, c.EpisodeID)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.wakes == nil {
+		d.wakes = map[int64]map[chan struct{}]bool{}
+	}
+	for _, id := range ids {
+		if d.wakes[id] == nil {
+			d.wakes[id] = map[chan struct{}]bool{}
+		}
+		d.wakes[id][ch] = true
+	}
+	return ch, func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		for _, id := range ids {
+			delete(d.wakes[id], ch)
+			if len(d.wakes[id]) == 0 {
+				delete(d.wakes, id)
+			}
+		}
+	}
+}
+
+// Recheck makes this process's downloads of any of the episodes renew their lease and check
+// they're still wanted now, rather than at their next heartbeat. Call it after changing
+// something a running download should notice, such as an episode's status. Downloads in other
+// processes notice at their next heartbeat as usual.
+func (d *Downloader) Recheck(episodeIDs []int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, id := range episodeIDs {
+		for ch := range d.wakes[id] {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
 	}
 }
 

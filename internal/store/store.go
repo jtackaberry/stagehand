@@ -174,8 +174,10 @@ type Store interface {
 	AckConflicts(ctx context.Context, seriesID int64, acked bool) error
 
 	// RemoveSeries deletes a series and everything belonging to it. Files on disk are not
-	// the store's business.
-	RemoveSeries(ctx context.Context, seriesID int64) error
+	// the store's business, but it returns the temp paths its candidates recorded, since
+	// those partial downloads become strays that nothing will ever find to clean up. A
+	// download in progress loses its lease.
+	RemoveSeries(ctx context.Context, seriesID int64) (tempPaths []string, err error)
 
 	Series(ctx context.Context, seriesID int64) (*tv.Series, error)
 	SeriesByProviderID(ctx context.Context, provider, providerID string) (*tv.Series, error)

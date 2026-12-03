@@ -191,7 +191,7 @@ func testRefreshRefusals(t *testing.T, name string, new backendFunc) {
 		t.Errorf("status changed to %v despite the failure", e.Status)
 	}
 
-	if err := st.RemoveSeries(ctx, id); err != nil {
+	if _, err := st.RemoveSeries(ctx, id); err != nil {
 		t.Fatalf("RemoveSeries: %v", err)
 	}
 	if left, _ := st.ListEpisodes(ctx, store.EpisodeFilter{}); len(left) != 0 {

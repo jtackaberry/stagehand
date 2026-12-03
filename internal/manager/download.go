@@ -27,8 +27,7 @@ import (
 // or a caller downloading several episodes itself) passes the results to NotifyRetrieved.
 // Notifying here as well would announce every episode of a drain twice.
 func (m *Manager) Download(req download.Request) *task.Future[*download.Result] {
-	key := fmt.Sprintf("episode:%d", req.EpisodeID)
-	return task.Start(m.tasks, task.KindDownload, key, func(ctx context.Context, em task.Emitter) (*download.Result, error) {
+	return task.Start(m.tasks, task.KindDownload, downloadKey(req.EpisodeID), func(ctx context.Context, em task.Emitter) (*download.Result, error) {
 		d, err := m.Downloader(ctx)
 		if err != nil {
 			return nil, err
@@ -49,6 +48,10 @@ func (m *Manager) Download(req download.Request) *task.Future[*download.Result] 
 		return res, err
 	})
 }
+
+// downloadKey is the operation key of an episode's download, which is what makes asking for
+// an episode already downloading join that download.
+func downloadKey(episodeID int64) string { return fmt.Sprintf("episode:%d", episodeID) }
 
 // DownloadError is a failed download, carrying what its attempts came to.
 type DownloadError struct {

@@ -70,6 +70,7 @@ func TestContract(t *testing.T) {
 			t.Run("claim lease", func(t *testing.T) { testClaimLease(t, name, new) })
 			t.Run("claim keeps shared partial", func(t *testing.T) { testClaimKeepsSharedPartial(t, name, new) })
 			t.Run("stale multi-episode claim", func(t *testing.T) { testStaleMultiClaim(t, name, new) })
+			t.Run("remove series under a claim", func(t *testing.T) { testRemoveSeriesUnderClaim(t, name, new) })
 		})
 	}
 }

@@ -43,6 +43,8 @@ type env struct {
 	files   map[string][]byte
 	broken  map[string]bool
 	refused map[string]bool
+	// stall sends the first half of a file, then nothing until the request is abandoned.
+	stall map[string]bool
 	hits    map[string]int
 	// together, when set, holds each request until requests for this many different files
 	// have arrived, and fails them if that doesn't happen soon. It shows downloads running
@@ -61,7 +63,7 @@ type env struct {
 func newEnv(t *testing.T, episodes int, settings ...string) *env {
 	t.Helper()
 	e := &env{t: t, tvdir: t.TempDir(), files: map[string][]byte{}, broken: map[string]bool{},
-		refused: map[string]bool{}, hits: map[string]int{}}
+		refused: map[string]bool{}, stall: map[string]bool{}, hits: map[string]int{}}
 	ctx := context.Background()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/rss" {
@@ -91,7 +93,7 @@ func newEnv(t *testing.T, episodes int, settings ...string) *env {
 		}
 		e.mu.Lock()
 		body, ok := e.files[r.URL.Path]
-		broken, refused := e.broken[r.URL.Path], e.refused[r.URL.Path]
+		broken, refused, stall := e.broken[r.URL.Path], e.refused[r.URL.Path], e.stall[r.URL.Path]
 		e.hits[r.URL.Path]++
 		full := e.full
 		if e.together > 0 {
@@ -115,6 +117,11 @@ func newEnv(t *testing.T, episodes int, settings ...string) *env {
 			http.Error(w, "no", http.StatusUnauthorized)
 		case !ok:
 			http.NotFound(w, r)
+		case stall:
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			w.Write(body[:len(body)/2])
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
 		case broken:
 			// Promise a body and hang up before sending any, which no retry gets further with.
 			conn, rw, err := w.(http.Hijacker).Hijack()
@@ -727,5 +734,95 @@ func TestNotifierFailureDoesntStopTheQueue(t *testing.T) {
 	}
 	if e.status(e.eps[0]) != tv.StatusHave || e.status(e.eps[1]) != tv.StatusHave {
 		t.Errorf("statuses %v %v, want both had", e.status(e.eps[0]), e.status(e.eps[1]))
+	}
+}
+
+// Removing a series stops its download at once, without waiting for a heartbeat, and deletes
+// the partial. The episode it already had keeps its file.
+func TestRemoveSeriesMidDownload(t *testing.T) {
+	e := newEnv(t, 2)
+	ctx := context.Background()
+	hd := fixture(t, "hd-eng-fre.mkv")
+	e.offer("e2", hd, e.eps[1])
+	res, err := DownloadOutcome(e.m.Download(download.Request{EpisodeID: e.eps[1]}).Value(ctx))
+	if err != nil || !res.Retrieved() {
+		t.Fatalf("downloading the episode to keep: %+v, %v", res, err)
+	}
+	e.offer("e1", hd, e.eps[0])
+	e.mu.Lock()
+	e.stall["/e1"] = true
+	e.mu.Unlock()
+	f := e.m.Download(download.Request{EpisodeID: e.eps[0]})
+	dir := filepath.Join(e.tvdir, "Some_Show", "s1")
+	parts := func() []string { p, _ := filepath.Glob(filepath.Join(dir, ".stagehand-*.part")); return p }
+	for deadline := time.Now().Add(5 * time.Second); len(parts()) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the download never started")
+		}
+	}
+
+	started := time.Now()
+	if _, err := e.m.RemoveSeries(ctx, e.series()); err != nil {
+		t.Fatal(err)
+	}
+	// Well short of the 15 second heartbeat, which is what it would take otherwise.
+	if took := time.Since(started); took > 5*time.Second {
+		t.Errorf("removal took %v, waiting for the download to notice", took)
+	}
+	select {
+	case <-f.Finished():
+	default:
+		t.Error("the download is still running")
+	}
+	if p := parts(); len(p) != 0 {
+		t.Errorf("partials left behind: %q", p)
+	}
+	if _, err := os.Stat(res.Path); err != nil {
+		t.Errorf("the downloaded episode's file: %v", err)
+	}
+}
+
+// Subscription settings arrive as text and are validated before anything changes. Changes
+// that affect searching ask for a forced check, and unpausing for an ordinary one.
+func TestUpdateSubscription(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	id := e.series()
+	pending := func() scope {
+		e.m.loop.mu.Lock()
+		defer e.m.loop.mu.Unlock()
+		sc := e.m.loop.pending
+		e.m.loop.pending = scope{}
+		return sc
+	}
+
+	if _, err := e.m.UpdateSubscription(ctx, id, map[string]string{"paused": "yes", "quality": "nonsense"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a bad value = %v, want ErrInvalid", err)
+	}
+	if _, err := e.m.UpdateSubscription(ctx, id, map[string]string{"colour": "blue"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("an unknown setting = %v, want ErrInvalid", err)
+	}
+	if s, _ := e.st.Series(ctx, id); s.Paused {
+		t.Error("a refused update paused the series")
+	}
+
+	s, err := e.m.UpdateSubscription(ctx, id, map[string]string{" paused ": "yes"})
+	if err != nil || !s.Paused {
+		t.Fatalf("pausing: %+v, %v", s, err)
+	}
+	if sc := pending(); !sc.empty() {
+		t.Errorf("pausing asked for a check: %+v", sc)
+	}
+	if _, err := e.m.UpdateSubscription(ctx, id, map[string]string{"paused": "no"}); err != nil {
+		t.Fatal(err)
+	}
+	if sc := pending(); !sc.includes(id) || sc.forced(id) {
+		t.Errorf("unpausing asked for %+v, want an unforced check of series %d", sc, id)
+	}
+	if _, err := e.m.UpdateSubscription(ctx, id, map[string]string{"search_string": "Another Name"}); err != nil {
+		t.Fatal(err)
+	}
+	if sc := pending(); !sc.forced(id) {
+		t.Errorf("changing the search string asked for %+v, want a forced check of series %d", sc, id)
 	}
 }

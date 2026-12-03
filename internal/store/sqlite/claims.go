@@ -283,7 +283,10 @@ func heldClaim(ctx context.Context, tx *sql.Tx, candidateID int64, owner string)
 	err := tx.QueryRowContext(ctx, `SELECT disposition, temp_path, claim_owner FROM episode_candidates WHERE id = ?`,
 		candidateID).Scan(&disposition, &tempPath, &claimOwner)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("candidate %d: %w", candidateID, store.ErrNotFound)
+		// Gone, with its episode or series, while it was being downloaded. Nobody holds a
+		// claim that doesn't exist, and the download has to stop rather than treat this as a
+		// missed beat and carry on into a library that no longer records it.
+		return "", fmt.Errorf("candidate %d: %w: %w", candidateID, store.ErrLeaseLost, store.ErrNotFound)
 	}
 	if err != nil {
 		return "", fmt.Errorf("reading candidate %d: %w", candidateID, err)

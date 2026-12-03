@@ -300,12 +300,39 @@ func (s *Store) AckConflicts(ctx context.Context, seriesID int64, acked bool) er
 }
 
 // RemoveSeries deletes a series. Everything hanging off it goes by cascade.
-func (s *Store) RemoveSeries(ctx context.Context, seriesID int64) error {
-	res, err := s.writer.ExecContext(ctx, `DELETE FROM series WHERE id = ?`, seriesID)
+func (s *Store) RemoveSeries(ctx context.Context, seriesID int64) ([]string, error) {
+	var temps []string
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		// Read in the same transaction as the delete, so a claim made just before can't be
+		// missed, and none can be made after.
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT c.temp_path FROM episode_candidates c
+			JOIN episodes e ON e.id = c.episode_id
+			WHERE e.series_id = ? AND c.temp_path IS NOT NULL ORDER BY c.temp_path`, seriesID)
+		if err != nil {
+			return fmt.Errorf("reading series %d's partial downloads: %w", seriesID, err)
+		}
+		for rows.Next() {
+			var p string
+			if err := rows.Scan(&p); err != nil {
+				rows.Close()
+				return fmt.Errorf("reading series %d's partial downloads: %w", seriesID, err)
+			}
+			temps = append(temps, p)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("reading series %d's partial downloads: %w", seriesID, err)
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM series WHERE id = ?`, seriesID)
+		if err != nil {
+			return fmt.Errorf("removing series %d: %w", seriesID, err)
+		}
+		return requireRow(res, "series", seriesID)
+	})
 	if err != nil {
-		return fmt.Errorf("removing series %d: %w", seriesID, err)
+		return nil, err
 	}
-	return requireRow(res, "series", seriesID)
+	return temps, nil
 }
 
 // Series returns one series.

@@ -11,8 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.urandom.ca/stagehand/internal/app"
 	"go.urandom.ca/stagehand/internal/config"
-	"go.urandom.ca/stagehand/internal/config/loader"
 	"go.urandom.ca/stagehand/internal/library"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/provider"
@@ -172,7 +172,7 @@ func runSeriesAdd(cmd *cobra.Command, args []string) error {
 
 	ctx, stop := interruptible()
 	defer stop()
-	stagehand, lib, registry, err := openLibrary(ctx)
+	stagehand, _, registry, err := openLibrary(ctx)
 	if err != nil {
 		return err
 	}
@@ -189,7 +189,7 @@ func runSeriesAdd(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	f := lib.Add(library.AddRequest{
+	f, err := stagehand.AddSeries(ctx, library.AddRequest{
 		Provider: name,
 		ID:       id,
 		Subscription: tv.Subscription{
@@ -199,6 +199,9 @@ func runSeriesAdd(cmd *cobra.Command, args []string) error {
 		},
 		Catalogue: catalogue,
 	})
+	if err != nil {
+		return managerError(err)
+	}
 	if err := watch(ctx, cmd, f.Handle); err != nil {
 		if errors.Is(err, library.ErrAlreadySubscribed) {
 			return exitWith(exitFailure, err)
@@ -371,7 +374,7 @@ func runSeriesSet(cmd *cobra.Command, args []string) error {
 	}
 
 	ctx := context.Background()
-	stagehand, err := openStore(ctx)
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
@@ -381,59 +384,21 @@ func runSeriesSet(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	sub := s.Subscription
+	changes := map[string]string{}
 	for _, kv := range args[1:] {
 		key, value, ok := strings.Cut(kv, "=")
 		if !ok {
 			return usageErrorf("%q is not key=value", kv)
 		}
-		if err := setSubscriptionField(&sub, strings.TrimSpace(key), strings.TrimSpace(value)); err != nil {
-			return usageErrorf("%v", err)
-		}
+		changes[key] = value
 	}
-	if err := stagehand.Store.UpdateSubscription(ctx, s.ID, sub); err != nil {
-		return err
-	}
-	if s, err = stagehand.Store.Series(ctx, s.ID); err != nil {
-		return err
+	if s, err = stagehand.UpdateSubscription(ctx, s.ID, changes); err != nil {
+		return managerError(err)
 	}
 	if rootFlags.json {
 		return printJSON(s)
 	}
 	printSeries(cmd, s, stagehand.Settings.Config(ctx).Misc)
-	return nil
-}
-
-func setSubscriptionField(sub *tv.Subscription, key, value string) error {
-	var err error
-	switch key {
-	case "ordering":
-		sub.Ordering = value
-	case "quality":
-		sub.Quality, err = tv.ParseQuality(value)
-	case "path":
-		if value == "" {
-			return errors.New("path can't be empty")
-		}
-		sub.Path = value
-	case "identifier":
-		sub.Identifier, err = tv.ParseIdentifier(value)
-	case "search_string":
-		sub.SearchString = value
-	case "audio":
-		sub.Audio, err = tv.ParseAudio(value)
-	case "flat":
-		sub.Flat, err = loader.ParseBool(value)
-	case "paused":
-		sub.Paused, err = loader.ParseBool(value)
-	case "warn_conflicts":
-		sub.WarnConflicts, err = loader.ParseBool(value)
-	default:
-		return fmt.Errorf("%q is not a subscription setting", key)
-	}
-	if err != nil {
-		return fmt.Errorf("%s: %w", key, err)
-	}
 	return nil
 }
 
@@ -510,7 +475,7 @@ func runSeriesSwitch(cmd *cobra.Command, arg, to string) error {
 
 func runSeriesRm(cmd *cobra.Command, args []string) error {
 	ctx := context.Background()
-	stagehand, err := openStore(ctx)
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
@@ -520,7 +485,7 @@ func runSeriesRm(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := stagehand.Store.RemoveSeries(ctx, s.ID); err != nil {
+	if _, err := stagehand.RemoveSeries(ctx, s.ID); err != nil {
 		return err
 	}
 	if rootFlags.json {

@@ -80,10 +80,10 @@ func openLibrary(ctx context.Context) (*session, *library.Library, *provider.Reg
 	return s, lib, registry, nil
 }
 
-// managerError maps the manager's errors onto exit codes: a configuration problem is the
-// user's to fix, like a malformed invocation.
+// managerError maps the manager's errors onto exit codes: a configuration problem or an invalid
+// request is the user's to fix, like a malformed invocation.
 func managerError(err error) error {
-	if errors.Is(err, manager.ErrConfig) {
+	if errors.Is(err, manager.ErrConfig) || errors.Is(err, manager.ErrInvalid) {
 		return exitWith(exitUsage, err)
 	}
 	return storeError(err)

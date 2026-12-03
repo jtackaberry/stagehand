@@ -203,9 +203,9 @@ func (m *Manager) Promote(ctx context.Context) (int, error) {
 }
 
 // SetEpisodeStatus changes episodes' status and acts on it: episodes that became searchable
-// (forced, or needed and aired) are checked for soon, while Run is running. An episode that
-// stopped being wanted needs nothing here: its download, in this process or another, notices at
-// its next heartbeat and stops, keeping the partial in case it's wanted again.
+// (forced, or needed and aired) are checked for soon, while Run is running. A download of an
+// episode that stopped being wanted stops, keeping the partial in case it's wanted again: at
+// once in this process, and at its next heartbeat in another.
 func (m *Manager) SetEpisodeStatus(ctx context.Context, ids []int64, status tv.Status) error {
 	st, err := m.store()
 	if err != nil {
@@ -215,6 +215,9 @@ func (m *Manager) SetEpisodeStatus(ctx context.Context, ids []int64, status tv.S
 		return err
 	}
 	if !status.Wanted() {
+		if d := m.existingDownloader(); d != nil {
+			d.Recheck(ids)
+		}
 		return nil
 	}
 	// The status is set by now, so a failure from here on only costs the prompt check, and the
