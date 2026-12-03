@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -43,6 +44,8 @@ type Store interface {
 	SeriesByProviderID(ctx context.Context, provider, providerID string) (*tv.Series, error)
 	ListSeries(ctx context.Context) ([]*tv.Series, error)
 	PromoteEpisodes(ctx context.Context, episodeIDs []int64) (int, error)
+	SeriesImageURLs(ctx context.Context, seriesID int64) (map[store.ImageKind]string, error)
+	SetSeriesImage(ctx context.Context, seriesID int64, img store.SeriesImage) error
 	ProviderState(ctx context.Context, provider string) (store.ProviderState, error)
 	RecordSyncAttempt(ctx context.Context, provider string, at time.Time) error
 	RecordSyncSuccess(ctx context.Context, provider string, watermark, at time.Time) error
@@ -60,6 +63,11 @@ type Providers interface {
 type Options struct {
 	// Separator replaces spaces in a series directory name derived from its title.
 	Separator string
+	// Images fetches series artwork to cache. Nil caches none.
+	Images *http.Client
+	// Language is the language a banner's text is preferred in, after which the series' own
+	// language is.
+	Language string
 	// Now is the clock, for deciding what has already aired and for stamping syncs. Nil means
 	// time.Now. Providers judge sync watermarks by the wall clock, so anything but time.Now is
 	// only for tests.
@@ -194,6 +202,8 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 	}
 	log.Info("subscribed", "series", id, "name", fetched.Name, "path", sub.Path, "episodes", len(fetched.Episodes),
 		"wanted", counts[tv.StatusNeed], "ignored", counts[tv.StatusIgnore])
+	em.Progress(0, 0, "fetching artwork")
+	l.updateImages(ctx, id)
 	em.Log(fmt.Sprintf("added series %d: %s (%d episodes)", id, fetched.Name, len(fetched.Episodes)))
 	return id, nil
 }
@@ -492,6 +502,7 @@ func (l *Library) refreshOnce(ctx context.Context, seriesID int64) ([]string, er
 		return nil, fmt.Errorf("storing %s: %w", s.Name, err)
 	}
 	reportPlan(s, plan)
+	l.updateImages(ctx, seriesID)
 	if refresh.Verdict != nil {
 		log.Debug("providers compared", "series", s.ID, "name", s.Name, "providers", len(refresh.Sources),
 			"matches", len(res.Matches), "conflicts", len(res.Conflicts), "real", res.RealConflicts,
@@ -666,7 +677,7 @@ func buildRefresh(preferred string, sources []source) (tv.SeriesRefresh, reconci
 			ID:       s.ID,
 			Info: tv.SeriesInfo{
 				Name: s.Name, Overview: s.Overview, Status: s.Status, Started: s.Started, Runtime: s.Runtime,
-				Airtime: s.Airtime, IMDBID: s.Refs[tv.RefKindIMDB], Genres: s.Genres, Poster: s.Poster, Banner: s.Banner,
+				Airtime: s.Airtime, IMDBID: s.Refs[tv.RefKindIMDB], Genres: s.Genres, Poster: s.Poster,
 				OriginalLanguage: s.OriginalLanguage,
 			},
 			Refs: s.Refs,

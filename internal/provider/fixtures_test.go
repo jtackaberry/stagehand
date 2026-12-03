@@ -81,6 +81,7 @@ func TestTheTVDBAgainstCapturedResponses(t *testing.T) {
 		"/series/121361/extended":         "thetvdb/series_extended.json",
 		"/series/121361/episodes/default": "thetvdb/episodes.json",
 		"/updates":                        "thetvdb/updates.json",
+		"/series/424536/artworks":         "thetvdb/artworks_banners.json",
 	})
 	// The login response is synthesised rather than captured: a real one contains a working
 	// credential, which has no business in a repository.
@@ -225,6 +226,24 @@ func TestTheTVDBAgainstCapturedResponses(t *testing.T) {
 			t.Errorf("watermark = %d, want the newest record timestamp %d", watermark.Unix(), newest)
 		}
 	})
+
+	t.Run("banners", func(t *testing.T) {
+		banners, err := client.Banners(ctx, "424536")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(banners) != 3 {
+			t.Fatalf("%d banners, want the 3 captured", len(banners))
+		}
+		// The best-rated one is the Japanese one, which a choice by language has to see.
+		if b := banners[0]; b.Language != "jpn" || b.Score != 100000 || b.Width != 758 || b.Height != 140 ||
+			!strings.HasSuffix(b.URL, ".jpg") {
+			t.Errorf("first banner %+v, want jpn, scored, 758x140", b)
+		}
+		if banners[1].Language != "eng" {
+			t.Errorf("second banner's language %q, want eng", banners[1].Language)
+		}
+	})
 }
 
 func TestTVmazeAgainstCapturedResponses(t *testing.T) {
@@ -235,6 +254,7 @@ func TestTVmazeAgainstCapturedResponses(t *testing.T) {
 		"/shows/73/alternatelists": "tvmaze/alternatelists.json",
 		"/updates/shows":           "tvmaze/updates.json",
 		"/lookup/shows":            "tvmaze/lookup.json",
+		"/shows/82/images":         "tvmaze/images.json",
 	})
 	client := NewTVmaze(TVmazeOptions{})
 	client.baseURL = server.URL
@@ -348,6 +368,19 @@ func TestTVmazeAgainstCapturedResponses(t *testing.T) {
 		// past the edge cache lifetime rather than anything from the response.
 		if !watermark.After(since) || watermark.After(time.Now().Add(-time.Hour)) {
 			t.Errorf("watermark %v should be after %v and rolled back from now", watermark, since)
+		}
+	})
+
+	t.Run("banners", func(t *testing.T) {
+		banners, err := client.Banners(ctx, "82")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The poster and the background are left out, and the banner comes in the 758x140
+		// form rather than as uploaded.
+		if len(banners) != 1 || banners[0].Width != 758 || banners[0].Height != 140 ||
+			!strings.Contains(banners[0].URL, "medium_leaderboard") {
+			t.Errorf("banners %+v, want the one, at 758x140", banners)
 		}
 	})
 }

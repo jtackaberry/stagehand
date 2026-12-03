@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -82,8 +83,9 @@ var (
 	seriesRmCmd = &cobra.Command{
 		Use:   "rm <series>",
 		Short: "Unsubscribe from a series",
-		Long: "Deletes the subscription and everything stored about its episodes. Files on disk " +
-			"are never touched.",
+		Long: "Deletes the subscription and everything stored about its episodes. Downloaded " +
+			"episodes are never touched, but partial downloads are deleted, since nothing could " +
+			"resume them.",
 		Args: cobra.ExactArgs(1),
 		RunE: runSeriesRm,
 	}
@@ -118,10 +120,20 @@ var (
 		RunE: runSeriesAck,
 	}
 
+	seriesImageCmd = &cobra.Command{
+		Use:   "image <series> poster|banner",
+		Short: "Write out a series' cached poster or banner",
+		Long: "Writes the image to the file named by -o, or to stdout. Images are cached when a " +
+			"series is added or refreshed.",
+		Args: cobra.ExactArgs(2),
+		RunE: runSeriesImage,
+	}
+
 	seriesFlags struct {
 		quality, path, identifier, searchString, audio, catalogue string
 		provider                                                  string
 		flat, paused, episodes, all, yes, undo                    bool
+		output                                                    string
 	}
 )
 
@@ -144,8 +156,10 @@ func init() {
 
 	seriesAckCmd.Flags().BoolVar(&seriesFlags.undo, "undo", false, `withdraw the acknowledgement`)
 
+	seriesImageCmd.Flags().StringVarP(&seriesFlags.output, "output", "o", "", `file to write the image to`)
+
 	seriesCmd.AddCommand(seriesAddCmd, seriesListCmd, seriesShowCmd, seriesSetCmd, seriesRmCmd, seriesRefreshCmd,
-		seriesSyncCmd, seriesAckCmd)
+		seriesSyncCmd, seriesAckCmd, seriesImageCmd)
 	rootCmd.AddCommand(seriesCmd)
 }
 
@@ -295,6 +309,13 @@ func runSeriesShow(cmd *cobra.Command, args []string) error {
 		}{s, nonNil(eps)})
 	}
 	printSeries(cmd, s, stagehand.Settings.Config(ctx).Misc)
+	images, err := stagehand.Store.SeriesImageURLs(ctx, s.ID)
+	if err != nil {
+		return err
+	}
+	for _, kind := range []store.ImageKind{store.ImagePoster, store.ImageBanner} {
+		fmt.Fprintf(stdout(cmd), "%-16s %s\n", kind, orDash(images[kind]))
+	}
 	if seriesFlags.episodes {
 		fmt.Fprintln(stdout(cmd))
 		return printEpisodes(cmd, eps, nil)
@@ -674,4 +695,38 @@ func matchSeries(results []provider.SeriesSummary, query string) (exact, candida
 		candidates = results
 	}
 	return exact, candidates, year
+}
+
+func runSeriesImage(cmd *cobra.Command, args []string) error {
+	kind := store.ImageKind(args[1])
+	if kind != store.ImagePoster && kind != store.ImageBanner {
+		return usageErrorf("%q is not an image kind (want poster or banner)", args[1])
+	}
+	ctx := context.Background()
+	stagehand, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer stagehand.Close()
+
+	s, err := resolveSeries(ctx, stagehand.Store, args[0])
+	if err != nil {
+		return err
+	}
+	img, err := stagehand.Store.SeriesImage(ctx, s.ID, kind)
+	if errors.Is(err, store.ErrNotFound) {
+		return exitWith(exitNotFound, fmt.Errorf("series %d (%s) has no %s cached", s.ID, s.Name, kind))
+	}
+	if err != nil {
+		return err
+	}
+	if seriesFlags.output == "" {
+		_, err = stdout(cmd).Write(img.Data)
+		return err
+	}
+	if err := os.WriteFile(seriesFlags.output, img.Data, 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "wrote %d bytes from %s\n", len(img.Data), img.URL)
+	return nil
 }

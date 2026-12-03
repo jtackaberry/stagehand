@@ -554,3 +554,37 @@ func tvmazeLanguage(name string) string {
 	}
 	return tv.NormalizeLanguage(code)
 }
+
+// tvmazeImages is a show's images response.
+type tvmazeImages []struct {
+	Type        string `json:"type"`
+	Resolutions map[string]struct {
+		URL    string `json:"url"`
+		Width  int    `json:"width"`
+		Height int    `json:"height"`
+	} `json:"resolutions"`
+}
+
+// Banners implements BannerLister. TVmaze's banners are uploaded in whatever shape their
+// uploader had, but it also offers each at 758x140, the shape of a banner anywhere else, and
+// that's the one taken when it's there. Its images carry no language or rating.
+func (t *TVmaze) Banners(ctx context.Context, id string) ([]Artwork, error) {
+	var images tvmazeImages
+	if err := t.get(ctx, "/shows/"+url.PathEscape(id)+"/images", &images); err != nil {
+		return nil, err
+	}
+	var out []Artwork
+	for _, img := range images {
+		if img.Type != "banner" {
+			continue
+		}
+		r, ok := img.Resolutions["medium"]
+		if !ok || r.URL == "" {
+			r = img.Resolutions["original"]
+		}
+		if r.URL != "" {
+			out = append(out, Artwork{URL: r.URL, Width: r.Width, Height: r.Height})
+		}
+	}
+	return out, nil
+}

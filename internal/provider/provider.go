@@ -60,6 +60,27 @@ type Resolver interface {
 	Resolve(ctx context.Context, kind tv.RefKind, value string) (string, error)
 }
 
+// BannerLister is implemented by providers that offer banners for a series: wide images, about
+// 758x140, for showing series as a list. A series record carries only its poster, so these
+// cost a request of their own.
+type BannerLister interface {
+	// Banners lists the series' banners, in no particular order. None is not an error.
+	Banners(ctx context.Context, id string) ([]Artwork, error)
+}
+
+// Artwork is one image a provider offers for a series.
+type Artwork struct {
+	URL    string `json:"url"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+	// Language is the ISO 639-2/T code of the language of any text in the image, empty when
+	// the provider doesn't say.
+	Language string `json:"language,omitempty"`
+	// Score is the provider's rating of the image, higher being better, and zero when it
+	// doesn't rate them.
+	Score int64 `json:"score,omitempty"`
+}
+
 // Ordering is an episode numbering scheme.
 type Ordering struct {
 	Slug        string `json:"slug"`
@@ -94,7 +115,6 @@ type Series struct {
 	// when the provider doesn't say.
 	OriginalLanguage string `json:"original_language,omitempty"`
 	Poster           string `json:"poster,omitempty"`
-	Banner           string `json:"banner,omitempty"`
 
 	// Refs holds the cross-references this provider published. Worth storing: they make
 	// working out that two providers mean the same series a lookup rather than a guess.

@@ -1,0 +1,35 @@
+{
+  "status": "success",
+  "data": {
+    "id": 424536,
+    "artworks": [
+      {
+        "id": 63954018,
+        "image": "https://artworks.thetvdb.com/banners/v4/series/424536/banners/663e9840b8b26.jpg",
+        "language": "jpn",
+        "type": 1,
+        "score": 100000,
+        "width": 758,
+        "height": 140
+      },
+      {
+        "id": 63675780,
+        "image": "https://artworks.thetvdb.com/banners/v4/series/424536/banners/651dd688bd4d5.jpg",
+        "language": "eng",
+        "type": 1,
+        "score": 0,
+        "width": 758,
+        "height": 140
+      },
+      {
+        "id": 64314272,
+        "image": "https://artworks.thetvdb.com/banners/v4/series/424536/banners/67fd80c437b1e.jpg",
+        "language": "ita",
+        "type": 1,
+        "score": 0,
+        "width": 758,
+        "height": 140
+      }
+    ]
+  }
+}

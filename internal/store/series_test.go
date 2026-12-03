@@ -342,3 +342,38 @@ func testSeriesAudio(t *testing.T, name string, new backendFunc) {
 		t.Fatalf("after clearing: audio %v, original %q, %v", s.Audio, s.OriginalLanguage, err)
 	}
 }
+
+// A series' images are one of each kind, replaced in place, and go with the series.
+func testSeriesImages(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+	id, err := st.AddSeries(ctx, subscription(), refresh("Some Show"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SeriesImage(ctx, id, store.ImageBanner); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("SeriesImage before any = %v, want ErrNotFound", err)
+	}
+	for _, img := range []store.SeriesImage{
+		{Kind: store.ImagePoster, URL: "https://example.com/p1.jpg", Data: []byte("p1")},
+		{Kind: store.ImagePoster, URL: "https://example.com/p2.jpg", Data: []byte("p2")},
+		{Kind: store.ImageBanner, URL: "https://example.com/b.jpg", Data: []byte("b")},
+	} {
+		if err := st.SetSeriesImage(ctx, id, img); err != nil {
+			t.Fatal(err)
+		}
+	}
+	urls, err := st.SeriesImageURLs(ctx, id)
+	if err != nil || len(urls) != 2 || urls[store.ImagePoster] != "https://example.com/p2.jpg" {
+		t.Errorf("SeriesImageURLs = %v, %v, want the replaced poster and the banner", urls, err)
+	}
+	if img, err := st.SeriesImage(ctx, id, store.ImagePoster); err != nil || string(img.Data) != "p2" || img.FetchedAt.IsZero() {
+		t.Errorf("SeriesImage = %+v, %v, want the replacement", img, err)
+	}
+	if _, err := st.RemoveSeries(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if urls, _ := st.SeriesImageURLs(ctx, id); len(urls) != 0 {
+		t.Errorf("images outlived their series: %v", urls)
+	}
+}

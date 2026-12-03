@@ -165,9 +165,16 @@ func (m *Manager) Library(ctx context.Context) (*library.Library, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The separator is captured here, so in a long-running process changing it takes a
-	// restart. Series directories are derived only when subscribing, so that's rarely felt.
-	m.library = library.New(st, providers, m.tasks, library.Options{Separator: m.config(ctx).Naming.Separator})
+	// The separator and language are captured here, so in a long-running process changing
+	// them takes a restart. Series directories are derived only when subscribing, and banners
+	// chosen only while a series has none, so that's rarely felt.
+	cfg := m.config(ctx)
+	images, err := m.client(cfg, purposeProviders)
+	if err != nil {
+		return nil, err
+	}
+	m.library = library.New(st, providers, m.tasks, library.Options{Separator: cfg.Naming.Separator,
+		Images: images, Language: cfg.Misc.Language})
 	return m.library, nil
 }
 

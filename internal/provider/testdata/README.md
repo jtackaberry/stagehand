@@ -11,16 +11,19 @@ exist so the client code can be tested against real-world data.
 | `thetvdb/series_extended.json` | `GET /series/121361/extended?short=true` |
 | `thetvdb/episodes.json` | `GET /series/121361/episodes/default?page=0` |
 | `thetvdb/updates.json` | `GET /updates?since=<recent>&type=series` |
+| `thetvdb/artworks_banners.json` | `GET /series/424536/artworks?type=1` |
 | `tvmaze/search.json` | `GET /search/shows?q=game%20of%20thrones` |
 | `tvmaze/show.json` | `GET /shows/82?embed=episodes` |
 | `tvmaze/alternatelists.json` | `GET /shows/73/alternatelists` |
 | `tvmaze/alternatelists_none.json` | `GET /shows/82/alternatelists`, a series with none |
 | `tvmaze/updates.json` | `GET /updates/shows?since=day` |
 | `tvmaze/lookup.json` | `GET /lookup/shows?thetvdb=121361` |
+| `tvmaze/images.json` | `GET /shows/82/images`, one image of each type |
 
 All were captured on 2026-09-07, except the `originalCountry`, `country` and `originalNetwork`
 fields of `thetvdb/series_extended.json`, which were added from a capture of the same request on
-2026-11-29 when the client started reading them.
+2026-11-29 when the client started reading them, and the two image responses, captured on 2026-12-02. The
+TheTVDB one keeps only the fields the client reads.
 
 There is no login fixture, since a real login response contains a working credential, so
 tests set a token directly instead.

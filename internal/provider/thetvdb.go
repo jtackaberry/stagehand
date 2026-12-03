@@ -423,9 +423,8 @@ func (t *TheTVDB) Series(ctx context.Context, id, ordering string) (*Series, err
 		Runtime:  record.AverageRuntime,
 		Airtime:  normalizeAirtime(record.AirsTime),
 		Status:   seriesStatus(record.Status.Name),
-		Poster:   record.Image,
-		// TheTVDB publishes one image for a series, used for both purposes.
-		Banner:           record.Image,
+		// The series record's one image is its poster. Banners are artwork, from Banners.
+		Poster:           record.Image,
 		Refs:             map[tv.RefKind]string{},
 		OriginalLanguage: theTVDBOriginalLanguage(record.OriginalLanguage),
 	}
@@ -690,4 +689,44 @@ func refKind(sourceName string) (tv.RefKind, bool) {
 	default:
 		return "", false
 	}
+}
+
+// theTVDBBannerType is TheTVDB's artwork type for a series banner, 758x140, from its
+// /artwork/types list.
+const theTVDBBannerType = 1
+
+// tvdbArtworks is the part of an artworks response this client reads.
+type tvdbArtworks struct {
+	Artworks []struct {
+		Image    string `json:"image"`
+		Language string `json:"language"`
+		Type     int    `json:"type"`
+		Score    int64  `json:"score"`
+		Width    int    `json:"width"`
+		Height   int    `json:"height"`
+	} `json:"artworks"`
+}
+
+// Banners implements BannerLister. Every language is asked for, since choosing between them is
+// the caller's business, and TheTVDB scores its artwork, which helps it choose.
+func (t *TheTVDB) Banners(ctx context.Context, id string) ([]Artwork, error) {
+	var data tvdbArtworks
+	path := "/series/" + url.PathEscape(id) + "/artworks?type=" + strconv.Itoa(theTVDBBannerType)
+	if _, err := t.get(ctx, path, &data); err != nil {
+		return nil, err
+	}
+	var out []Artwork
+	for _, a := range data.Artworks {
+		// Asked for by type, but the filter is the server's, and a poster mistaken for a
+		// banner would look absurd.
+		if a.Type != theTVDBBannerType || a.Image == "" {
+			continue
+		}
+		art := Artwork{URL: a.Image, Width: a.Width, Height: a.Height, Score: a.Score}
+		if lang := tv.NormalizeLanguage(a.Language); lang != tv.Undetermined {
+			art.Language = lang
+		}
+		out = append(out, art)
+	}
+	return out, nil
 }

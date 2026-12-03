@@ -186,6 +186,14 @@ type Store interface {
 	Episode(ctx context.Context, episodeID int64) (*tv.Episode, error)
 	ListEpisodes(ctx context.Context, f EpisodeFilter) ([]*tv.Episode, error)
 
+	// SeriesImageURLs returns, by kind, where each of a series' cached images came from,
+	// without the images themselves.
+	SeriesImageURLs(ctx context.Context, seriesID int64) (map[ImageKind]string, error)
+	// SeriesImage returns one of a series' cached images, or ErrNotFound.
+	SeriesImage(ctx context.Context, seriesID int64, kind ImageKind) (*SeriesImage, error)
+	// SetSeriesImage caches an image of a series, replacing any of the same kind.
+	SetSeriesImage(ctx context.Context, seriesID int64, img SeriesImage) error
+
 	// EpisodeClaims returns, by episode id, what each provider claimed about the series'
 	// conflicted episodes.
 	EpisodeClaims(ctx context.Context, seriesID int64) (map[int64][]tv.ProviderEpisode, error)
@@ -400,6 +408,26 @@ type EpisodeFilter struct {
 	// Conflicted keeps only episodes reconciliation flagged.
 	Conflicted bool
 	Orphaned   *bool
+}
+
+// ImageKind is the sort of image a series has.
+type ImageKind string
+
+const (
+	// ImagePoster is a series' poster, portrait, around 680x1000.
+	ImagePoster ImageKind = "poster"
+	// ImageBanner is a series' banner, landscape, around 758x140.
+	ImageBanner ImageKind = "banner"
+)
+
+// SeriesImage is a cached image of a series: the bytes, kept so the web UI serves them itself
+// rather than sending every browser to a provider, and the URL they came from, which says
+// whether they're out of date.
+type SeriesImage struct {
+	Kind      ImageKind
+	URL       string
+	Data      []byte
+	FetchedAt time.Time
 }
 
 // CacheEntry is a cached copy of what a provider said about a series. Data is opaque to the
