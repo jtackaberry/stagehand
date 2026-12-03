@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -810,7 +811,9 @@ func TestDisagreeingReferences(t *testing.T) {
 	b.series["x"].Refs = map[tv.RefKind]string{tv.RefKindIMDB: "tt2"}
 	lib := New(st, fakeProviders{a, b}, task.NewRegistry(ctx), Options{Separator: "_"})
 
-	var buf bytes.Buffer
+	// Locked, since operations log from their own goroutines, and an operation's last line
+	// ("operation done") is written after its waiters have been released.
+	var buf lockedBuffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
@@ -1024,4 +1027,28 @@ func TestAddDefaultsIdentifierFromGenres(t *testing.T) {
 			t.Errorf("series %s asked %q: identifier %q, want %q", tc.id, tc.ask, s.Identifier, tc.want)
 		}
 	}
+}
+
+// lockedBuffer is a bytes.Buffer safe to write from several goroutines while it's read.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *lockedBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
 }
