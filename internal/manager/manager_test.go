@@ -45,7 +45,7 @@ type env struct {
 	refused map[string]bool
 	// stall sends the first half of a file, then nothing until the request is abandoned.
 	stall map[string]bool
-	hits    map[string]int
+	hits  map[string]int
 	// together, when set, holds each request until requests for this many different files
 	// have arrived, and fails them if that doesn't happen soon. It shows downloads running
 	// side by side. Files, not requests, since a retry of a failed request mustn't count.
