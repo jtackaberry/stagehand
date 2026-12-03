@@ -5,13 +5,10 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"go.urandom.ca/stagehand/internal/config"
-	"go.urandom.ca/stagehand/internal/download"
 	"go.urandom.ca/stagehand/internal/log"
-	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/task"
 )
 
@@ -20,24 +17,21 @@ import (
 // stale when the configuration changes.
 const tick = time.Minute
 
-// loop is the long-running part of a manager: the pending check request, and the wakes for the
-// loop and the queue processor. Both wakes are buffered channels of one, so a wake that
-// arrives while one is pending is absorbed by it, since the pending one sees the same state.
+// loop is the scheduling part of a manager: the pending check request and the loop's wake. The
+// wake is a buffered channel of one, so a wake that arrives while one is pending is absorbed by
+// it, since the pending one sees the same state.
 type loop struct {
 	mu        sync.Mutex
 	pending   scope
 	syncAsked bool
 	wake      chan struct{}
-	drain     chan struct{}
-	// draining is set while the queue processor is draining.
-	draining atomic.Bool
 	// started, when set, hears about each cycle the loop starts. It's for tests, which can
 	// then watch the schedule without anything a cycle does touching the network.
 	started func(cycleOptions)
 }
 
 func newLoop() *loop {
-	return &loop{wake: make(chan struct{}, 1), drain: make(chan struct{}, 1)}
+	return &loop{wake: make(chan struct{}, 1)}
 }
 
 func poke(ch chan struct{}) {
@@ -72,15 +66,18 @@ func (m *Manager) Sync() {
 // starts belong to the manager, and only its context stops them. Run is for calling once per
 // manager, since a second would share its pending requests and race it to start cycles.
 func (m *Manager) Run(ctx context.Context) error {
+	// The queue processor starts at once, resuming downloads interrupted last time rather than
+	// waiting for the startup check. That and the check finishing can each try a failing
+	// candidate, which spends two attempts that first time rather than one: the price of
+	// resuming at once instead of after the search.
 	var wg sync.WaitGroup
-	wg.Go(func() { m.processQueue(ctx) })
+	wg.Go(func() {
+		if _, err := m.serve(ctx, serveOptions{}); err != nil && ctx.Err() == nil {
+			log.Warn("the download queue stopped", "error", err)
+		}
+	})
 	defer wg.Wait()
 
-	// The startup check, and the drain that resumes downloads interrupted last time, rather
-	// than waiting for the first scheduled hour. That drain and the one after the startup
-	// check can each try a failing candidate, which spends two attempts that first time
-	// rather than one: the price of resuming at once instead of after the search.
-	poke(m.loop.drain)
 	m.Check(CheckRequest{})
 
 	ticker := time.NewTicker(tick)
@@ -118,22 +115,16 @@ func (m *Manager) Run(ctx context.Context) error {
 			logNext(next)
 		}
 
-		// A download whose process died holds its claim until the lease lapses, a minute on,
-		// which is after the startup drain when the process restarts quickly. Resuming it then
-		// means not waiting for the next check, hours away.
-		if !m.loop.draining.Load() && m.resumable(ctx, cfg) {
-			poke(m.loop.drain)
-		}
-
 		if running != nil {
 			select {
 			case <-running.Finished():
 				if _, err := running.Value(ctx); err != nil && ctx.Err() == nil {
 					log.Warn("check failed", "error", err)
 				}
-				// What the check found is the queue processor's to download.
+				// What the check found is the queue processor's to download, and episodes it
+				// held back after failing get another go, now there may be more to try.
 				if checked {
-					poke(m.loop.drain)
+					m.queue.release()
 				}
 				running = nil
 			default:
@@ -189,50 +180,6 @@ func (m *Manager) RunOnce(ctx context.Context, force bool) (CycleResult, error) 
 		err = ctx.Err()
 	}
 	return res, err
-}
-
-// processQueue drains the queue whenever it's woken: at startup, which resumes downloads
-// interrupted last time, and after each check. It isn't woken on a timer. A failed candidate
-// stays selectable until it's out of attempts, so draining every few minutes through a network
-// outage would spend every attempt in no time, where once per check spends one.
-func (m *Manager) processQueue(ctx context.Context) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-m.loop.drain:
-		}
-		m.loop.draining.Store(true)
-		results, err := m.Drain(ctx, DrainOptions{})
-		m.loop.draining.Store(false)
-		if err != nil && ctx.Err() == nil {
-			log.Info("the download queue stopped early", "error", err)
-		}
-		retrieved := 0
-		for _, r := range results {
-			if r.Retrieved() {
-				retrieved++
-			}
-		}
-		if retrieved > 0 {
-			log.Info("downloads finished", "retrieved", retrieved)
-		}
-	}
-}
-
-// resumable reports whether the queue holds a download some process abandoned, which a drain
-// would resume.
-func (m *Manager) resumable(ctx context.Context, cfg config.Root) bool {
-	st, err := m.store()
-	if err != nil {
-		return false
-	}
-	items, err := st.Queue(ctx, cfg.Retrievers.MaxAttempts, time.Now().Add(-download.StaleAfter))
-	if err != nil {
-		log.Debug("can't read the queue", "error", err)
-		return false
-	}
-	return slices.ContainsFunc(items, func(it store.QueueItem) bool { return it.Resume })
 }
 
 // syncIsDue reports whether any enabled provider is due a metadata sync.

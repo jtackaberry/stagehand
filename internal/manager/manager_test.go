@@ -677,7 +677,8 @@ func (e *env) series() int64 {
 }
 
 // A process killed mid-download leaves a claim whose lease is still fresh when a quick restart
-// drains the queue. Once the lease lapses, the loop resumes it, without waiting for a check.
+// drains the queue. Once the lease lapses, the queue processor resumes it, without waiting
+// for a check.
 func TestRunResumesDeadClaim(t *testing.T) {
 	e := newEnv(t, 1, "searchers.hours=")
 	ctx := context.Background()
@@ -710,7 +711,7 @@ func TestRunResumesDeadClaim(t *testing.T) {
 		time.Now().Add(-2*download.StaleAfter).UTC().Format(time.RFC3339)); err != nil {
 		t.Fatal(err)
 	}
-	e.m.loop.wake <- struct{}{} // instead of waiting for the next tick
+	poke(e.m.queue.wake) // instead of waiting for the next tick
 	for deadline := time.Now().Add(10 * time.Second); e.status(e.eps[0]) != tv.StatusHave; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the abandoned download was never resumed")
@@ -825,4 +826,136 @@ func TestUpdateSubscription(t *testing.T) {
 	if sc := pending(); !sc.forced(id) {
 		t.Errorf("changing the search string asked for %+v, want a forced check of series %d", sc, id)
 	}
+}
+
+// serveInBackground runs the queue processor as Run does, until the test ends.
+func (e *env) serveInBackground() {
+	e.t.Helper()
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if _, err := e.m.serve(ctx, serveOptions{}); err != nil {
+			e.t.Errorf("serve: %v", err)
+		}
+	}()
+	// The manager closes first, as it does in Run, where the processor and the downloads
+	// share a context. Otherwise the processor waits for its downloads to end on their own,
+	// which a stalled one takes minutes to do.
+	e.t.Cleanup(func() { e.m.Close(context.Background()); stop(); <-done })
+}
+
+// waitFor polls cond until it holds, failing the test after a few seconds.
+func (e *env) waitFor(what string, cond func() bool) {
+	e.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !cond(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			e.t.Fatalf("timed out waiting: %s", what)
+		}
+	}
+}
+
+// state is an episode's place in the queue as the manager reports it, or "" if it's not there.
+func (e *env) state(ep int64) QueueState {
+	e.t.Helper()
+	entries, err := e.m.Queue(context.Background())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, en := range entries {
+		if en.EpisodeID == ep {
+			return en.State
+		}
+	}
+	return ""
+}
+
+// Moving an episode into the running slot starts it and pauses the one it displaced, which
+// resumes from its partial once the slot is free again.
+func TestMoveInQueuePreempts(t *testing.T) {
+	e := newEnv(t, 2, "retrievers.parallel=1")
+	hd := fixture(t, "hd-eng-fre.mkv")
+	e.offer("e1", hd, e.eps[0])
+	e.offer("e2", hd, e.eps[1])
+	e.mu.Lock()
+	e.stall["/e1"] = true
+	e.mu.Unlock()
+	e.serveInBackground()
+	e.waitFor("the first episode downloading", func() bool { return e.state(e.eps[0]) == QueueDownloading })
+	if s := e.state(e.eps[1]); s != QueueWaiting {
+		t.Errorf("second episode %q, want waiting for the one slot", s)
+	}
+
+	if err := e.m.MoveInQueue(context.Background(), e.eps[1], 0); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("the moved episode downloaded", func() bool { return e.status(e.eps[1]) == tv.StatusHave })
+	cands, err := e.st.ListCandidates(context.Background(), e.eps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := cands[0]; c.Attempts > 1 || c.TempPath == "" {
+		t.Errorf("displaced candidate: %d attempts, temp %q, want its attempt refunded and partial kept", c.Attempts, c.TempPath)
+	}
+	// Back in the slot, it's started again. That it resumes from the partial rather than
+	// starting over is the downloader's business, and tested there.
+	e.waitFor("the displaced episode resumed", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return e.hits["/e1"] >= 2
+	})
+	e.waitFor("the displaced episode downloading again", func() bool { return e.state(e.eps[0]) == QueueDownloading })
+}
+
+// Notifications wait until the queue is idle, so a run of downloads makes one.
+func TestServeNotifiesWhenIdle(t *testing.T) {
+	e := newEnv(t, 2, append([]string{"retrievers.parallel=1"}, withKodi...)...)
+	hd := fixture(t, "hd-eng-fre.mkv")
+	e.offer("e1", hd, e.eps[0])
+	e.offer("e2", hd, e.eps[1])
+	toasts := func() int {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		n := 0
+		for _, c := range e.kodi {
+			if c == "GUI.ShowNotification" {
+				n++
+			}
+		}
+		return n
+	}
+	e.serveInBackground()
+	e.waitFor("a notification", func() bool { return toasts() > 0 })
+	if e.status(e.eps[0]) != tv.StatusHave || e.status(e.eps[1]) != tv.StatusHave {
+		t.Error("notified before both episodes arrived")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := toasts(); n != 1 {
+		t.Errorf("%d notifications, want one for both episodes", n)
+	}
+}
+
+// An episode whose download fails is held rather than tried again at once, and a retry
+// releases it.
+func TestServeHoldsFailures(t *testing.T) {
+	e := newEnv(t, 1)
+	e.offer("e1", fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	e.broken["/e1"] = true
+	e.serveInBackground()
+	e.waitFor("the failure held", func() bool { return e.state(e.eps[0]) == QueueHeld })
+	e.mu.Lock()
+	hits := e.hits["/e1"]
+	e.broken["/e1"] = false
+	e.mu.Unlock()
+	time.Sleep(100 * time.Millisecond)
+	e.mu.Lock()
+	again := e.hits["/e1"]
+	e.mu.Unlock()
+	if again != hits {
+		t.Errorf("held episode was tried again: %d requests, then %d", hits, again)
+	}
+	if _, err := e.m.Retry(context.Background(), e.eps[:1]); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("the retried episode downloaded", func() bool { return e.status(e.eps[0]) == tv.StatusHave })
 }

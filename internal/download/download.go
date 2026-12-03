@@ -39,6 +39,11 @@ var (
 
 	// ErrUnwanted means the download stopped because none of its episodes is wanted any more.
 	ErrUnwanted = errors.New("no longer wanted")
+
+	// ErrPreempted is the cause to cancel a download's context with when something more
+	// important needs its slot. The claim is let go, keeping the partial and giving back the
+	// attempt, so the episode resumes where it stopped when its turn comes again.
+	ErrPreempted = errors.New("preempted")
 )
 
 // Options configure a Downloader.
@@ -427,6 +432,10 @@ func (d *Downloader) run(ctx context.Context, j *job, claim *store.Claim, res *R
 		log.Info("download stopped: no longer wanted", "candidate_id", c.ID)
 		return errors.Join(ErrUnwanted, release(store.Release{Disposition: tv.DispositionPending,
 			Reason: "no longer wanted", Refund: true, KeepTemp: true}))
+	case errors.Is(cause, ErrPreempted):
+		log.Info("download paused for another", "candidate_id", c.ID)
+		return errors.Join(ErrPreempted, release(store.Release{Disposition: tv.DispositionPending,
+			Reason: "paused for another download", Refund: true, KeepTemp: true}))
 	case errors.Is(cause, task.ErrCancelled):
 		// Someone doesn't want this download, so its partial goes. Any other cancellation is
 		// the process stopping, which pauses the download to resume later.

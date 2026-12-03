@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
+	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -46,9 +48,34 @@ var (
 
 	queueListCmd = &cobra.Command{
 		Use:   "list",
-		Short: "List episodes with something to download, in the order they'd be downloaded",
+		Short: "List the download queue: what's downloading, and what's waiting, in order",
+		Long: "Lists every wanted episode with something to download, in the order they'll be " +
+			"downloaded, with the candidate each has claimed or would claim next. Episodes " +
+			"moved by hand come first. A download another process is running shows as " +
+			"elsewhere, since this one can only see that the episode is claimed.",
+		Args: cobra.NoArgs,
+		RunE: runQueueList,
+	}
+
+	queueMoveCmd = &cobra.Command{
+		Use:   "move <series> <code> <position>",
+		Short: "Move an episode to a place in the download queue, 1 being first",
+		Long: "Moving an episode into the first retrievers.parallel places starts it, and pauses " +
+			"the download it displaces to resume later. A running stagehand run notices within " +
+			"a minute.",
+		Args: cobra.ExactArgs(3),
+		RunE: runQueueMove,
+	}
+
+	queueHistoryCmd = &cobra.Command{
+		Use:   "history",
+		Short: "List finished downloads, most recent first",
 		Args:  cobra.NoArgs,
-		RunE:  runQueueList,
+		RunE:  runQueueHistory,
+	}
+
+	queueHistoryFlags struct {
+		days int
 	}
 
 	queueRunCmd = &cobra.Command{
@@ -88,7 +115,8 @@ func init() {
 
 	queueRunCmd.Flags().IntVar(&queueRunFlags.limit, "limit", 0, `download at most this many episodes, 0 for all`)
 	queueRetryCmd.Flags().AddFlagSet(downloadCmd.Flags())
-	queueCmd.AddCommand(queueListCmd, queueRunCmd, queueRetryCmd)
+	queueHistoryCmd.Flags().IntVar(&queueHistoryFlags.days, "days", 7, `how many days back to go`)
+	queueCmd.AddCommand(queueListCmd, queueRunCmd, queueRetryCmd, queueMoveCmd, queueHistoryCmd)
 	rootCmd.AddCommand(queueCmd)
 }
 
@@ -161,7 +189,7 @@ func downloadEpisodes(cmd *cobra.Command, args []string, retry bool) error {
 		for i, e := range eps {
 			ids[i] = e.ID
 		}
-		n, err := stagehand.Store.RetryCandidates(ctx, ids)
+		n, err := stagehand.Retry(ctx, ids)
 		if err != nil {
 			return err
 		}
@@ -286,28 +314,92 @@ func dryRun(ctx context.Context, cmd *cobra.Command, st store.Store, d *download
 
 func runQueueList(cmd *cobra.Command, args []string) error {
 	ctx := context.Background()
-	stagehand, err := openStore(ctx)
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
 	defer stagehand.Close()
-	cfg := stagehand.Settings.Config(ctx)
-	items, err := stagehand.Store.Queue(ctx, cfg.Retrievers.MaxAttempts, time.Now().Add(-download.StaleAfter))
+	entries, err := stagehand.Queue(ctx)
 	if err != nil {
 		return err
 	}
 	if rootFlags.json {
-		return printJSON(items)
+		return printJSON(nonNil(entries))
 	}
-	out := stdout(cmd)
-	for _, it := range items {
-		resume := ""
-		if it.Resume {
-			resume = "  (resume)"
+	w := tabwriter.NewWriter(stdout(cmd), 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "#\tSTATE\tAIRDATE\tSERIES\tCODE\tCANDIDATE\tSIZE")
+	for i, e := range entries {
+		state := string(e.State)
+		if e.Position > 0 {
+			state += " (moved)"
 		}
-		fmt.Fprintf(out, "%-10s %-30s %s%s\n", orDash(it.Airdate), it.Series, it.Code, resume)
+		if e.Resume {
+			state += " (resume)"
+		}
+		if e.Progress != nil {
+			state += " " + progressText(e.Progress)
+		}
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n", i+1, state, orDash(e.Airdate), e.Series, e.Code, e.Filename,
+			humanSize(e.Size))
+		if e.Reason != "" {
+			fmt.Fprintf(w, "\t\t\t\t\t  %s\t\n", e.Reason)
+		}
 	}
-	return nil
+	return w.Flush()
+}
+
+func progressText(p *manager.DownloadProgress) string {
+	if p.Total > 0 {
+		return fmt.Sprintf("%d%% at %s/s", p.Position*100/p.Total, humanSize(p.Rate))
+	}
+	return fmt.Sprintf("%s at %s/s", humanSize(p.Position), humanSize(p.Rate))
+}
+
+func runQueueMove(cmd *cobra.Command, args []string) error {
+	position, err := strconv.Atoi(args[2])
+	if err != nil || position < 1 {
+		return usageErrorf("%q is not a queue position (1 is first)", args[2])
+	}
+	ctx := context.Background()
+	stagehand, err := openSession(ctx, app.Options{})
+	if err != nil {
+		return err
+	}
+	defer stagehand.Close()
+	ep, err := oneEpisode(ctx, stagehand.Store, args[0], args[1])
+	if err != nil {
+		return err
+	}
+	if err := stagehand.MoveInQueue(ctx, ep.ID, position-1); err != nil {
+		return managerError(err)
+	}
+	return runQueueList(cmd, nil)
+}
+
+func runQueueHistory(cmd *cobra.Command, args []string) error {
+	if queueHistoryFlags.days < 1 {
+		return usageErrorf("--days must be at least 1")
+	}
+	ctx := context.Background()
+	stagehand, err := openSession(ctx, app.Options{})
+	if err != nil {
+		return err
+	}
+	defer stagehand.Close()
+	got, err := stagehand.History(ctx, time.Now().AddDate(0, 0, -queueHistoryFlags.days))
+	if err != nil {
+		return err
+	}
+	if rootFlags.json {
+		return printJSON(nonNil(got))
+	}
+	w := tabwriter.NewWriter(stdout(cmd), 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "FINISHED\tSERIES\tCODE\tRELEASE\tSIZE")
+	for _, r := range got {
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.RetrievedAt.Local().Format("2006-01-02 15:04"), r.Series, r.Code,
+			r.Release, humanSize(r.Size))
+	}
+	return w.Flush()
 }
 
 func runQueueRun(cmd *cobra.Command, args []string) error {

@@ -153,11 +153,18 @@ Stagehand's is never overwritten.
 
 ## The queue
 
-The queue is every wanted episode that has a candidate to download, oldest air date first,
-plus any download that was interrupted.
+The queue is every wanted episode that has a candidate to download, whether it's downloading
+now or waiting its turn. Episodes you've moved come first, and the rest follow by air date,
+oldest first. `stagehand run` keeps the first `retrievers.parallel` of them downloading, and
+announces what arrived once the queue goes idle. An episode whose download fails waits for the
+next check, or a `queue retry`, before it's tried again.
 
-- See what's queued: `stagehand queue list`
-- Download everything queued: `stagehand queue run`
+- See what's queued, with what each is downloading or would download: `stagehand queue list`
+- Move an episode to the front: `stagehand queue move 3 s02e05 1`. If that puts it in a
+  download slot, the download it displaces pauses and resumes later from where it stopped. A
+  running `stagehand run` notices within a minute.
+- See what finished in the last week: `stagehand queue history`, or `--days 30`
+- Download everything queued, without `run`: `stagehand queue run`
 - Download just the next few: `stagehand queue run --limit 3`
 
 ## Naming

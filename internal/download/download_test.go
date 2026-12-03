@@ -423,6 +423,50 @@ func TestRecovery(t *testing.T) {
 	}
 }
 
+// A download preempted for another lets go of its claim but keeps its partial and its attempt,
+// and the next download of the episode resumes from that partial.
+func TestPreemptedResumes(t *testing.T) {
+	e := newEnv(t, 1)
+	e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	e.stall["/hd"] = true
+	ctx, cancel := context.WithCancelCause(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.d.Episode(ctx, Request{EpisodeID: e.eps[0]})
+		done <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if p := e.parts(); len(p) == 1 {
+			if fi, err := os.Stat(p[0]); err == nil && fi.Size() > 0 {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the download never started")
+		}
+	}
+	cancel(ErrPreempted)
+	if err := <-done; !errors.Is(err, ErrPreempted) {
+		t.Errorf("Episode = %v, want ErrPreempted", err)
+	}
+	c := e.candidate(e.eps[0], "hd")
+	if c.Disposition != tv.DispositionPending || c.Attempts != 0 || len(e.parts()) != 1 || c.TempPath != e.parts()[0] {
+		t.Fatalf("after preempting: %s, %d attempts, temp %q, partials %v", c.Disposition, c.Attempts, c.TempPath, e.parts())
+	}
+
+	e.mu.Lock()
+	e.stall["/hd"] = false
+	e.mu.Unlock()
+	if res, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]}); err != nil || !res.Retrieved() {
+		t.Fatalf("resuming: %+v, %v", res, err)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if r := e.ranges["/hd"]; len(r) < 2 || r[len(r)-1] == "" {
+		t.Errorf("range requests %q, want the second to resume", r)
+	}
+}
+
 // A user's cancel discards the download and gives the attempt back. The process stopping only
 // pauses it, keeping the partial and the claim for the next run.
 func TestCancelAndPause(t *testing.T) {

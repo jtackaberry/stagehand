@@ -67,6 +67,7 @@ type Manager struct {
 	tasks  *task.Registry
 	cancel context.CancelFunc
 	loop   *loop
+	queue  *queue
 
 	mu         sync.Mutex
 	providers  *provider.Registry
@@ -80,7 +81,8 @@ type Manager struct {
 // Operations run under ctx, so cancelling it stops them.
 func New(ctx context.Context, a *app.App, opts Options) *Manager {
 	ctx, cancel := context.WithCancel(ctx)
-	return &Manager{app: a, opts: opts, tasks: task.NewRegistry(ctx), cancel: cancel, loop: newLoop()}
+	return &Manager{app: a, opts: opts, tasks: task.NewRegistry(ctx), cancel: cancel, loop: newLoop(),
+		queue: newQueue()}
 }
 
 // Close stops running operations and waits for them, then pauses this process's download
