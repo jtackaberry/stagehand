@@ -26,7 +26,9 @@ CREATE TABLE series (
     upgrade         INTEGER NOT NULL DEFAULT 0, -- reserved, not implemented
     identifier      TEXT    NOT NULL DEFAULT 'epcode', -- 'epcode' or 'date'
     search_string   TEXT,                       -- override for the search query
-    language        TEXT,                       -- overrides misc.language
+    -- Ordered audio preference, a JSON array of language codes and "original", most
+    -- preferred first. NULL means misc.audio.
+    audio           TEXT,
     warn_conflicts  INTEGER NOT NULL DEFAULT 1,
 
     -- Reconciled provider content. Replaced on every refresh.
@@ -38,6 +40,9 @@ CREATE TABLE series (
     airtime         TEXT,                       -- HH:MM
     imdb_id         TEXT,
     genres          TEXT,                       -- JSON array of strings
+    -- The language the series was made in, as an ISO 639-2/T code, from the providers. NULL
+    -- until a refresh learns it.
+    original_language TEXT,
     poster_url      TEXT,
     banner_url      TEXT,
 
@@ -121,6 +126,11 @@ CREATE TABLE episodes (
     -- candidate set or the status changes.
     notified_failed_at TEXT,
 
+    -- Why the last retrieval left an episode still wanted, when the reason is the episode's
+    -- rather than one candidate's: a file already in the way, every candidate exhausted.
+    retrieval_error    TEXT,
+    retrieval_error_at TEXT,
+
     -- Set when a refresh no longer sees this episode but local state exists.
     orphaned        INTEGER NOT NULL DEFAULT 0
 );
@@ -148,6 +158,26 @@ CREATE TABLE episode_providers (
 );
 
 CREATE INDEX episode_providers_lookup ON episode_providers(provider, provider_id);
+
+-- What each provider claimed about an episode the providers disagree on.
+--
+-- episode_providers can't hold this: it records the providers' descriptions of an episode as
+-- stored, and when one provider splits what another lists as one episode, the other side of
+-- the disagreement is exactly what doesn't get stored. These rows are the whole disagreement,
+-- every provider's side of it, so it can be shown without asking the providers again.
+--
+-- Rewritten for the whole series by every refresh that reaches a conflict verdict, and left
+-- alone by one that doesn't, like episodes.conflicted.
+CREATE TABLE episode_conflicts (
+    episode_id      INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+    provider        TEXT    NOT NULL,
+    provider_id     TEXT    NOT NULL,
+    season          INTEGER NOT NULL,
+    episode         INTEGER NOT NULL,
+    name            TEXT,
+    airdate         TEXT,
+    PRIMARY KEY (episode_id, provider, provider_id)
+);
 
 -- Every search result we've seen for an episode, with what became of it.
 CREATE TABLE episode_candidates (
@@ -177,6 +207,16 @@ CREATE TABLE episode_candidates (
     -- that a restart after the series path or misc.tvdir changed can still find the file.
     temp_path       TEXT,
 
+    -- Where finalization is renaming a download to, written just before the rename. Recovery
+    -- needs it because the destination's name depends on the naming config and the probed
+    -- container, neither of which can be trusted to give the same answer after a restart.
+    dest_path       TEXT,
+
+    -- The lease on an active candidate: the process retrieving it, and when that process last
+    -- said so. A NULL heartbeat on an active candidate is a claim paused by a clean exit.
+    claim_owner     TEXT,
+    heartbeat_at    TEXT,
+
     available       INTEGER NOT NULL DEFAULT 1,
     first_seen      TEXT    NOT NULL,
     last_seen       TEXT    NOT NULL,
@@ -193,6 +233,19 @@ CREATE INDEX candidates_selection
 CREATE UNIQUE INDEX candidates_one_active
     ON episode_candidates(episode_id) WHERE disposition = 'active';
 
+-- Claims are grouped by temp path, so finding a claim's other candidates is a lookup.
+CREATE INDEX candidates_temp_path ON episode_candidates(temp_path) WHERE temp_path IS NOT NULL;
+
+-- When each searcher last answered about each episode, which is how long its saved
+-- candidates can be trusted. Only an answer counts, including one that found nothing: a
+-- searcher that failed leaves its time alone, so the episode is searched again.
+CREATE TABLE episode_searches (
+    episode_id      INTEGER NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+    searcher        TEXT    NOT NULL,
+    searched_at     TEXT    NOT NULL,           -- RFC 3339 UTC
+    PRIMARY KEY (episode_id, searcher)
+);
+
 -- Per-provider sync state. Three timestamps rather than one, because conflating them breaks
 -- recovery after an outage: a failed attempt must not advance the change-feed position.
 CREATE TABLE provider_state (
@@ -201,6 +254,25 @@ CREATE TABLE provider_state (
     last_attempt_at TEXT,                       -- last sync attempt, success or not
     last_success_at TEXT                        -- last cleanly completed sync
 );
+
+-- What each provider last said about a series, so that operations close together don't ask
+-- again. The data is opaque here: whoever writes it decides the encoding, and records which
+-- encoding in format, so that a change to it reads as a miss rather than as garbage.
+--
+-- Not tied to series by a foreign key, because candidates checked while looking for a series
+-- on another provider are cached too, and most of those never become subscriptions. Stale
+-- entries are purged by age instead.
+CREATE TABLE provider_cache (
+    provider        TEXT    NOT NULL,
+    provider_id     TEXT    NOT NULL,
+    ordering        TEXT    NOT NULL DEFAULT '',
+    format          INTEGER NOT NULL,
+    fetched_at      TEXT    NOT NULL,
+    data            BLOB    NOT NULL,
+    PRIMARY KEY (provider, provider_id, ordering)
+);
+
+CREATE INDEX provider_cache_age ON provider_cache(fetched_at);
 
 -- Runtime-editable settings. A stored value here outranks the config file and the
 -- environment, but yields to a value the user named explicitly on the command line.
