@@ -219,6 +219,42 @@ func (s *Store) PinCandidate(ctx context.Context, candidateID int64, pinned bool
 	})
 }
 
+// ChooseCandidate implements store.Store.
+func (s *Store) ChooseCandidate(ctx context.Context, candidateID int64) (*tv.Candidate, error) {
+	var chosen *tv.Candidate
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		c, err := scanCandidate(tx.QueryRowContext(ctx, `SELECT `+candidateColumns+` FROM episode_candidates WHERE id = ?`, candidateID))
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("candidate %d: %w", candidateID, store.ErrNotFound)
+		}
+		if err != nil {
+			return fmt.Errorf("reading candidate %d: %w", candidateID, err)
+		}
+		switch {
+		case !c.Available:
+			return fmt.Errorf("candidate %d is no longer available: %w", candidateID, store.ErrNotChoosable)
+		case c.Disqualified:
+			return fmt.Errorf("candidate %d is disqualified: %w", candidateID, store.ErrNotChoosable)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE episode_candidates SET pinned = (id = ?) WHERE episode_id = ?`,
+			candidateID, c.EpisodeID); err != nil {
+			return fmt.Errorf("pinning candidate %d: %w", candidateID, err)
+		}
+		if c.Disposition != tv.DispositionActive {
+			if _, err := tx.ExecContext(ctx, `UPDATE episode_candidates SET disposition = 'pending', attempts = 0,
+				reason = NULL WHERE id = ?`, candidateID); err != nil {
+				return fmt.Errorf("resetting candidate %d: %w", candidateID, err)
+			}
+		}
+		chosen, err = scanCandidate(tx.QueryRowContext(ctx, `SELECT `+candidateColumns+` FROM episode_candidates WHERE id = ?`, candidateID))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return chosen, nil
+}
+
 // isUnique reports whether err is a unique constraint violation.
 func isUnique(err error) bool {
 	var serr *msqlite.Error

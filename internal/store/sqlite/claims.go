@@ -530,6 +530,14 @@ func (s *Store) MarkRetrieved(ctx context.Context, candidateID int64, owner, fil
 			int(tv.StatusHave), tempPath, owner); err != nil {
 			return fmt.Errorf("recording candidate %d's file: %w", candidateID, err)
 		}
+		// A pin on any other candidate of these episodes has been overtaken by what was just
+		// retrieved, and left in place it would queue the episode again to replace it.
+		if _, err := tx.ExecContext(ctx, `UPDATE episode_candidates SET pinned = 0
+			WHERE pinned = 1 AND NOT (`+inOwnedClaim+`) AND episode_id IN (
+				SELECT episode_id FROM episode_candidates WHERE `+inOwnedClaim+`)`,
+			tempPath, owner, tempPath, owner); err != nil {
+			return fmt.Errorf("unpinning candidates overtaken by candidate %d: %w", candidateID, err)
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE episode_candidates SET disposition = 'retrieved', reason = NULL,
 				temp_path = NULL, dest_path = NULL, claim_owner = NULL, heartbeat_at = NULL, retrieved_at = ?
 			WHERE `+inOwnedClaim, formatTime(time.Now()), tempPath, owner); err != nil {
@@ -589,9 +597,11 @@ func (s *Store) Queue(ctx context.Context, maxAttempts int, staleBefore time.Tim
 			SELECT x.id FROM episode_candidates x WHERE x.episode_id = e.id
 				AND (x.disposition = 'active' OR (`+selectableAs("x")+`))
 			ORDER BY x.disposition = 'active' DESC, x.pinned DESC, x.score DESC, x.size DESC, x.id LIMIT 1)
-		WHERE e.status IN (?, ?) AND e.orphaned = 0 AND s.paused = 0
+		WHERE e.orphaned = 0 AND s.paused = 0 AND (e.status IN (?, ?) OR EXISTS (
+			SELECT 1 FROM episode_candidates p WHERE p.episode_id = e.id AND p.pinned = 1
+				AND (p.disposition = 'active' OR (`+selectableAs("p")+`))))
 		ORDER BY e.queue_position IS NULL, e.queue_position, e.airdate IS NULL, e.airdate, e.season, e.episode, e.id`,
-		formatTime(staleBefore), maxAttempts, int(tv.StatusNeed), int(tv.StatusNeedForced))
+		formatTime(staleBefore), maxAttempts, int(tv.StatusNeed), int(tv.StatusNeedForced), maxAttempts)
 	if err != nil {
 		return nil, fmt.Errorf("reading the download queue: %w", err)
 	}

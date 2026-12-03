@@ -959,3 +959,173 @@ func TestServeHoldsFailures(t *testing.T) {
 	}
 	e.waitFor("the retried episode downloaded", func() bool { return e.status(e.eps[0]) == tv.StatusHave })
 }
+
+// offerMore adds a candidate to an episode's, alongside those it has.
+func (e *env) offerMore(key string, score int64, body []byte, ep int64) {
+	e.t.Helper()
+	e.mu.Lock()
+	e.files["/"+key] = body
+	e.mu.Unlock()
+	cands, err := e.st.ListCandidates(context.Background(), ep)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	set := store.CandidateSet{EpisodeID: ep, Searcher: "easynews", Candidates: []tv.Candidate{{Filename: key + ".mkv",
+		DedupKey: key, Size: int64(len(body)), Score: score, Retriever: retrieve.HTTPName,
+		Payload: []byte(`{"url":"` + e.url + `/` + key + `"}`)}}}
+	for _, c := range cands {
+		set.Candidates = append(set.Candidates, *c)
+	}
+	if _, err := e.st.ReplaceCandidates(context.Background(), []store.CandidateSet{set}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) candidateByKey(ep int64, key string) *tv.Candidate {
+	e.t.Helper()
+	cands, err := e.st.ListCandidates(context.Background(), ep)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, c := range cands {
+		if c.DedupKey == key {
+			return c
+		}
+	}
+	e.t.Fatalf("episode %d has no candidate %s", ep, key)
+	return nil
+}
+
+func (e *env) entry(ep int64) QueueEntry {
+	e.t.Helper()
+	entries, err := e.m.Queue(context.Background())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, en := range entries {
+		if en.EpisodeID == ep {
+			return en
+		}
+	}
+	return QueueEntry{}
+}
+
+// Choosing another candidate for an episode mid-download swaps it in, in the same slot: the
+// episode behind it waits rather than taking the slot in between.
+func TestChooseCandidateInFlight(t *testing.T) {
+	e := newEnv(t, 2, "retrievers.parallel=1")
+	hd := fixture(t, "hd-eng-fre.mkv")
+	e.offer("a", hd, e.eps[0])
+	e.offerMore("b", 1, hd, e.eps[0])
+	e.offer("e2", hd, e.eps[1])
+	e.mu.Lock()
+	e.stall["/a"], e.stall["/b"] = true, true
+	e.mu.Unlock()
+	e.serveInBackground()
+	e.waitFor("the first episode downloading", func() bool { return e.state(e.eps[0]) == QueueDownloading })
+
+	b := e.candidateByKey(e.eps[0], "b")
+	if _, err := e.m.ChooseCandidate(context.Background(), b.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("the chosen candidate downloading", func() bool {
+		en := e.entry(e.eps[0])
+		return en.State == QueueDownloading && en.CandidateID == b.ID
+	})
+	if s := e.state(e.eps[1]); s != QueueWaiting {
+		t.Errorf("second episode %q, want it still waiting for the slot", s)
+	}
+	e.mu.Lock()
+	hits := e.hits["/e2"]
+	e.mu.Unlock()
+	if hits != 0 {
+		t.Errorf("the second episode was started in between (%d requests)", hits)
+	}
+	if a := e.candidateByKey(e.eps[0], "a"); a.Disposition != tv.DispositionPending || a.Attempts != 0 || a.TempPath != "" {
+		t.Errorf("swapped-out candidate: %s, %d attempts, temp %q, want pending and its partial gone",
+			a.Disposition, a.Attempts, a.TempPath)
+	}
+}
+
+// Choosing a candidate for an episode already had downloads it and replaces the file, and the
+// episode stays had throughout.
+func TestChooseCandidateReplaces(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	hd := fixture(t, "hd-eng-fre.mkv")
+	e.offer("first", hd, e.eps[0])
+	if _, err := e.m.Drain(ctx, DrainOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.offerMore("second", 1, hd, e.eps[0])
+	if q, _ := e.m.Queue(ctx); len(q) != 0 {
+		t.Fatalf("queue %+v before choosing, want it empty", q)
+	}
+	second := e.candidateByKey(e.eps[0], "second")
+	if _, err := e.m.ChooseCandidate(ctx, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if e.status(e.eps[0]) != tv.StatusHave {
+		t.Error("choosing a replacement changed the episode's status")
+	}
+	if _, err := e.m.Drain(ctx, DrainOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	history, err := e.m.History(ctx, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 2 || history[0].CandidateID != second.ID {
+		t.Errorf("history %+v, want the replacement most recent", history)
+	}
+	parts, _ := filepath.Glob(filepath.Join(e.tvdir, "Some_Show", "s1", "*"))
+	if len(parts) != 1 {
+		t.Errorf("files %v, want the one", parts)
+	}
+	if q, _ := e.m.Queue(ctx); len(q) != 0 {
+		t.Errorf("queue %+v after replacing, want it empty", q)
+	}
+}
+
+// Skipping excludes the current candidate and takes the next. Cancelling a wanted episode
+// ignores it, and cancelling a replacement withdraws the choice but leaves the episode had.
+func TestSkipAndCancel(t *testing.T) {
+	e := newEnv(t, 2)
+	ctx := context.Background()
+	hd := fixture(t, "hd-eng-fre.mkv")
+	e.offer("a", hd, e.eps[0])
+	e.offerMore("b", 1, hd, e.eps[0])
+	chosen, err := e.m.SkipCandidate(ctx, e.eps[0])
+	if err != nil || chosen.DedupKey != "b" {
+		t.Fatalf("SkipCandidate = %+v, %v, want b", chosen, err)
+	}
+	if a := e.candidateByKey(e.eps[0], "a"); a.Disposition != tv.DispositionExcluded {
+		t.Errorf("skipped candidate %s, want excluded", a.Disposition)
+	}
+	if _, err := e.m.SkipCandidate(ctx, e.eps[0]); !errors.Is(err, ErrInvalid) {
+		t.Errorf("skipping the last candidate = %v, want ErrInvalid", err)
+	}
+
+	if err := e.m.CancelDownload(ctx, e.eps[0]); err != nil {
+		t.Fatal(err)
+	}
+	if e.status(e.eps[0]) != tv.StatusIgnore || e.candidateByKey(e.eps[0], "b").Pinned {
+		t.Errorf("cancelled: %s, pinned %v, want ignored and unpinned", e.status(e.eps[0]),
+			e.candidateByKey(e.eps[0], "b").Pinned)
+	}
+
+	e.offer("c", hd, e.eps[1])
+	if _, err := e.m.Drain(ctx, DrainOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.offerMore("d", 1, hd, e.eps[1])
+	if _, err := e.m.ChooseCandidate(ctx, e.candidateByKey(e.eps[1], "d").ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.m.CancelDownload(ctx, e.eps[1]); err != nil {
+		t.Fatal(err)
+	}
+	if q, _ := e.m.Queue(ctx); e.status(e.eps[1]) != tv.StatusHave || len(q) != 0 {
+		t.Errorf("cancelled replacement: %s, queue %+v, want had and nothing queued", e.status(e.eps[1]), q)
+	}
+}

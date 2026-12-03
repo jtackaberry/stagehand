@@ -301,13 +301,15 @@ func (m *Manager) startQueued(it store.QueueItem) {
 		res, err := DownloadOutcome(f.Value(context.Background()))
 		q.mu.Lock()
 		delete(q.started, it.EpisodeID)
-		preempted := errors.Is(err, download.ErrPreempted)
+		// Paused for one ahead of it, or stopped for the candidate the user chose instead.
+		// Either way it isn't finished, and its turn comes again: at once, for the latter,
+		// since it hasn't moved in the queue.
+		preempted := errors.Is(err, download.ErrPreempted) || errors.Is(err, download.ErrSuperseded)
 		if res != nil && !preempted {
 			q.batch = append(q.batch, res)
 		}
 		switch {
 		case preempted:
-			// Its turn comes again, and it resumes.
 		case errors.Is(err, tv.ErrRetrieverUnusable):
 			if q.halted == nil {
 				log.Info("not starting more downloads: a retriever is unusable", "error", err)
@@ -471,4 +473,3 @@ func (m *Manager) History(ctx context.Context, since time.Time) ([]store.Retriev
 	}
 	return st.Retrievals(ctx, since)
 }
-

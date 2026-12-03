@@ -493,3 +493,93 @@ func testQueue(t *testing.T, name string, new backendFunc) {
 		t.Errorf("wanted again: %v, want %v", got, eps)
 	}
 }
+
+// Choosing a candidate makes it selectable whatever became of it, and queues its episode even
+// when the episode isn't wanted, which is how a file already had gets replaced. Retrieval ends
+// the choice.
+func testChooseCandidate(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+	ep := candidateEpisodes(t, st, 1)[0]
+	if _, err := st.ReplaceCandidates(ctx, []store.CandidateSet{{EpisodeID: ep, Searcher: "easynews",
+		Candidates: []tv.Candidate{cand("first", 20), cand("second", 10), cand("gone", 5)}}}); err != nil {
+		t.Fatal(err)
+	}
+	// Excluded, so it survives vanishing from the next search, as unavailable.
+	if err := st.SetCandidateDisposition(ctx, byKey(t, st, ep, "gone").ID, tv.DispositionExcluded, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ReplaceCandidates(ctx, []store.CandidateSet{{EpisodeID: ep, Searcher: "easynews",
+		Candidates: []tv.Candidate{cand("first", 20), cand("second", 10)}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ChooseCandidate(ctx, byKey(t, st, ep, "gone").ID); !errors.Is(err, store.ErrNotChoosable) {
+		t.Errorf("choosing an unavailable candidate = %v, want ErrNotChoosable", err)
+	}
+	inQueue := func() bool {
+		t.Helper()
+		items, err := st.Queue(ctx, 3, time.Now().Add(-time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(items) == 1
+	}
+
+	// Downloaded, so it's had and leaves the queue.
+	claim, err := st.ClaimCandidate(ctx, ep, claimOpts(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkRetrieved(ctx, claim.Primary().ID, owner, "first.mkv", tv.FileInfo{}); err != nil {
+		t.Fatal(err)
+	}
+	if inQueue() {
+		t.Fatal("a had episode with nothing chosen is queued")
+	}
+
+	// Choosing the excluded second queues the had episode, and its claim takes that one.
+	second := byKey(t, st, ep, "second")
+	if err := st.SetCandidateDisposition(ctx, second.ID, tv.DispositionExcluded, "meh"); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := st.ChooseCandidate(ctx, second.ID); err != nil || !c.Pinned || c.Disposition != tv.DispositionPending {
+		t.Fatalf("ChooseCandidate = %+v, %v, want it pinned and pending", c, err)
+	}
+	if !inQueue() {
+		t.Fatal("choosing a candidate for a had episode didn't queue it")
+	}
+	claim, err = st.ClaimCandidate(ctx, ep, claimOpts(3))
+	if err != nil || claim.Primary().ID != second.ID {
+		t.Fatalf("claimed %+v, %v, want the chosen one", claim, err)
+	}
+	if err := st.MarkRetrieved(ctx, claim.Primary().ID, owner, "second.mkv", tv.FileInfo{}); err != nil {
+		t.Fatal(err)
+	}
+	if inQueue() {
+		t.Error("still queued after the chosen candidate was retrieved")
+	}
+
+	// A pin overtaken by another candidate's retrieval goes, or the episode would queue again.
+	// Here first is chosen, and second is downloaded anyway, as asking for a particular
+	// candidate does.
+	if _, err := st.ChooseCandidate(ctx, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ChooseCandidate(ctx, byKey(t, st, ep, "first").ID); err != nil {
+		t.Fatal(err)
+	}
+	claim, err = st.ClaimCandidate(ctx, ep, store.ClaimOptions{Owner: owner, Dir: "/tv/Some_Show/s1", MaxAttempts: 3,
+		CandidateID: second.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkRetrieved(ctx, claim.Primary().ID, owner, "second.mkv", tv.FileInfo{}); err != nil {
+		t.Fatal(err)
+	}
+	if c := byKey(t, st, ep, "first"); c.Pinned {
+		t.Error("the overtaken pin survived the retrieval")
+	}
+	if inQueue() {
+		t.Error("queued again by an overtaken pin")
+	}
+}

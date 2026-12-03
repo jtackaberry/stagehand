@@ -67,6 +67,16 @@ var (
 		RunE: runQueueMove,
 	}
 
+	queueCancelCmd = &cobra.Command{
+		Use:   "cancel <series> <code>",
+		Short: "Stop wanting what's queued for an episode",
+		Long: "A wanted episode is set to ignore. One queued only to replace its file with a " +
+			"chosen candidate keeps the file it has, and the choice is withdrawn. A download in " +
+			"progress stops, keeping its partial in case the episode is wanted again.",
+		Args: cobra.ExactArgs(2),
+		RunE: runQueueCancel,
+	}
+
 	queueHistoryCmd = &cobra.Command{
 		Use:   "history",
 		Short: "List finished downloads, most recent first",
@@ -116,7 +126,7 @@ func init() {
 	queueRunCmd.Flags().IntVar(&queueRunFlags.limit, "limit", 0, `download at most this many episodes, 0 for all`)
 	queueRetryCmd.Flags().AddFlagSet(downloadCmd.Flags())
 	queueHistoryCmd.Flags().IntVar(&queueHistoryFlags.days, "days", 7, `how many days back to go`)
-	queueCmd.AddCommand(queueListCmd, queueRunCmd, queueRetryCmd, queueMoveCmd, queueHistoryCmd)
+	queueCmd.AddCommand(queueListCmd, queueRunCmd, queueRetryCmd, queueMoveCmd, queueCancelCmd, queueHistoryCmd)
 	rootCmd.AddCommand(queueCmd)
 }
 
@@ -281,7 +291,7 @@ func dryRun(ctx context.Context, cmd *cobra.Command, st store.Store, d *download
 			return err
 		}
 		for i, c := range cands {
-			if (candidateID == 0 || c.ID == candidateID) && selectable(c, cfg.Retrievers.MaxAttempts) {
+			if (candidateID == 0 || c.ID == candidateID) && c.Selectable(cfg.Retrievers.MaxAttempts) {
 				r.Candidate, r.Number = c, i+1
 				break
 			}
@@ -371,6 +381,23 @@ func runQueueMove(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err := stagehand.MoveInQueue(ctx, ep.ID, position-1); err != nil {
+		return managerError(err)
+	}
+	return runQueueList(cmd, nil)
+}
+
+func runQueueCancel(cmd *cobra.Command, args []string) error {
+	ctx := context.Background()
+	stagehand, err := openSession(ctx, app.Options{})
+	if err != nil {
+		return err
+	}
+	defer stagehand.Close()
+	ep, err := oneEpisode(ctx, stagehand.Store, args[0], args[1])
+	if err != nil {
+		return err
+	}
+	if err := stagehand.CancelDownload(ctx, ep.ID); err != nil {
 		return managerError(err)
 	}
 	return runQueueList(cmd, nil)

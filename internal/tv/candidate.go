@@ -37,6 +37,12 @@ func (d Disposition) Selectable() bool {
 	return d == DispositionPending || d == DispositionFailed
 }
 
+// Selectable reports whether a claim could take the candidate, given the attempt limit, as the
+// store judges it.
+func (c *Candidate) Selectable(maxAttempts int) bool {
+	return c.Available && !c.Disqualified && c.Disposition.Selectable() && c.Attempts < maxAttempts
+}
+
 // ParseDisposition reads a disposition name.
 func ParseDisposition(name string) (Disposition, error) {
 	switch d := Disposition(name); d {

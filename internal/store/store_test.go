@@ -73,6 +73,7 @@ func TestContract(t *testing.T) {
 			t.Run("remove series under a claim", func(t *testing.T) { testRemoveSeriesUnderClaim(t, name, new) })
 			t.Run("series images", func(t *testing.T) { testSeriesImages(t, name, new) })
 			t.Run("queue", func(t *testing.T) { testQueue(t, name, new) })
+			t.Run("choose candidate", func(t *testing.T) { testChooseCandidate(t, name, new) })
 		})
 	}
 }

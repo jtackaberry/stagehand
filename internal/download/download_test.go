@@ -688,11 +688,7 @@ func TestUnwantedStopsDownload(t *testing.T) {
 				_, err := e.d.Episode(ctx, Request{EpisodeID: e.eps[0]})
 				done <- err
 			}()
-			for deadline := time.Now().Add(5 * time.Second); len(e.parts()) == 0; time.Sleep(10 * time.Millisecond) {
-				if time.Now().After(deadline) {
-					t.Fatal("the download never started")
-				}
-			}
+			e.waitForData(t)
 			if err := e.st.SetEpisodeStatus(context.Background(), e.eps[:1], tv.StatusIgnore); err != nil {
 				t.Fatal(err)
 			}
@@ -729,5 +725,82 @@ func TestUnwantedFromTheStartFinishes(t *testing.T) {
 	e.mu.Unlock()
 	if res, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]}); err != nil || !res.Retrieved() {
 		t.Errorf("Episode = %+v, %v, want it retrieved", res, err)
+	}
+}
+
+// waitForData waits for the one partial download to have data in it. The partial is created
+// before the download is watched for changes, but data arrives only after, so anything a test
+// changes from then on is noticed.
+func (e *env) waitForData(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if p := e.parts(); len(p) == 1 {
+			if fi, err := os.Stat(p[0]); err == nil && fi.Size() > 0 {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the download never started")
+		}
+	}
+}
+
+// Choosing another candidate mid-download stops the download and discards its partial, giving
+// back the attempt, and the next download takes the chosen one.
+func TestChoosingAnotherStopsDownload(t *testing.T) {
+	e := newEnv(t, 1)
+	e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	e.offer("other", 5, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	e.stall["/hd"] = true
+	e.d.heartbeat = time.Hour
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.d.Episode(ctx, Request{EpisodeID: e.eps[0]})
+		done <- err
+	}()
+	e.waitForData(t)
+	if _, err := e.st.ChooseCandidate(context.Background(), e.candidate(e.eps[0], "other").ID); err != nil {
+		t.Fatal(err)
+	}
+	e.d.Recheck(e.eps[:1])
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrSuperseded) {
+			t.Errorf("Episode = %v, want ErrSuperseded", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the download carried on after another candidate was chosen")
+	}
+	if c := e.candidate(e.eps[0], "hd"); c.Disposition != tv.DispositionPending || c.Attempts != 0 || len(e.parts()) != 0 {
+		t.Errorf("after superseding: %s, %d attempts, partials %v", c.Disposition, c.Attempts, e.parts())
+	}
+	res, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]})
+	if err != nil || !res.Retrieved() || res.Attempts[0].CandidateID != e.candidate(e.eps[0], "other").ID {
+		t.Errorf("next download %+v, %v, want the chosen candidate retrieved", res, err)
+	}
+}
+
+// A chosen replacement for an episode already had that fails verification leaves the episode
+// alone, rather than downloading the next best in its place.
+func TestRejectedReplacementStops(t *testing.T) {
+	e := newEnv(t, 1)
+	e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	res, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]})
+	if err != nil || !res.Retrieved() {
+		t.Fatalf("first download: %+v, %v", res, err)
+	}
+	e.offer("sd", 5, fixture(t, "sd-untagged.mkv"), e.eps[0])
+	e.offer("hd2", 1, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	if _, err := e.st.ChooseCandidate(context.Background(), e.candidate(e.eps[0], "sd").ID); err != nil {
+		t.Fatal(err)
+	}
+	res, err = e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]})
+	if !errors.Is(err, tv.ErrCandidateRejected) || len(res.Attempts) != 1 {
+		t.Errorf("replacement = %+v, %v, want only the chosen one tried, and rejected", res, err)
+	}
+	if e.episode(e.eps[0]).Status != tv.StatusHave {
+		t.Error("the episode lost its file")
 	}
 }

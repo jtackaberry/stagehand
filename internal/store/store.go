@@ -74,6 +74,10 @@ var (
 	// the retrieval until that finishes.
 	ErrCandidateActive = errors.New("candidate is being retrieved")
 
+	// ErrNotChoosable means a candidate the user chose can't be downloaded: it's no longer
+	// available, or disqualified.
+	ErrNotChoosable = errors.New("candidate can't be chosen")
+
 	// ErrLeaseLost means a claim is no longer active and owned by the caller: another process
 	// took it over, or it was released.
 	ErrLeaseLost = errors.New("claim no longer held")
@@ -206,7 +210,8 @@ type Store interface {
 	PurgeCache(ctx context.Context, cutoff time.Time) (int64, error)
 
 	// SetEpisodeStatus sets the status of several episodes at once. If any id doesn't exist,
-	// none are changed.
+	// none are changed. Ignore and have also unpin the episodes' candidates, since both say
+	// not to download, and a pinned candidate queues its episode whatever its status.
 	SetEpisodeStatus(ctx context.Context, episodeIDs []int64, status tv.Status) error
 
 	// PromoteEpisodes sets each episode that's still undecided to StatusNeed, and returns how
@@ -254,6 +259,13 @@ type Store interface {
 	// PinCandidate pins a candidate, unpinning the episode's others, or unpins it.
 	PinCandidate(ctx context.Context, candidateID int64, pinned bool) error
 
+	// ChooseCandidate pins a candidate, as the user's choice for its episode, and makes it
+	// selectable again whatever became of it before: failed, rejected, excluded or even
+	// retrieved, it's pending with no attempts counted. One that's active stays active.
+	// Choosing what can't be had fails with ErrNotChoosable: a candidate no longer
+	// available, or one disqualified, since that's a file nothing can use.
+	ChooseCandidate(ctx context.Context, candidateID int64) (*tv.Candidate, error)
+
 	// ClaimCandidate selects an episode's best selectable candidate and marks it active,
 	// counting the attempt and taking the lease, in one transaction. Selectable means
 	// available, not disqualified, pending or failed, and attempted fewer than MaxAttempts
@@ -294,8 +306,10 @@ type Store interface {
 	// ReleaseCandidate it requires owner's active claim.
 	MarkRetrieved(ctx context.Context, candidateID int64, owner, filename string, f tv.FileInfo) error
 
-	// Queue returns the download queue in the order to download it: every wanted episode in
-	// a series that isn't paused that is being downloaded or has a selectable candidate.
+	// Queue returns the download queue in the order to download it: every episode in a
+	// series that isn't paused that is being downloaded or has a selectable candidate, and is
+	// either wanted or has a pinned candidate. The pin is the user choosing a file for an
+	// episode, which queues it whatever its status, to replace a file it has, say.
 	// Episodes the user positioned come first, by position, then the rest by air date, with
 	// unknown dates last. A claim whose lease is older than staleBefore is marked Resume.
 	Queue(ctx context.Context, maxAttempts int, staleBefore time.Time) ([]QueueItem, error)

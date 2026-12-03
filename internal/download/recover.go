@@ -30,6 +30,18 @@ func (d *Downloader) Recover(ctx context.Context) ([]*Result, error) {
 		c := claim.Primary()
 		tempExists := exists(c.TempPath)
 		if c.DestPath == "" && tempExists {
+			v := d.verdict(ctx, claim)
+			if errors.Is(v, ErrSuperseded) {
+				// The user chose another file, so this partial is no use to anyone.
+				if _, err := d.opts.Store.TakeOverClaim(ctx, c.ID, d.opts.Owner, before); err == nil {
+					log.Info("discarding an interrupted download: another candidate was chosen", "candidate_id", c.ID)
+					if err := d.releaser(ctx, c, &Attempt{})(store.Release{Disposition: tv.DispositionPending,
+						Reason: "another candidate was chosen", Refund: true}); err != nil {
+						log.Info("couldn't let go of a download", "candidate_id", c.ID, "error", err)
+					}
+				}
+				continue
+			}
 			if wanted, err := d.stillWanted(ctx, claim); err != nil || wanted {
 				continue
 			}
@@ -64,8 +76,12 @@ func (d *Downloader) Recover(ctx context.Context) ([]*Result, error) {
 }
 
 // stillWanted reports whether any of a claim's episodes is wanted, current, and in a series
-// that isn't paused. A paused series keeps its claims for when it's resumed.
+// that isn't paused, or the claim is the file the user chose. A paused series keeps its claims
+// for when it's resumed.
 func (d *Downloader) stillWanted(ctx context.Context, claim *store.Claim) (bool, error) {
+	if claim.Primary().Pinned {
+		return true, nil
+	}
 	for _, c := range claim.Candidates {
 		ep, err := d.opts.Store.Episode(ctx, c.EpisodeID)
 		if err != nil {

@@ -40,6 +40,11 @@ var (
 	// ErrUnwanted means the download stopped because none of its episodes is wanted any more.
 	ErrUnwanted = errors.New("no longer wanted")
 
+	// ErrSuperseded means the download stopped because the user chose another candidate for
+	// its episode. The partial is discarded, since that file isn't wanted, and the attempt
+	// given back, since it wasn't the file's fault.
+	ErrSuperseded = errors.New("another candidate was chosen")
+
 	// ErrPreempted is the cause to cancel a download's context with when something more
 	// important needs its slot. The claim is let go, keeping the partial and giving back the
 	// attempt, so the episode resumes where it stopped when its turn comes again.
@@ -242,6 +247,13 @@ func (d *Downloader) Episode(ctx context.Context, req Request) (*Result, error) 
 		if !errors.Is(err, tv.ErrCandidateRejected) || req.CandidateID != 0 {
 			return res, err
 		}
+		// The chosen file for an episode that isn't wanted was a replacement, and no other
+		// file was asked for in its place.
+		if claim.Primary().Pinned {
+			if now, eerr := st.Episode(ctx, ep.ID); eerr == nil && !now.Status.Wanted() {
+				return res, err
+			}
+		}
 		claim = nil
 	}
 }
@@ -404,7 +416,7 @@ func (d *Downloader) run(ctx context.Context, j *job, claim *store.Claim, res *R
 	if !j.req.NoVerify {
 		verifier = retrieve.NewMediaVerifier(j.criteria(c), d.opts.Probes)
 	}
-	dctx, stop := d.keepAlive(ctx, claim)
+	dctx, stop := d.keepAlive(ctx, claim, j.req.CandidateID != 0)
 	err = r.Retrieve(dctx, retrieve.Request{Candidate: c, Dest: sink, Verify: verifier,
 		Progress: func(p retrieve.Progress) {
 			if j.req.Progress != nil {
@@ -432,6 +444,10 @@ func (d *Downloader) run(ctx context.Context, j *job, claim *store.Claim, res *R
 		log.Info("download stopped: no longer wanted", "candidate_id", c.ID)
 		return errors.Join(ErrUnwanted, release(store.Release{Disposition: tv.DispositionPending,
 			Reason: "no longer wanted", Refund: true, KeepTemp: true}))
+	case errors.Is(cause, ErrSuperseded):
+		log.Info("download stopped: another candidate was chosen", "candidate_id", c.ID)
+		return errors.Join(ErrSuperseded, release(store.Release{Disposition: tv.DispositionPending,
+			Reason: "another candidate was chosen", Refund: true}))
 	case errors.Is(cause, ErrPreempted):
 		log.Info("download paused for another", "candidate_id", c.ID)
 		return errors.Join(ErrPreempted, release(store.Release{Disposition: tv.DispositionPending,
@@ -484,22 +500,31 @@ func (d *Downloader) releaser(ctx context.Context, c *tv.Candidate, attempt *Att
 	}
 }
 
-// keepAlive renews the claim's lease while a download runs, and stops the download when its
-// episodes stop being wanted. Checking on each beat means a status change made anywhere,
-// another process included, reaches the download within a beat, and Recheck brings the beat
-// forward for a change made in this process. The returned stop ends it and reports why the
-// download's context was cancelled, if it was.
+// keepAlive renews the claim's lease while a download runs, and stops the download when it
+// stops being wanted: its episodes are no longer wanted, or the user chose another candidate.
+// Checking on each beat means a change made anywhere, another process included, reaches the
+// download within a beat, and Recheck brings the beat forward for a change made in this
+// process. The returned stop ends it and reports why the download's context was cancelled, if
+// it was.
 //
-// Only a change counts. A download of an episode that wasn't wanted when it started (asked for
-// by hand, say, to replace a file already had) is left to finish.
-func (d *Downloader) keepAlive(ctx context.Context, claim *store.Claim) (context.Context, func() error) {
+// For an episode's status only a change counts: a download asked for by hand of an episode
+// that isn't wanted is left to finish. So is one asked for by hand to take a particular
+// candidate (explicit), though another is chosen. Any other download claimed the chosen
+// candidate if there was one, so another chosen now was chosen since, and stops it.
+func (d *Downloader) keepAlive(ctx context.Context, claim *store.Claim, explicit bool) (context.Context, func() error) {
 	candidateID := claim.Primary().ID
-	watch, err := d.wanted(ctx, claim)
-	if err != nil {
-		log.Debug("can't tell whether the download is wanted, so not watching", "candidate_id", candidateID, "error", err)
-	}
 	dctx, cancel := context.WithCancelCause(ctx)
+	// Registered before the first look, so a Recheck from here on wakes the loop, and one
+	// that came before is answered by the look itself.
 	wake, unregister := d.register(claim)
+	initial := d.verdict(ctx, claim)
+	if initial != nil && !errors.Is(initial, ErrUnwanted) && !errors.Is(initial, ErrSuperseded) {
+		log.Debug("can't tell whether the download is wanted, so not watching", "candidate_id", candidateID, "error", initial)
+	}
+	watch := initial == nil || errors.Is(initial, ErrSuperseded) && !explicit
+	if watch && errors.Is(initial, ErrSuperseded) {
+		cancel(initial)
+	}
 	// beat renews the lease and, when watching, checks the download is still wanted. It
 	// reports whether the download has been stopped.
 	beat := func() bool {
@@ -516,12 +541,12 @@ func (d *Downloader) keepAlive(ctx context.Context, claim *store.Claim) (context
 		if !watch {
 			return false
 		}
-		switch wanted, err := d.wanted(dctx, claim); {
-		case err != nil:
-			log.Debug("can't tell whether the download is still wanted", "candidate_id", candidateID, "error", err)
-		case !wanted:
-			cancel(ErrUnwanted)
+		switch v := d.verdict(dctx, claim); {
+		case errors.Is(v, ErrUnwanted), errors.Is(v, ErrSuperseded):
+			cancel(v)
 			return true
+		case v != nil:
+			log.Debug("can't tell whether the download is still wanted", "candidate_id", candidateID, "error", v)
 		}
 		return false
 	}
@@ -607,20 +632,40 @@ func (d *Downloader) Recheck(episodeIDs []int64) {
 	}
 }
 
-// wanted reports whether any episode the claim covers is wanted. Unlike stillWanted, a paused
-// series doesn't count: pausing leaves a running download alone, but ignoring its episode
-// mustn't, paused or not.
-func (d *Downloader) wanted(ctx context.Context, claim *store.Claim) (bool, error) {
+// verdict says whether a claim's download is still wanted: nil if so, ErrSuperseded if the user
+// has chosen another candidate for its episode, and ErrUnwanted if none of its episodes is
+// wanted and its candidate isn't the chosen one either. Any other error means it couldn't
+// tell. Unlike stillWanted, a paused series doesn't count: pausing leaves a running download
+// alone, but ignoring its episode mustn't, paused or not.
+func (d *Downloader) verdict(ctx context.Context, claim *store.Claim) error {
+	primary := claim.Primary()
+	maxAttempts := d.opts.Config(ctx).Retrievers.MaxAttempts
+	cands, err := d.opts.Store.ListCandidates(ctx, primary.EpisodeID)
+	if err != nil {
+		return err
+	}
+	for _, c := range cands {
+		if c.Pinned && c.ID != primary.ID && c.Selectable(maxAttempts) {
+			return ErrSuperseded
+		}
+	}
 	for _, c := range claim.Candidates {
 		ep, err := d.opts.Store.Episode(ctx, c.EpisodeID)
 		if err != nil {
-			return false, err
+			return err
 		}
 		if !ep.Orphaned && ep.Status.Wanted() {
-			return true, nil
+			return nil
 		}
 	}
-	return false, nil
+	// None of its episodes is wanted, which is fine when this is the file the user chose: a
+	// replacement for one already had.
+	for _, c := range cands {
+		if c.ID == primary.ID && c.Pinned {
+			return nil
+		}
+	}
+	return ErrUnwanted
 }
 
 func (j *job) criteria(c *tv.Candidate) media.Criteria {

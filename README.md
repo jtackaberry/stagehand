@@ -126,9 +126,14 @@ pinned candidate always comes first. Candidates are numbered as `candidates list
 
 - List an episode's candidates (`*` marks the next one to be taken): `stagehand candidates list 3 s02e05`
 - Include unavailable and disqualified ones: `stagehand candidates list 3 s02e05 --all`
-- Always take the third one: `stagehand candidates pin 3 s02e05 3`
+- Choose the third one: `stagehand candidates pin 3 s02e05 3`. Whatever became of it before,
+  it's tried again. If the episode is already downloaded, the chosen one replaces its file
+  once it has verified, and if a different one is downloading, that stops and the chosen one
+  takes its place in the queue.
 - Go back to choosing by score: `stagehand candidates unpin 3 s02e05`
 - Never take the first one: `stagehand candidates exclude 3 s02e05 1 --reason "bad encode"`
+- Give up on the one downloading, or next to download, and take the next best:
+  `stagehand candidates skip 3 s02e05`
 
 ## Downloading
 
@@ -164,6 +169,8 @@ next check, or a `queue retry`, before it's tried again.
   download slot, the download it displaces pauses and resumes later from where it stopped. A
   running `stagehand run` notices within a minute.
 - See what finished in the last week: `stagehand queue history`, or `--days 30`
+- Stop wanting an episode that's queued: `stagehand queue cancel 3 s02e05`. A replacement for
+  a file you have is withdrawn, keeping the file.
 - Download everything queued, without `run`: `stagehand queue run`
 - Download just the next few: `stagehand queue run --limit 3`
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.urandom.ca/stagehand/internal/app"
 	"go.urandom.ca/stagehand/internal/search"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
@@ -36,16 +37,29 @@ var (
 
 	candidatesPinCmd = &cobra.Command{
 		Use:   "pin <series> <code> <n>",
-		Short: "Make selection take this candidate regardless of score",
-		Args:  cobra.ExactArgs(3),
-		RunE:  runCandidatesPin,
+		Short: "Choose this candidate for the episode, whatever its score",
+		Long: "Gives the candidate a fresh start whatever became of it before, and queues the " +
+			"episode even if it isn't wanted: for an episode already had, that replaces its " +
+			"file once the new one has verified. A download of another candidate stops and " +
+			"discards its partial, and the chosen one takes its place in the queue.",
+		Args: cobra.ExactArgs(3),
+		RunE: runCandidatesPin,
 	}
 
 	candidatesUnpinCmd = &cobra.Command{
 		Use:   "unpin <series> <code>",
 		Short: "Return an episode to choosing by score",
+		Long: "For an episode that isn't wanted, that takes it out of the queue, stopping a " +
+			"replacement in progress.",
+		Args: cobra.ExactArgs(2),
+		RunE: runCandidatesUnpin,
+	}
+
+	candidatesSkipCmd = &cobra.Command{
+		Use:   "skip <series> <code>",
+		Short: "Exclude the candidate being downloaded, or next to be, and take the next best",
 		Args:  cobra.ExactArgs(2),
-		RunE:  runCandidatesUnpin,
+		RunE:  runCandidatesSkip,
 	}
 
 	candidatesExcludeCmd = &cobra.Command{
@@ -66,13 +80,8 @@ func init() {
 	f.BoolVar(&candidatesFlags.all, "all", false, `include unavailable and disqualified candidates`)
 	f.BoolVar(&candidatesFlags.explain, "explain", false, `show each candidate's score breakdown`)
 	candidatesExcludeCmd.Flags().StringVar(&candidatesFlags.reason, "reason", "excluded by user", `why, for the record`)
-	candidatesCmd.AddCommand(candidatesListCmd, candidatesPinCmd, candidatesUnpinCmd, candidatesExcludeCmd)
+	candidatesCmd.AddCommand(candidatesListCmd, candidatesPinCmd, candidatesUnpinCmd, candidatesExcludeCmd, candidatesSkipCmd)
 	rootCmd.AddCommand(candidatesCmd)
-}
-
-// selectable mirrors the store's selection rule, to mark the candidate a claim would take.
-func selectable(c *tv.Candidate, maxAttempts int) bool {
-	return c.Available && !c.Disqualified && c.Disposition.Selectable() && c.Attempts < maxAttempts
 }
 
 func runCandidatesList(cmd *cobra.Command, args []string) error {
@@ -104,7 +113,7 @@ func runCandidatesList(cmd *cobra.Command, args []string) error {
 		// While one is being retrieved a claim takes nothing, so nothing is next.
 		if !slices.ContainsFunc(cands, func(c *tv.Candidate) bool { return c.Disposition == tv.DispositionActive }) {
 			for _, c := range cands {
-				if selectable(c, maxAttempts) {
+				if c.Selectable(maxAttempts) {
 					l.Next = c.ID
 					break
 				}
@@ -217,7 +226,7 @@ func oneEpisode(ctx context.Context, st store.Store, seriesArg, code string) (*t
 
 func runCandidatesPin(cmd *cobra.Command, args []string) error {
 	ctx := context.Background()
-	stagehand, err := openStore(ctx)
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
@@ -226,34 +235,16 @@ func runCandidatesPin(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := stagehand.Store.PinCandidate(ctx, c.ID, true); err != nil {
-		return err
+	if c, err = stagehand.ChooseCandidate(ctx, c.ID); err != nil {
+		return managerError(err)
 	}
-	fmt.Fprintf(stdout(cmd), "%s: pinned %s\n", ep.Code(), c.Filename)
-	// A pin can't make an ineligible candidate eligible, and saying nothing would leave the
-	// user wondering why it isn't taken.
-	if max := stagehand.Settings.Config(ctx).Retrievers.MaxAttempts; !selectable(c, max) {
-		fmt.Fprintf(stdout(cmd), "note: it won't be selected while it's %s\n", whyNot(c, max))
-	}
+	fmt.Fprintf(stdout(cmd), "%s: chose %s\n", ep.Code(), c.Filename)
 	return nil
-}
-
-func whyNot(c *tv.Candidate, maxAttempts int) string {
-	switch {
-	case !c.Available:
-		return "unavailable (missing from the latest search)"
-	case c.Disqualified:
-		return "disqualified"
-	case !c.Disposition.Selectable():
-		return string(c.Disposition)
-	default:
-		return fmt.Sprintf("out of attempts (%d of %d)", c.Attempts, maxAttempts)
-	}
 }
 
 func runCandidatesUnpin(cmd *cobra.Command, args []string) error {
 	ctx := context.Background()
-	stagehand, err := openStore(ctx)
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
@@ -262,20 +253,29 @@ func runCandidatesUnpin(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	cands, err := stagehand.Store.ListCandidates(ctx, ep.ID)
+	if err := stagehand.Unchoose(ctx, ep.ID); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout(cmd), "%s: choosing by score\n", ep.Code())
+	return nil
+}
+
+func runCandidatesSkip(cmd *cobra.Command, args []string) error {
+	ctx := context.Background()
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
-	for _, c := range cands {
-		if c.Pinned {
-			if err := stagehand.Store.PinCandidate(ctx, c.ID, false); err != nil {
-				return err
-			}
-			fmt.Fprintf(stdout(cmd), "%s: unpinned %s\n", ep.Code(), c.Filename)
-			return nil
-		}
+	defer stagehand.Close()
+	ep, err := oneEpisode(ctx, stagehand.Store, args[0], args[1])
+	if err != nil {
+		return err
 	}
-	fmt.Fprintf(stdout(cmd), "%s: nothing was pinned\n", ep.Code())
+	c, err := stagehand.SkipCandidate(ctx, ep.ID)
+	if err != nil {
+		return managerError(err)
+	}
+	fmt.Fprintf(stdout(cmd), "%s: now taking %s\n", ep.Code(), c.Filename)
 	return nil
 }
 

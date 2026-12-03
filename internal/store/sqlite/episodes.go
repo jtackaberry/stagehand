@@ -379,6 +379,14 @@ func (s *Store) SetEpisodeStatus(ctx context.Context, episodeIDs []int64, status
 			if err := requireRow(res, "episode", id); err != nil {
 				return err
 			}
+			// Both say not to download the episode, and a chosen candidate left pinned would
+			// keep queueing it.
+			if status == tv.StatusIgnore || status == tv.StatusHave {
+				if _, err := tx.ExecContext(ctx, `UPDATE episode_candidates SET pinned = 0
+					WHERE episode_id = ? AND pinned = 1`, id); err != nil {
+					return fmt.Errorf("unpinning episode %d's candidates: %w", id, err)
+				}
+			}
 		}
 		return nil
 	})
