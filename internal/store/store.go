@@ -294,10 +294,18 @@ type Store interface {
 	// ReleaseCandidate it requires owner's active claim.
 	MarkRetrieved(ctx context.Context, candidateID int64, owner, filename string, f tv.FileInfo) error
 
-	// Queue returns the episodes there is something to download for, in the order to
-	// download them: wanted, in a series that isn't paused, with a selectable candidate or a
-	// claim whose lease is older than staleBefore. Air date first, unknown dates last.
+	// Queue returns the download queue in the order to download it: every wanted episode in
+	// a series that isn't paused that is being downloaded or has a selectable candidate.
+	// Episodes the user positioned come first, by position, then the rest by air date, with
+	// unknown dates last. A claim whose lease is older than staleBefore is marked Resume.
 	Queue(ctx context.Context, maxAttempts int, staleBefore time.Time) ([]QueueItem, error)
+
+	// SetQueuePositions gives the episodes positions in that order, ahead of everything
+	// else, and takes away the position of every other episode that had one.
+	SetQueuePositions(ctx context.Context, episodeIDs []int64) error
+
+	// Retrievals lists the downloads finished at or after since, most recent first.
+	Retrievals(ctx context.Context, since time.Time) ([]Retrieval, error)
 
 	// TempPathInUse reports whether a temp path is held by an active claim, or recorded by a
 	// candidate that could still be claimed to resume it. A partial nobody can use is stray.
@@ -317,15 +325,44 @@ type Store interface {
 	SetRetrievalError(ctx context.Context, episodeIDs []int64, message string) error
 }
 
-// QueueItem is one episode waiting to be downloaded.
+// QueueItem is one episode in the download queue: being downloaded, or waiting to be.
 type QueueItem struct {
 	EpisodeID int64  `json:"episode_id"`
 	SeriesID  int64  `json:"series_id"`
 	Series    string `json:"series"`
 	Code      string `json:"code"`
 	Airdate   string `json:"airdate,omitempty"`
-	// Resume is set when the episode has a stale claim to pick up.
-	Resume bool `json:"resume"`
+	// Position is where the user put the episode in the queue, zero when they haven't.
+	Position int `json:"position,omitempty"`
+
+	// CandidateID, Filename and Size are the candidate being downloaded, or the one that
+	// would be claimed next.
+	CandidateID int64  `json:"candidate_id"`
+	Filename    string `json:"filename"`
+	Size        int64  `json:"size"`
+
+	// Active is set when the candidate is claimed, and Owner says by whom. Resume is set too
+	// when the claim's lease has lapsed, so the claim is there for anyone to pick up.
+	Active bool   `json:"active"`
+	Owner  string `json:"owner,omitempty"`
+	Resume bool   `json:"resume"`
+}
+
+// Retrieval is one finished download, for the history.
+type Retrieval struct {
+	EpisodeID int64  `json:"episode_id"`
+	SeriesID  int64  `json:"series_id"`
+	Series    string `json:"series"`
+	Code      string `json:"code"`
+	// CandidateID and Release are the candidate retrieved and its release name.
+	CandidateID int64     `json:"candidate_id"`
+	Release     string    `json:"release"`
+	Size        int64     `json:"size"`
+	RetrievedAt time.Time `json:"retrieved_at"`
+	// Filename is the episode's file now, relative to its series directory, which differs
+	// from what this retrieval wrote once something has replaced it. Empty if the episode
+	// has no file.
+	Filename string `json:"filename,omitempty"`
 }
 
 // ClaimOptions are how to claim.

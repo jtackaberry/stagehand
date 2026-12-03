@@ -17,7 +17,17 @@ import (
 
 // selectable is the condition for a candidate a claim may take. Its one parameter is the
 // attempt limit.
-const selectable = `available = 1 AND disqualified = 0 AND disposition IN ('pending', 'failed') AND attempts < ?`
+var selectable = selectableAs("")
+
+// selectableAs is the selectable condition over the candidate table aliased as alias, for
+// subqueries where bare column names would be ambiguous. Empty means no alias.
+func selectableAs(alias string) string {
+	if alias != "" {
+		alias += "."
+	}
+	return alias + `available = 1 AND ` + alias + `disqualified = 0 AND ` + alias +
+		`disposition IN ('pending', 'failed') AND ` + alias + `attempts < ?`
+}
 
 // A claim's candidates are the active ones sharing its temp path. Every candidate in a claim
 // gets the same temp path, and chooseTempPath never gives a claim a path another active claim
@@ -510,7 +520,7 @@ func (s *Store) MarkRetrieved(ctx context.Context, candidateID int64, owner, fil
 		// Each episode takes its own candidate's score, which for one file is the same score
 		// unless the episodes were ranked at different times.
 		if _, err := tx.ExecContext(ctx, `UPDATE episodes SET status = ?, filename = ?, file_size = ?,
-				file_width = ?, file_height = ?, file_codec = ?,
+				file_width = ?, file_height = ?, file_codec = ?, queue_position = NULL,
 				file_score = (SELECT c.score FROM episode_candidates c WHERE c.episode_id = episodes.id
 					AND c.disposition = 'active' AND c.temp_path = ? AND c.claim_owner = ?),
 				retrieval_error = NULL, retrieval_error_at = NULL,
@@ -521,8 +531,8 @@ func (s *Store) MarkRetrieved(ctx context.Context, candidateID int64, owner, fil
 			return fmt.Errorf("recording candidate %d's file: %w", candidateID, err)
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE episode_candidates SET disposition = 'retrieved', reason = NULL,
-				temp_path = NULL, dest_path = NULL, claim_owner = NULL, heartbeat_at = NULL
-			WHERE `+inOwnedClaim, tempPath, owner); err != nil {
+				temp_path = NULL, dest_path = NULL, claim_owner = NULL, heartbeat_at = NULL, retrieved_at = ?
+			WHERE `+inOwnedClaim, formatTime(time.Now()), tempPath, owner); err != nil {
 			return fmt.Errorf("marking candidate %d retrieved: %w", candidateID, err)
 		}
 		// The partial has been renamed into place.
@@ -567,17 +577,21 @@ func (s *Store) SetRetrievalError(ctx context.Context, episodeIDs []int64, messa
 
 // Queue implements store.Store.
 func (s *Store) Queue(ctx context.Context, maxAttempts int, staleBefore time.Time) ([]store.QueueItem, error) {
+	// The candidate shown is the active one when there is one, which is the claim's primary
+	// only for a one-episode file but is always this episode's own, and otherwise the one
+	// ClaimCandidate would choose.
 	rows, err := s.reader.QueryContext(ctx, `
-		SELECT e.id, e.series_id, s.name, e.season, e.episode, e.airdate,
-			EXISTS (SELECT 1 FROM episode_candidates c WHERE c.episode_id = e.id AND c.disposition = 'active'
-				AND (c.heartbeat_at IS NULL OR c.heartbeat_at < ?)) AS resume
+		SELECT e.id, e.series_id, s.name, e.season, e.episode, e.airdate, e.queue_position,
+			c.id, c.filename, c.size, c.disposition = 'active', c.claim_owner,
+			c.disposition = 'active' AND (c.heartbeat_at IS NULL OR c.heartbeat_at < ?)
 		FROM episodes e JOIN series s ON s.id = e.series_id
+		JOIN episode_candidates c ON c.id = (
+			SELECT x.id FROM episode_candidates x WHERE x.episode_id = e.id
+				AND (x.disposition = 'active' OR (`+selectableAs("x")+`))
+			ORDER BY x.disposition = 'active' DESC, x.pinned DESC, x.score DESC, x.size DESC, x.id LIMIT 1)
 		WHERE e.status IN (?, ?) AND e.orphaned = 0 AND s.paused = 0
-			AND (resume OR (
-				NOT EXISTS (SELECT 1 FROM episode_candidates a WHERE a.episode_id = e.id AND a.disposition = 'active')
-				AND EXISTS (SELECT 1 FROM episode_candidates c WHERE c.episode_id = e.id AND `+selectable+`)))
-		ORDER BY e.airdate IS NULL, e.airdate, e.season, e.episode, e.id`,
-		formatTime(staleBefore), int(tv.StatusNeed), int(tv.StatusNeedForced), maxAttempts)
+		ORDER BY e.queue_position IS NULL, e.queue_position, e.airdate IS NULL, e.airdate, e.season, e.episode, e.id`,
+		formatTime(staleBefore), maxAttempts, int(tv.StatusNeed), int(tv.StatusNeedForced))
 	if err != nil {
 		return nil, fmt.Errorf("reading the download queue: %w", err)
 	}
@@ -586,14 +600,65 @@ func (s *Store) Queue(ctx context.Context, maxAttempts int, staleBefore time.Tim
 	for rows.Next() {
 		var it store.QueueItem
 		var season, episode int
-		var airdate sql.NullString
-		if err := rows.Scan(&it.EpisodeID, &it.SeriesID, &it.Series, &season, &episode, &airdate, &it.Resume); err != nil {
+		var airdate, owner sql.NullString
+		var position sql.NullInt64
+		if err := rows.Scan(&it.EpisodeID, &it.SeriesID, &it.Series, &season, &episode, &airdate, &position,
+			&it.CandidateID, &it.Filename, &it.Size, &it.Active, &owner, &it.Resume); err != nil {
 			return nil, fmt.Errorf("reading the download queue: %w", err)
 		}
-		it.Code, it.Airdate = tv.FormatCode(season, episode), airdate.String
+		it.Code, it.Airdate, it.Owner = tv.FormatCode(season, episode), airdate.String, owner.String
+		it.Position = int(position.Int64)
 		items = append(items, it)
 	}
 	return items, rows.Err()
+}
+
+// SetQueuePositions implements store.Store.
+func (s *Store) SetQueuePositions(ctx context.Context, episodeIDs []int64) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE episodes SET queue_position = NULL WHERE queue_position IS NOT NULL`); err != nil {
+			return fmt.Errorf("clearing queue positions: %w", err)
+		}
+		for i, id := range episodeIDs {
+			res, err := tx.ExecContext(ctx, `UPDATE episodes SET queue_position = ? WHERE id = ?`, i+1, id)
+			if err != nil {
+				return fmt.Errorf("positioning episode %d: %w", id, err)
+			}
+			if err := requireRow(res, "episode", id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Retrievals implements store.Store.
+func (s *Store) Retrievals(ctx context.Context, since time.Time) ([]store.Retrieval, error) {
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT e.id, e.series_id, s.name, e.season, e.episode, c.id, c.filename, c.size, c.retrieved_at, e.filename
+		FROM episode_candidates c JOIN episodes e ON e.id = c.episode_id JOIN series s ON s.id = e.series_id
+		WHERE c.retrieved_at >= ? ORDER BY c.retrieved_at DESC, c.id DESC`, formatTime(since))
+	if err != nil {
+		return nil, fmt.Errorf("reading finished downloads: %w", err)
+	}
+	defer rows.Close()
+	var out []store.Retrieval
+	for rows.Next() {
+		var r store.Retrieval
+		var season, episode int
+		var at string
+		var filename sql.NullString
+		if err := rows.Scan(&r.EpisodeID, &r.SeriesID, &r.Series, &season, &episode, &r.CandidateID, &r.Release,
+			&r.Size, &at, &filename); err != nil {
+			return nil, fmt.Errorf("reading finished downloads: %w", err)
+		}
+		if r.RetrievedAt, err = parseTime(at); err != nil {
+			return nil, fmt.Errorf("reading finished downloads: %w", err)
+		}
+		r.Code, r.Filename = tv.FormatCode(season, episode), filename.String
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // TempPathInUse implements store.Store.

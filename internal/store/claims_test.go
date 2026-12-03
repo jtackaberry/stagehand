@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -401,5 +402,94 @@ func testRemoveSeriesUnderClaim(t *testing.T, name string, new backendFunc) {
 	}
 	if err := st.Heartbeat(ctx, claim.Primary().ID, owner); !errors.Is(err, store.ErrLeaseLost) {
 		t.Errorf("heartbeat after removal = %v, want ErrLeaseLost", err)
+	}
+}
+
+// The queue holds episodes being downloaded as well as those waiting, naming the candidate
+// each has or would claim. Positioned episodes lead, and leave the queue's arrangement once
+// retrieved, which the history then records.
+func testQueue(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+	eps := candidateEpisodes(t, st, 3)
+	for _, ep := range eps {
+		if _, err := st.ReplaceCandidates(ctx, []store.CandidateSet{{EpisodeID: ep, Searcher: "easynews",
+			Candidates: []tv.Candidate{cand(fmt.Sprint("best", ep), 20), cand(fmt.Sprint("pin", ep), 10)}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.PinCandidate(ctx, byKey(t, st, eps[0], fmt.Sprint("pin", eps[0])).ID, true); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := st.ClaimCandidate(ctx, eps[1], claimOpts(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := func() []store.QueueItem {
+		t.Helper()
+		items, err := st.Queue(ctx, 3, time.Now().Add(-time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return items
+	}
+	order := func(items []store.QueueItem) []int64 {
+		var ids []int64
+		for _, it := range items {
+			ids = append(ids, it.EpisodeID)
+		}
+		return ids
+	}
+
+	items := queue()
+	if !slices.Equal(order(items), eps) {
+		t.Fatalf("queue %v, want %v in episode order", order(items), eps)
+	}
+	if it := items[0]; it.Filename != fmt.Sprint("pin", eps[0])+".mkv" || it.Active {
+		t.Errorf("first item %+v, want its pinned candidate, waiting", it)
+	}
+	if it := items[1]; !it.Active || it.Resume || it.Owner != owner || it.CandidateID != claim.Primary().ID {
+		t.Errorf("second item %+v, want the live claim", it)
+	}
+
+	if err := st.SetQueuePositions(ctx, []int64{eps[2], eps[1]}); err != nil {
+		t.Fatal(err)
+	}
+	if got := order(queue()); !slices.Equal(got, []int64{eps[2], eps[1], eps[0]}) {
+		t.Errorf("after positioning: %v", got)
+	}
+	// A new arrangement replaces the old: eps[2] loses its position.
+	if err := st.SetQueuePositions(ctx, []int64{eps[1]}); err != nil {
+		t.Fatal(err)
+	}
+	if got := order(queue()); !slices.Equal(got, []int64{eps[1], eps[0], eps[2]}) {
+		t.Errorf("after repositioning: %v", got)
+	}
+
+	before := time.Now().Add(-time.Second)
+	if err := st.MarkRetrieved(ctx, claim.Primary().ID, owner, "e2.mkv", tv.FileInfo{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Retrievals(ctx, before)
+	if err != nil || len(got) != 1 || got[0].EpisodeID != eps[1] || got[0].Filename != "e2.mkv" || got[0].RetrievedAt.IsZero() {
+		t.Errorf("Retrievals = %+v, %v, want the one just retrieved", got, err)
+	}
+	if got, _ := st.Retrievals(ctx, time.Now().Add(time.Hour)); len(got) != 0 {
+		t.Errorf("Retrievals from the future = %+v", got)
+	}
+	if got := order(queue()); !slices.Equal(got, []int64{eps[0], eps[2]}) {
+		t.Errorf("after retrieving: %v", got)
+	}
+	// Wanted again, with something new to download, it rejoins in air-date order rather than
+	// at the position it had.
+	if err := st.SetEpisodeStatus(ctx, eps[1:2], tv.StatusNeed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ReplaceCandidates(ctx, []store.CandidateSet{{EpisodeID: eps[1], Searcher: "easynews",
+		Candidates: []tv.Candidate{cand("again", 5)}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := order(queue()); !slices.Equal(got, eps) {
+		t.Errorf("wanted again: %v, want %v", got, eps)
 	}
 }
