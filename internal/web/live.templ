@@ -1,0 +1,74 @@
+package web
+
+import (
+	"strconv"
+
+	"go.urandom.ca/stagehand/internal/events"
+)
+
+// partial wraps content for an htmx partial swap: htmx puts it into target the way swap says.
+// One stream message carries several, each aimed at its own element.
+templ partial(target, swap string) {
+	<hx-partial hx-target={ target } hx-swap={ swap }>
+		{ children... }
+	</hx-partial>
+}
+
+// toastMarker asks the toaster for a toast, in the marker form the toast component's script
+// picks up. It's written out here rather than with toast.Toast because that only renders
+// a timeout above zero, and an error toast needs one below: the toaster then never closes it,
+// so it waits for the user to dismiss it.
+templ toastMarker(t events.Toast) {
+	<div
+		data-templ-toast
+		data-templ-type={ string(t.Type) }
+		if t.Title != "" {
+			data-templ-title={ t.Title }
+		}
+		if t.Description != "" {
+			data-templ-description={ t.Description }
+		}
+		if t.Type == events.ToastError {
+			data-templ-timeout="-1"
+		}
+	></div>
+}
+
+// globalProgress is overall download progress: on desktop a small bar, the percentage and the
+// combined rate in the top bar, and on phones a thin bar along the top edge. It's hidden,
+// rather than left out, when nothing is downloading, so the region always has an element for
+// a morph to match.
+templ globalProgress(s progressSummary) {
+	<a
+		id="global-progress-link"
+		href={ href(ctx, "/") }
+		hidden?={ s.Active == 0 }
+		title={ plural(s.Active, "download", "downloads") + " running" }
+		aria-label={ progressLabel(s) }
+		class="flex h-full items-center gap-2 md:rounded-md md:bg-black/50 md:px-3 md:py-1.5 md:text-xs md:text-white/90 md:hover:bg-black/30"
+	>
+		<span class="block h-full w-full overflow-hidden bg-white/10 md:h-1.5 md:w-20 md:shrink-0 md:rounded-full">
+			if s.Percent() >= 0 {
+				<span
+					class="block h-full bg-primary transition-[width] duration-700 ease-linear"
+					style={ templ.SafeCSS("width: " + strconv.Itoa(s.Percent()) + "%") }
+				></span>
+			} else {
+				// No size known yet, so only that something is moving.
+				<span class="block h-full w-full animate-pulse bg-primary/60"></span>
+			}
+		</span>
+		if s.Percent() >= 0 {
+			<span class="hidden tabular-nums md:inline">{ strconv.Itoa(s.Percent()) }%</span>
+		}
+		<span class="hidden whitespace-nowrap tabular-nums md:inline">{ formatRate(s.Rate) }</span>
+	</a>
+}
+
+func progressLabel(s progressSummary) string {
+	label := "Downloads: "
+	if p := s.Percent(); p >= 0 {
+		label += strconv.Itoa(p) + "% done, "
+	}
+	return label + formatRate(s.Rate)
+}

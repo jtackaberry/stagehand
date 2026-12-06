@@ -169,7 +169,8 @@ retrievers:
   enabled: []
 
 notifiers:
-  # Nothing is sent until you name a notifier here.
+  # Nothing is sent to these until you name one here. The web UI's toasts are separate: see
+  # web below.
   enabled: []
   #  - email
   #  - kodi
@@ -209,6 +210,11 @@ notifiers:
     # Where Kodi sees the library, if it differs from misc.tvdir. Leave empty when Kodi runs
     # on the same host with the same paths.
     tvdir: ""
+
+  web:
+    # Show a toast in every open web UI page when episodes arrive. It's on unless you turn it
+    # off here, whatever enabled above lists.
+    enabled: true
 
   webhook:
     url: ""

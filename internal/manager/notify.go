@@ -21,12 +21,25 @@ const notifyTimeout = 3 * time.Minute
 // Notifiers builds the enabled notifiers, or only the one named, which must be enabled too.
 // They're built per use, so a changed setting applies to the next notification. Any that
 // can't be built are reported in the error, alongside those that could.
+//
+// The web notifier is enabled by notifiers.web.enabled rather than by being listed in
+// notifiers.enabled, and comes first: it can't fail or take time, so its toast goes out
+// whatever the others make of the event.
 func (m *Manager) Notifiers(ctx context.Context, name string) ([]notify.Notifier, error) {
 	cfg := m.config(ctx)
+	var out []notify.Notifier
+	if name == notify.WebName {
+		if !cfg.Notifiers.Web.Enabled {
+			return nil, configErrorf("the web notifier isn't enabled (notifiers.web.enabled)")
+		}
+		return []notify.Notifier{notify.NewWeb(m.events)}, nil
+	}
 	if name != "" && !slices.Contains(cfg.Notifiers.Enabled, name) {
 		return nil, configErrorf("notifier %q isn't enabled (notifiers.enabled is %v)", name, cfg.Notifiers.Enabled)
 	}
-	var out []notify.Notifier
+	if name == "" && cfg.Notifiers.Web.Enabled {
+		out = append(out, notify.NewWeb(m.events))
+	}
 	var errs []error
 	for _, n := range cfg.Notifiers.Enabled {
 		if name != "" && n != name {
@@ -47,6 +60,8 @@ func (m *Manager) Notifiers(ctx context.Context, name string) ([]notify.Notifier
 				continue
 			}
 			out = append(out, k)
+		case notify.WebName:
+			// Enabled by its own setting, and listing it here as well changes nothing.
 		default:
 			errs = append(errs, configErrorf("notifiers.enabled: %q is not a notifier (want email or kodi)", n))
 		}

@@ -205,6 +205,8 @@ func (m *Manager) search(ctx context.Context, st store.Store, s *tv.Series, all,
 	if err != nil {
 		return out, err
 	}
+	m.publishSeries(s.ID)
+	m.publishQueue()
 	log.Info("candidates saved", "series", s.Name, "inserted", saved.Inserted, "updated", saved.Updated,
 		"unavailable", saved.Unavailable, "deleted", saved.Deleted)
 	out.Saved = &saved

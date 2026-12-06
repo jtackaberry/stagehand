@@ -33,7 +33,12 @@ func (m *Manager) Download(req download.Request) *task.Future[*download.Result] 
 		// queue processor can preempt it to free the slot.
 		ctx, preempt := context.WithCancelCause(ctx)
 		defer preempt(nil)
+		// Deferred ahead of the registration's end, so it runs after it: by then the queue no
+		// longer shows the episode downloading. The context is the one the download ran
+		// under, which may be done by then.
+		defer m.publishEpisodes(context.WithoutCancel(ctx), []int64{req.EpisodeID})
 		defer m.queue.register(req.EpisodeID, preempt)()
+		m.publishQueue()
 		progress := req.Progress
 		req.Progress = func(c *tv.Candidate, p retrieve.Progress) {
 			em.Progress(p.Position, p.Total, c.Filename)

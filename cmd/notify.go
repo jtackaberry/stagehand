@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -65,6 +66,15 @@ func runNotifyTest(cmd *cobra.Command, args []string) error {
 		}
 		fmt.Fprintf(cmd.ErrOrStderr(), "skipping: %v\n", err)
 	}
+	// A toast published here would reach only the pages this process serves, and it serves
+	// none. The web UI's Settings page sends a test toast instead.
+	notifiers = slices.DeleteFunc(notifiers, func(n notify.Notifier) bool {
+		if n.Name() == notify.WebName {
+			fmt.Fprintf(stdout(cmd), "%s: skipped, since only stagehand run shows toasts (use Settings in the web UI)\n", n.Name())
+			return true
+		}
+		return false
+	})
 	if len(notifiers) == 0 {
 		return usageErrorf("no notifiers are enabled (notifiers.enabled)")
 	}

@@ -1,7 +1,10 @@
 package web
 
 import (
+	"net/url"
+
 	"go.urandom.ca/stagehand/internal/web/components"
+	"go.urandom.ca/stagehand/internal/web/components/button"
 	"go.urandom.ca/stagehand/internal/web/components/dropdownmenu"
 	"go.urandom.ca/stagehand/internal/web/components/icon"
 	"go.urandom.ca/stagehand/internal/web/components/toast"
@@ -30,8 +33,13 @@ templ layout(p page) {
 			<script src={ asset(ctx, "vendor/hx-sse.js") }></script>
 			<script src={ asset(ctx, "vendor/hx-alpine-compat.js") }></script>
 			<script src={ asset(ctx, "vendor/Sortable.min.js") }></script>
-			// Deferred, so it starts after every classic script above, including any that
-			// register Alpine components on alpine:init.
+			// Our scripts are modules, which import each other by relative URL. Assets are only
+			// served under hashed names, so the import map points each plain name at its
+			// hashed one.
+			@templ.Raw(importMap(ctx))
+			// Modules are deferred, and deferred scripts run in document order, so this runs
+			// before Alpine starts and its alpine:init listener registers the components in time.
+			<script type="module" src={ asset(ctx, "js/app.js") }></script>
 			<script defer src={ asset(ctx, "vendor/alpine-3.17.6.min.js") }></script>
 			@components.Scripts(asset(ctx, components.Bundle))
 		</head>
@@ -43,9 +51,20 @@ templ layout(p page) {
 				{ children... }
 			</main>
 			@tabBar(p.Section)
+			// The page's one live update stream. It carries only partials aimed at their own
+			// elements, so the connection element itself never swaps. hx-sse reconnects by
+			// itself once a stream has been open. The second trigger is for the connection
+			// status component, to retry a first connection that never opened.
+			<div
+				id="live"
+				hidden
+				hx-sse:connect={ string(href(ctx, "/events?page="+url.QueryEscape(currentPath(ctx)))) }
+				hx-trigger="load, stagehand-reconnect"
+				hx-swap="none"
+			></div>
 			// Live updates append toasts here, and the toaster shows them.
 			<div id="toast-sink" hidden></div>
-			@toast.Toaster()
+			@toast.Toaster(toast.ToasterProps{Timeout: 6000})
 		</body>
 	</html>
 }
@@ -80,8 +99,18 @@ templ topBar(current section) {
 			// Overall download progress. In the bar on desktop, and on phones a thin strip
 			// fixed along the top edge, since the phone bar has no room beside the logo.
 			<div id="global-progress" class="fixed inset-x-0 top-[env(safe-area-inset-top)] z-50 h-0.5 md:static md:h-auto md:w-56"></div>
-			// Shows while the live-update connection is down.
-			<div id="connection-status"></div>
+			// Shows while the live update stream is down.
+			<div id="connection-status" x-data="connectionStatus">
+				<span
+					x-cloak
+					x-show="lost"
+					role="status"
+					class="flex items-center gap-1.5 rounded-md bg-black/60 px-2.5 py-1.5 text-xs text-amber-200"
+				>
+					@icon.LoaderCircle(icon.Props{Size: 14, Class: "animate-spin", Attributes: templ.Attributes{"aria-hidden": "true"}})
+					Reconnecting
+				</span>
+			</div>
 			<nav aria-label="Secondary" class="hidden items-center gap-1 md:flex">
 				for _, e := range navSecondary {
 					@topLink(e, current)
@@ -195,5 +224,26 @@ templ notFoundPage(path string) {
 		<p class="mt-4">
 			<a href={ href(ctx, "/") } class="text-primary underline-offset-4 hover:underline">Go to Downloads</a>
 		</p>
+	}
+}
+
+templ settingsPage(p page) {
+	@layout(p) {
+		<h1 class="text-2xl font-semibold tracking-tight">{ p.Title }</h1>
+		<p class="mt-2 text-muted-foreground">Nothing here yet.</p>
+		<section class="mt-8">
+			<h2 class="text-lg font-medium">Notifications</h2>
+			<p class="mt-1 text-sm text-muted-foreground">
+				Shows a toast in every open Stagehand page. Kodi and email aren't sent anything.
+			</p>
+			@button.Button(button.Props{
+				Class:      "mt-3",
+				Variant:    button.VariantOutline,
+				Attributes: templ.Attributes{"hx-post": string(href(ctx, "/settings/test-toast")), "hx-swap": "none"},
+			}) {
+				@icon.BellRing(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
+				Send test toast
+			}
+		</section>
 	}
 }

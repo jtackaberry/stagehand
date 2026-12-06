@@ -137,6 +137,8 @@ notifiers:
     individual: true
     # Kodi's view of misc.tvdir, for path remapping when Kodi runs elsewhere.
     tvdir: ""
+  web:
+    enabled: true
   webhook:
     url: ""
     method: POST

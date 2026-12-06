@@ -137,6 +137,7 @@ func (l *Library) cacheImage(ctx context.Context, s *tv.Series, kind store.Image
 		log.Info("couldn't store artwork", "series", s.Name, "kind", kind, "error", err)
 		return
 	}
+	l.changed(s.ID)
 	log.Debug("artwork cached", "series", s.Name, "kind", kind, "url", url, "bytes", len(data))
 }
 

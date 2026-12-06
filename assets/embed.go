@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -86,4 +87,17 @@ func Path(name string) string {
 func Lookup(hashed string) (*Asset, bool) {
 	a, ok := byHashed[hashed]
 	return a, ok
+}
+
+// Glob returns the names of the embedded assets matching pattern, as path.Match sees it,
+// sorted.
+func Glob(pattern string) []string {
+	var out []string
+	for name := range byName {
+		if ok, _ := path.Match(pattern, name); ok {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

@@ -19,6 +19,7 @@ import (
 	"go.urandom.ca/stagehand/internal/app"
 	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/download"
+	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/library"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/provider"
@@ -52,6 +53,9 @@ type Options struct {
 	// HTTPCache uses the development response cache for provider and search calls. Downloads
 	// never use it.
 	HTTPCache bool
+	// Events is where the manager announces changes, for live views to follow. Nil gives the
+	// manager a bus of its own, which nothing outside hears unless it asks Events for it.
+	Events *events.Bus
 }
 
 // Manager holds the constructed components.
@@ -64,6 +68,7 @@ type Options struct {
 type Manager struct {
 	app    *app.App
 	opts   Options
+	events *events.Bus
 	tasks  *task.Registry
 	cancel context.CancelFunc
 	loop   *loop
@@ -81,8 +86,14 @@ type Manager struct {
 // Operations run under ctx, so cancelling it stops them.
 func New(ctx context.Context, a *app.App, opts Options) *Manager {
 	ctx, cancel := context.WithCancel(ctx)
-	return &Manager{app: a, opts: opts, tasks: task.NewRegistry(ctx), cancel: cancel, loop: newLoop(),
-		queue: newQueue()}
+	bus := opts.Events
+	if bus == nil {
+		bus = events.New()
+	}
+	m := &Manager{app: a, opts: opts, events: bus, tasks: task.NewRegistry(ctx), cancel: cancel,
+		loop: newLoop(), queue: newQueue()}
+	m.tasks.Observe(m.publishTask)
+	return m
 }
 
 // Close stops running operations and waits for them, then pauses this process's download
@@ -111,6 +122,9 @@ func (m *Manager) Close(ctx context.Context) error {
 
 // App is what the manager was built over.
 func (m *Manager) App() *app.App { return m.app }
+
+// Events is the bus the manager announces changes on.
+func (m *Manager) Events() *events.Bus { return m.events }
 
 // Tasks is the registry operations run in.
 func (m *Manager) Tasks() *task.Registry { return m.tasks }
@@ -176,7 +190,7 @@ func (m *Manager) Library(ctx context.Context) (*library.Library, error) {
 		return nil, err
 	}
 	m.library = library.New(st, providers, m.tasks, library.Options{Separator: cfg.Naming.Separator,
-		Images: images, Language: cfg.Misc.Language})
+		Images: images, Language: cfg.Misc.Language, Changed: m.publishSeries})
 	return m.library, nil
 }
 
@@ -223,6 +237,7 @@ func (m *Manager) SetEpisodeStatus(ctx context.Context, ids []int64, status tv.S
 	if err := st.SetEpisodeStatus(ctx, ids, status); err != nil {
 		return err
 	}
+	m.publishEpisodes(ctx, ids)
 	if !status.Wanted() {
 		if d := m.existingDownloader(); d != nil {
 			d.Recheck(ids)

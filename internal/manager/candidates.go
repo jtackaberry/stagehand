@@ -31,6 +31,7 @@ func (m *Manager) ChooseCandidate(ctx context.Context, candidateID int64) (*tv.C
 	}
 	log.Info("candidate chosen", "episode_id", c.EpisodeID, "candidate_id", c.ID, "file", c.Filename)
 	m.recheck(c.EpisodeID)
+	m.publishEpisodes(ctx, []int64{c.EpisodeID})
 	return c, nil
 }
 
@@ -94,6 +95,7 @@ func (m *Manager) SkipCandidate(ctx context.Context, episodeID int64) (*tv.Candi
 		return chosen, err
 	}
 	log.Info("candidate skipped", "episode_id", episodeID, "candidate_id", current.ID, "file", current.Filename)
+	m.publishEpisodes(ctx, []int64{episodeID})
 	return chosen, nil
 }
 
@@ -139,6 +141,7 @@ func (m *Manager) Unchoose(ctx context.Context, episodeID int64) error {
 		}
 	}
 	m.recheck(episodeID)
+	m.publishEpisodes(ctx, []int64{episodeID})
 	return nil
 }
 

@@ -75,6 +75,10 @@ type Options struct {
 	// CacheTTL and CacheMaxStale bound the use of cached provider data, zero meaning
 	// DefaultCacheTTL and DefaultCacheMaxStale.
 	CacheTTL, CacheMaxStale time.Duration
+	// Changed, when set, is told the id of each series whose stored details or episodes the
+	// library has just changed: added, refreshed, renumbered, promoted or given artwork. It's
+	// how a live view learns to re-read a series, so it must return quickly.
+	Changed func(seriesID int64)
 }
 
 // Library manages subscriptions.
@@ -97,6 +101,13 @@ func New(st Store, providers Providers, tasks *task.Registry, opts Options) *Lib
 	opts.CacheTTL = cmp.Or(opts.CacheTTL, DefaultCacheTTL)
 	opts.CacheMaxStale = cmp.Or(opts.CacheMaxStale, DefaultCacheMaxStale)
 	return &Library{store: st, providers: providers, tasks: tasks, opts: opts}
+}
+
+// changed reports a change to a series to whoever asked to hear.
+func (l *Library) changed(seriesID int64) {
+	if l.opts.Changed != nil {
+		l.opts.Changed(seriesID)
+	}
 }
 
 // Catalogue says what a new subscription wants of the episodes that have already aired.
@@ -200,6 +211,7 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 		}
 		return 0, err
 	}
+	l.changed(id)
 	log.Info("subscribed", "series", id, "name", fetched.Name, "path", sub.Path, "episodes", len(fetched.Episodes),
 		"wanted", counts[tv.StatusNeed], "ignored", counts[tv.StatusIgnore])
 	em.Progress(0, 0, "fetching artwork")
@@ -259,6 +271,7 @@ func (l *Library) Promote(ctx context.Context, obsoleteWindow time.Duration) (in
 	}
 	now := l.opts.Now()
 	var ids []int64
+	promoted := map[int64]bool{}
 	for _, e := range undecided {
 		s := series[e.SeriesID]
 		if s == nil || !e.Eligible(now, s.Schedule(), obsoleteWindow) {
@@ -266,6 +279,7 @@ func (l *Library) Promote(ctx context.Context, obsoleteWindow time.Duration) (in
 		}
 		log.Debug("promoting", "series", s.Name, "code", e.Code(), "airdate", e.Airdate)
 		ids = append(ids, e.ID)
+		promoted[s.ID] = true
 	}
 	if len(ids) == 0 {
 		log.Debug("nothing to promote", "undecided", len(undecided))
@@ -274,6 +288,9 @@ func (l *Library) Promote(ctx context.Context, obsoleteWindow time.Duration) (in
 	n, err := l.store.PromoteEpisodes(ctx, ids)
 	if err != nil {
 		return 0, err
+	}
+	for id := range promoted {
+		l.changed(id)
 	}
 	if n > 0 {
 		log.Info("episodes now wanted", "count", n)
@@ -453,6 +470,7 @@ func (l *Library) switchPreferred(ctx context.Context, em task.Emitter, req Swit
 	if err != nil {
 		return tv.EpisodePlan{}, fmt.Errorf("storing %s: %w", s.Name, err)
 	}
+	l.changed(s.ID)
 	log.Info("preferred provider switched", "series", s.Name, "provider", req.Provider)
 	reportPlan(s, plan)
 	return plan, nil
@@ -501,6 +519,7 @@ func (l *Library) refreshOnce(ctx context.Context, seriesID int64) ([]string, er
 	if err != nil {
 		return nil, fmt.Errorf("storing %s: %w", s.Name, err)
 	}
+	l.changed(seriesID)
 	reportPlan(s, plan)
 	l.updateImages(ctx, seriesID)
 	if refresh.Verdict != nil {

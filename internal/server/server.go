@@ -139,7 +139,11 @@ func (s *Server) Run(ctx context.Context) error {
 	// Suppress logging for health check endpoint
 	router.HandleFunc("GET /healthz", middleware.SilenceLoggingHandlerFunc(s.handleHealthZ))
 	// Everything else is the UI, which claims the remaining paths for its 404 page.
-	web.New(s.manager, s.basePrefix).Routes(router)
+	ui := web.New(s.manager, s.basePrefix)
+	ui.Routes(router)
+	// Shutdown waits for responses to finish, and the UI's live update streams don't until
+	// told to, so without this a shutdown would wait on any open tab forever.
+	server.RegisterOnShutdown(ui.Shutdown)
 
 	log.Info("starting server", "addr", addr, "request_logging", s.requestLogging)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {

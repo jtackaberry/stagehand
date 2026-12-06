@@ -91,6 +91,7 @@ func (m *Manager) UpdateSubscription(ctx context.Context, seriesID int64, change
 	if err := st.UpdateSubscription(ctx, seriesID, sub); err != nil {
 		return nil, err
 	}
+	m.publishSeries(seriesID)
 	updated, err := st.Series(ctx, seriesID)
 	if err != nil {
 		return nil, err
@@ -179,6 +180,8 @@ func (m *Manager) RemoveSeries(ctx context.Context, seriesID int64) (*tv.Series,
 		return nil, err
 	}
 	log.Info("series removed", "series", s.Name, "id", s.ID)
+	m.publishSeries(s.ID)
+	m.publishQueue()
 	running := m.downloadsOf(ids)
 	if d := m.existingDownloader(); d != nil {
 		d.Recheck(ids)

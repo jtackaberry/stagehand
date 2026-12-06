@@ -6,14 +6,20 @@ package web
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/a-h/templ"
 
 	"go.urandom.ca/stagehand/assets"
+	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
+	"go.urandom.ca/stagehand/internal/notify"
 )
 
 // Web holds what the UI's handlers need.
@@ -21,12 +27,22 @@ type Web struct {
 	manager *manager.Manager
 	// base is the path prefix the UI is served under behind a reverse proxy, without a
 	// trailing slash, or "" at the root.
-	base string
+	base     string
+	progress *progressFeed
+	// done is closed when the server shuts down, which ends the live update streams.
+	done     chan struct{}
+	shutdown sync.Once
 }
 
 // New returns the UI for m, served under base (such as "/stagehand", or "" for the root).
 func New(m *manager.Manager, base string) *Web {
-	return &Web{manager: m, base: base}
+	return &Web{manager: m, base: base, progress: newProgressFeed(m), done: make(chan struct{})}
+}
+
+// Shutdown ends the live update streams. A graceful HTTP shutdown waits for every response
+// to finish, and a stream never would, so the server calls this as it begins shutting down.
+func (w *Web) Shutdown() {
+	w.shutdown.Do(func() { close(w.done) })
 }
 
 // Routes registers the UI's pages on mux. It claims "/" as a catch-all, so unknown paths get
@@ -37,7 +53,9 @@ func (w *Web) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /library/add", w.page(page{Title: "Add series", Section: sectionLibrary}))
 	mux.HandleFunc("GET /series/{id}", w.handleSeries)
 	mux.HandleFunc("GET /upcoming", w.page(page{Title: "Upcoming", Section: sectionUpcoming}))
-	mux.HandleFunc("GET /settings", w.page(page{Title: "Settings", Section: sectionSettings}))
+	mux.HandleFunc("GET /settings", w.handleSettings)
+	mux.HandleFunc("POST /settings/test-toast", w.handleTestToast)
+	mux.HandleFunc("GET /events", w.handleEvents)
 	mux.HandleFunc("GET /log", w.page(page{Title: "Log", Section: sectionLog}))
 	mux.HandleFunc("/", w.handleNotFound)
 }
@@ -70,7 +88,8 @@ func (w *Web) handleNotFound(rw http.ResponseWriter, r *http.Request) {
 // fails partway produces a clean 500 instead of half a page under a 200.
 func (w *Web) render(rw http.ResponseWriter, r *http.Request, status int, c templ.Component) {
 	var buf bytes.Buffer
-	if err := c.Render(withBase(r.Context(), w.base), &buf); err != nil {
+	ctx := context.WithValue(withBase(r.Context(), w.base), pathKey{}, r.URL.Path)
+	if err := c.Render(ctx, &buf); err != nil {
 		log.Error("rendering page failed", "path", r.URL.Path, "error", err)
 		http.Error(rw, "internal error rendering the page", http.StatusInternalServerError)
 		return
@@ -82,7 +101,17 @@ func (w *Web) render(rw http.ResponseWriter, r *http.Request, status int, c temp
 	rw.Write(buf.Bytes())
 }
 
-type baseKey struct{}
+type (
+	baseKey struct{}
+	pathKey struct{}
+)
+
+// currentPath is the path of the page being rendered, without the base path, which the page's
+// live update stream names to say which page it's for.
+func currentPath(ctx context.Context) string {
+	p, _ := ctx.Value(pathKey{}).(string)
+	return p
+}
 
 func withBase(ctx context.Context, base string) context.Context {
 	return context.WithValue(ctx, baseKey{}, base)
@@ -98,4 +127,49 @@ func href(ctx context.Context, path string) templ.SafeURL {
 func asset(ctx context.Context, name string) string {
 	base, _ := ctx.Value(baseKey{}).(string)
 	return base + assets.Path(name)
+}
+
+func (w *Web) handleSettings(rw http.ResponseWriter, r *http.Request) {
+	w.render(rw, r, http.StatusOK, settingsPage(page{Title: "Settings", Section: sectionSettings}))
+}
+
+// handleTestToast sends a test notification through the web notifier only, so it shows a
+// toast in every open page and never reaches Kodi or email.
+func (w *Web) handleTestToast(rw http.ResponseWriter, r *http.Request) {
+	notifiers, err := w.manager.Notifiers(r.Context(), notify.WebName)
+	if err == nil {
+		ev := notify.Event{Kind: notify.KindTest, Message: "Test toast sent at " + time.Now().Format("15:04:05")}
+		for _, n := range notifiers {
+			err = errors.Join(err, n.Notify(r.Context(), ev))
+		}
+	}
+	if err != nil {
+		log.Info("test toast not sent", "error", err)
+		// The page asked with no swap, but htmx still applies the partial in an error
+		// response, so the error shows as a toast in the tab that asked.
+		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+		rw.WriteHeader(http.StatusConflict)
+		t := events.Toast{Title: "Couldn't send a test toast", Description: err.Error(), Type: events.ToastError}
+		partial("#toast-sink", "beforeend").Render(templ.WithChildren(r.Context(), toastMarker(t)), rw)
+		return
+	}
+	log.Debug("test toast sent")
+	rw.WriteHeader(http.StatusNoContent)
+}
+
+// importMap returns the import map that resolves our modules' relative imports to the hashed
+// URLs the assets are served under. JSON encoding escapes <, > and &, so the result is safe
+// inside a script element.
+func importMap(ctx context.Context) string {
+	imports := map[string]string{}
+	for _, name := range assets.Glob("js/*.js") {
+		base, _ := ctx.Value(baseKey{}).(string)
+		imports[base+assets.URLPrefix+name] = asset(ctx, name)
+	}
+	b, err := json.Marshal(map[string]any{"imports": imports})
+	if err != nil {
+		// A map of strings always encodes.
+		panic(err)
+	}
+	return `<script type="importmap">` + string(b) + `</script>`
 }

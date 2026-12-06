@@ -275,6 +275,7 @@ func (m *Manager) align(ctx context.Context, st store.Store) (bool, error) {
 			log.Info("pausing a download for one ahead of it in the queue", "episode_id", id)
 			l.preempting = true
 			l.preempt(download.ErrPreempted)
+			m.publishQueue()
 		}
 	}
 	for _, it := range head {
@@ -328,6 +329,9 @@ func (m *Manager) startQueued(it store.QueueItem) {
 			q.held[it.EpisodeID] = "nothing retrieved"
 		}
 		q.mu.Unlock()
+		// The download announced its end already, but whether the episode is now held is
+		// only known here.
+		m.publishQueue()
 		poke(q.wake)
 	}()
 }
@@ -447,6 +451,7 @@ func (m *Manager) MoveInQueue(ctx context.Context, episodeID int64, index int) e
 	}
 	log.Info("moved in the download queue", "series", moved.Series, "code", moved.Code, "from", from, "to", index)
 	m.queue.release(episodeID)
+	m.publishQueue()
 	return nil
 }
 
@@ -462,6 +467,7 @@ func (m *Manager) Retry(ctx context.Context, episodeIDs []int64) (int64, error) 
 		return n, err
 	}
 	m.queue.release(episodeIDs...)
+	m.publishEpisodes(ctx, episodeIDs)
 	return n, nil
 }
 

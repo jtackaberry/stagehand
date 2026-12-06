@@ -234,6 +234,14 @@ type Notifiers struct {
 	Email   EmailNotifier   `mapstructure:"email"`
 	Kodi    KodiNotifier    `mapstructure:"kodi"`
 	Webhook WebhookNotifier `mapstructure:"webhook"`
+	Web     WebNotifier     `mapstructure:"web"`
+}
+
+// WebNotifier shows a toast in every open web UI page when episodes arrive. It's switched on
+// and off here rather than by naming it in Enabled, so that a user who lists only kodi there
+// doesn't lose the toasts without meaning to.
+type WebNotifier struct {
+	Enabled bool `mapstructure:"enabled"`
 }
 
 type EmailNotifier struct {

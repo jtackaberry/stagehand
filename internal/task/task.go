@@ -307,12 +307,30 @@ func (e emitter) Log(msg string) {
 type Registry struct {
 	ctx context.Context
 
-	wg sync.WaitGroup
+	wg       sync.WaitGroup
+	observer atomic.Pointer[Observer]
 
 	mu     sync.Mutex
 	next   int64
 	active map[string]*Handle    // by id
 	keyed  map[dedupeKey]*Handle // running operations started with a key
+}
+
+// Observer hears about every operation of a registry as it starts and as it ends. ev is the
+// Started event, or the terminal Done or Failed one. It's called on the operation's goroutine,
+// so it must return quickly, and it mustn't call back into the operation's handle.
+type Observer func(h *Handle, ev Event)
+
+// Observe sets the registry's observer, replacing any before it. Set it before starting
+// operations, or the ones already running are only heard from when they end.
+func (r *Registry) Observe(fn Observer) {
+	r.observer.Store(&fn)
+}
+
+func (r *Registry) observe(h *Handle, ev Event) {
+	if fn := r.observer.Load(); fn != nil {
+		(*fn)(h, ev)
+	}
 }
 
 // dedupeKey scopes a caller's key to the kind of operation, so a sync and a refresh that
@@ -441,15 +459,18 @@ func (r *Registry) run(ctx context.Context, h *Handle, fn func(context.Context, 
 
 		h.mu.Lock()
 		h.err = err
+		var final Event
 		if err != nil {
-			h.publish(Event{Type: Failed, Message: err.Error(), Err: err})
+			final = Event{Type: Failed, Message: err.Error(), Err: err}
 		} else {
 			// Set before Done is published, so anyone reacting to Done can read it.
 			h.result = result
-			h.publish(Event{Type: Done, Result: result})
+			final = Event{Type: Done, Result: result}
 		}
+		h.publish(final)
 		h.mu.Unlock()
 		close(h.done)
+		r.observe(h, final)
 
 		if err != nil {
 			log.Debug("operation failed", "id", h.id, "elapsed", time.Since(start), "error", err)
@@ -458,6 +479,7 @@ func (r *Registry) run(ctx context.Context, h *Handle, fn func(context.Context, 
 		}
 	}()
 
+	r.observe(h, Event{Type: Started, Message: string(h.kind)})
 	result, err = protect(ctx, h, fn)
 	returned = true
 }
