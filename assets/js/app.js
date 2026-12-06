@@ -24,29 +24,44 @@ document.addEventListener('alpine:init', () => {
     failures: 0,
 
     /**
-     * Follows the page's stream through hx-sse's events. They fire on the connection
-     * element, which never swaps, so listening there directly is enough.
+     * Follows the page's stream through hx-sse's events, which bubble from the connection
+     * element. They're heard on the document, because the element is replaced when the
+     * page's query changes (the Downloads page's range, say), and listeners on the old one
+     * would go with it.
      */
     init() {
-      const live = Utils.required(document.getElementById('live'), '#live');
-      live.addEventListener('htmx:sse:after:connection', () => this.connected());
-      live.addEventListener('htmx:sse:error', () => this.dropped());
+      /**
+       * Runs fn for events from the connection element only.
+       *
+       * @param {string} type
+       * @param {(live: HTMLElement, ev: Event) => void} fn
+       */
+      const onLive = (type, fn) => {
+        document.addEventListener(type, (ev) => {
+          const target = ev.target;
+          if (target instanceof HTMLElement && target.id === 'live') fn(target, ev);
+        });
+      };
+      onLive('htmx:sse:after:connection', () => this.connected());
+      onLive('htmx:sse:error', () => this.dropped());
       // Fired before each reconnection attempt as well as before the first connection, and
       // only attempts after the first mean the stream was lost.
-      live.addEventListener('htmx:sse:before:connection', (ev) => {
+      onLive('htmx:sse:before:connection', (_, ev) => {
         const detail = /** @type {CustomEvent<{connection?: {attempt?: number}}>} */ (ev).detail;
         if ((detail.connection?.attempt ?? 0) > 0) this.dropped();
       });
       // The stream ended for good, which with unlimited reconnects only happens when
-      // something cancelled it. Start it again, unless the element itself went away.
-      live.addEventListener('htmx:sse:close', (ev) => {
+      // something cancelled it. Start it again, unless the element itself went away: htmx
+      // cleaning up an element it's replacing says "cleanup", and the replacement connects
+      // by itself.
+      onLive('htmx:sse:close', (live, ev) => {
         const detail = /** @type {CustomEvent<{reason?: string}>} */ (ev).detail;
-        if (detail.reason !== 'removed') this.retry(live);
+        if (detail.reason !== 'removed' && detail.reason !== 'cleanup' && live.isConnected) this.retry(live);
       });
       // A first connection that failed (the server restarting as the page loaded, say) is
       // an ordinary request error, which hx-sse never sees, so it doesn't retry it.
-      live.addEventListener('htmx:error', (ev) => {
-        if (ev.target === live) this.retry(live);
+      onLive('htmx:error', (live) => {
+        if (live.isConnected) this.retry(live);
       });
     },
 

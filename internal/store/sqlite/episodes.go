@@ -280,6 +280,14 @@ func (s *Store) Episode(ctx context.Context, episodeID int64) (*tv.Episode, erro
 func (s *Store) ListEpisodes(ctx context.Context, f store.EpisodeFilter) ([]*tv.Episode, error) {
 	var where []string
 	var args []any
+	if len(f.IDs) > 0 {
+		// Bound one by one, which is fine for the few hundred a page asks about. SQLite's
+		// limit on parameters is 32766.
+		where = append(where, "id IN ("+placeholders(len(f.IDs))+")")
+		for _, id := range f.IDs {
+			args = append(args, id)
+		}
+	}
 	if f.SeriesID != nil {
 		where, args = append(where, "series_id = ?"), append(args, *f.SeriesID)
 	}

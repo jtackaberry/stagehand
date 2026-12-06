@@ -56,3 +56,27 @@ func TestEpisodeAirTiming(t *testing.T) {
 		})
 	}
 }
+
+// The UI's episode codes don't follow the naming templates, so they're pinned here.
+func TestDisplayCode(t *testing.T) {
+	ep := func(season, episode int, airdate string) *Episode {
+		return &Episode{Season: season, Episode: episode, Airdate: airdate}
+	}
+	cases := []struct {
+		id   Identifier
+		eps  []*Episode
+		want string
+	}{
+		{IdentifierEpcode, []*Episode{ep(1, 5, "2026-01-02")}, "s01e05"},
+		{IdentifierEpcode, []*Episode{ep(1, 1, ""), ep(1, 2, "")}, "s01e01-e02"},
+		{IdentifierEpcode, []*Episode{ep(1, 12, ""), ep(2, 1, "")}, "s01e12-s02e01"},
+		{IdentifierDate, []*Episode{ep(2026, 41, "2026-12-03")}, "2026-12-03"},
+		{IdentifierDate, []*Episode{ep(2026, 41, "")}, "s2026e41"},
+		{IdentifierEpcode, nil, ""},
+	}
+	for _, c := range cases {
+		if got := DisplayCode(c.id, c.eps...); got != c.want {
+			t.Errorf("DisplayCode(%s, %d episodes) = %q, want %q", c.id, len(c.eps), got, c.want)
+		}
+	}
+}

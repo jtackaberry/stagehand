@@ -14,6 +14,15 @@ templ partial(target, swap string) {
 	</hx-partial>
 }
 
+// liveConnection is the page's one live update stream. It carries only partials aimed at their
+// own elements, so the element itself never swaps, except when the page's query changes and a
+// replacement reconnects with the new one. hx-sse reconnects by itself once a stream has been
+// open. The second trigger is for the connection status component, to retry a first
+// connection that never opened.
+templ liveConnection(url string) {
+	<div id="live" hidden hx-sse:connect={ url } hx-trigger="load, stagehand-reconnect" hx-swap="none"></div>
+}
+
 // toastMarker asks the toaster for a toast, in the marker form the toast component's script
 // picks up. It's written out here rather than with toast.Toast because that only renders
 // a timeout above zero, and an error toast needs one below: the toaster then never closes it,

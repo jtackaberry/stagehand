@@ -1,0 +1,186 @@
+package web
+
+import (
+	"strconv"
+	"time"
+
+	"go.urandom.ca/stagehand/internal/manager"
+	"go.urandom.ca/stagehand/internal/web/components/icon"
+)
+
+// Episode pieces every page shows the same way: the code chip, the state with its details,
+// and a download's progress. They render from manager.EpisodeState alone, so a page can't
+// show an episode differently from another page, or from the CLI.
+
+// episodeChip is an episode's code (s01e05, s01e01-e02, or an air date), as tv.DisplayCode
+// gives it.
+templ episodeChip(code string) {
+	<span class="inline-flex shrink-0 items-center rounded-md bg-secondary px-1.5 py-0.5 font-mono text-xs text-secondary-foreground tabular-nums">
+		{ code }
+	</span>
+}
+
+// timeAgo is a time relative to now, with the full time in its tooltip.
+templ timeAgo(now, t time.Time) {
+	<time datetime={ isoTime(t) } title={ absTime(t) }>{ relTime(now, t) }</time>
+}
+
+// episodeStatus is an episode's state: a badge, and the details that state shows beneath it.
+// episodeID names the progress cell, which live progress updates aim at.
+templ episodeStatus(episodeID int64, st manager.EpisodeState, now time.Time) {
+	<div class="flex min-w-0 flex-col items-start gap-1 text-xs sm:items-end">
+		<span class={ "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium", stateTone(st) }>
+			if st.State == manager.StateSearching {
+				@icon.LoaderCircle(icon.Props{Size: 12, Class: "animate-spin", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			}
+			{ st.Label }
+		</span>
+		switch st.State {
+			case manager.StateDownloading:
+				@progressCellBox(episodeID, st.Queue)
+			case manager.StateReplacing:
+				@replacingDetail(episodeID, st)
+			case manager.StateQueued:
+				@queuedDetail(st)
+			case manager.StateElsewhere:
+				<span class="text-muted-foreground">in another Stagehand process</span>
+			case manager.StateFailed:
+				if st.Queue != nil && st.Queue.Reason != "" {
+					<span class="line-clamp-2 text-destructive sm:text-right" title={ st.Queue.Reason }>{ st.Queue.Reason }</span>
+				}
+				@checkTimes(st, now)
+			case manager.StateNoUsable:
+				<span class="text-muted-foreground sm:text-right">{ versionsPhrase(st) }</span>
+				@checkTimes(st, now)
+			case manager.StateNotSearched, manager.StateNotFound:
+				@checkTimes(st, now)
+		}
+		if st.Paused && st.State != manager.StateQueued {
+			<span class="text-muted-foreground">series paused</span>
+		}
+	</div>
+}
+
+// queuedDetail says where a queued episode is, or why it isn't moving.
+templ queuedDetail(st manager.EpisodeState) {
+	if st.QueuePosition > 0 {
+		<span class="text-muted-foreground tabular-nums">{ "#" + strconv.Itoa(st.QueuePosition) } in the queue</span>
+	} else if st.Paused {
+		<span class="text-muted-foreground">series paused</span>
+	}
+}
+
+// replacingDetail is what the replacement download is doing.
+templ replacingDetail(episodeID int64, st manager.EpisodeState) {
+	if q := st.Queue; q != nil {
+		switch q.State {
+			case manager.QueueDownloading, manager.QueuePausing:
+				@progressCellBox(episodeID, q)
+			case manager.QueueElsewhere:
+				<span class="text-muted-foreground">downloading in another Stagehand process</span>
+			case manager.QueueHeld:
+				<span class="line-clamp-2 text-destructive sm:text-right" title={ q.Reason }>failed: { q.Reason }</span>
+			default:
+				<span class="text-muted-foreground tabular-nums">{ "#" + strconv.Itoa(st.QueuePosition) } in the queue</span>
+		}
+	}
+}
+
+// checkTimes is when the episode was last searched for and when the next check is, each left
+// out when unknown.
+templ checkTimes(st manager.EpisodeState, now time.Time) {
+	if !st.LastSearched.IsZero() || !st.NextCheck.IsZero() {
+		<span class="text-muted-foreground sm:text-right">
+			if !st.LastSearched.IsZero() {
+				{ "searched " }
+				@timeAgo(now, st.LastSearched)
+			}
+			if !st.LastSearched.IsZero() && !st.NextCheck.IsZero() {
+				{ " · " }
+			}
+			if !st.NextCheck.IsZero() {
+				{ "next check " }
+				@timeAgo(now, st.NextCheck)
+			}
+		</span>
+	}
+}
+
+// progressCellBox is the element live progress updates aim at, holding the cell.
+templ progressCellBox(episodeID int64, q *manager.QueueEntry) {
+	<div id={ progressCellID(episodeID) } class="w-full sm:w-56">
+		@progressCell(q)
+	</div>
+}
+
+// progressCell is a download's progress: a bar, the percentage and the rate. It's pushed
+// about once a second while the download runs.
+templ progressCell(q *manager.QueueEntry) {
+	if q == nil || q.Progress == nil {
+		<span class="text-muted-foreground">
+			if q != nil && q.State == manager.QueuePausing {
+				pausing
+			} else {
+				starting
+			}
+		</span>
+	} else {
+		<div class="flex flex-col gap-1">
+			<div
+				class="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+				role="progressbar"
+				aria-label="Download progress"
+				aria-valuemin="0"
+				aria-valuemax="100"
+				if percentOf(q.Progress) >= 0 {
+					aria-valuenow={ strconv.Itoa(percentOf(q.Progress)) }
+				}
+			>
+				if p := percentOf(q.Progress); p >= 0 {
+					<div class="h-full rounded-full bg-primary transition-[width] duration-700 ease-linear" style={ templ.SafeCSS("width: " + strconv.Itoa(p) + "%") }></div>
+				} else {
+					<div class="h-full w-full animate-pulse bg-primary/60"></div>
+				}
+			</div>
+			<div class="flex justify-between gap-2 text-muted-foreground tabular-nums">
+				<span>
+					if p := percentOf(q.Progress); p >= 0 {
+						{ strconv.Itoa(p) }% of { formatSize(q.Progress.Total) }
+					} else {
+						{ formatSize(q.Progress.Position) }
+					}
+					if q.State == manager.QueuePausing {
+						{ " · pausing" }
+					}
+				</span>
+				<span>{ formatRate(q.Progress.Rate) }</span>
+			</div>
+		</div>
+	}
+}
+
+func percentOf(p *manager.DownloadProgress) int {
+	if p == nil || p.Total <= 0 {
+		return -1
+	}
+	return int(min(100, p.Position*100/p.Total))
+}
+
+// stateTone colours a state's badge from the theme: the accent for what's moving, muted for
+// what's waiting on something, destructive for failure.
+func stateTone(st manager.EpisodeState) string {
+	switch st.State {
+	case manager.StateDownloading, manager.StateSearching:
+		return "bg-primary/15 text-primary"
+	case manager.StateReplacing:
+		if st.Queue != nil && (st.Queue.State == manager.QueueDownloading || st.Queue.State == manager.QueuePausing) {
+			return "bg-primary/15 text-primary"
+		}
+		return "bg-secondary text-secondary-foreground"
+	case manager.StateFailed:
+		return "bg-destructive/15 text-destructive"
+	case manager.StateQueued, manager.StateElsewhere, manager.StateDownloaded:
+		return "bg-secondary text-secondary-foreground"
+	}
+	return "bg-muted text-muted-foreground"
+}

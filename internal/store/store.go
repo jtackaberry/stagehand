@@ -385,6 +385,13 @@ type Retrieval struct {
 	// CandidateID and Release are the candidate retrieved and its release name.
 	CandidateID int64     `json:"candidate_id"`
 	Release     string    `json:"release"`
+	// Season, Episode, Title and Airdate are the episode's, and Identifier its series', which
+	// together say how to show which episode it was.
+	Season     int           `json:"season"`
+	Episode    int           `json:"episode"`
+	Title      string        `json:"title,omitempty"`
+	Airdate    string        `json:"airdate,omitempty"`
+	Identifier tv.Identifier `json:"identifier"`
 	Size        int64     `json:"size"`
 	RetrievedAt time.Time `json:"retrieved_at"`
 	// Filename is the episode's file now, relative to its series directory, which differs
@@ -492,6 +499,8 @@ type UnqueuedFilter struct {
 // EpisodeFilter narrows ListEpisodes. Every field set must match, and the zero value
 // matches everything.
 type EpisodeFilter struct {
+	// IDs keeps only these episodes. Empty doesn't narrow.
+	IDs      []int64
 	SeriesID *int64
 	Season   *int
 	Statuses []tv.Status

@@ -645,7 +645,8 @@ func (s *Store) SetQueuePositions(ctx context.Context, episodeIDs []int64) error
 // Retrievals implements store.Store.
 func (s *Store) Retrievals(ctx context.Context, since time.Time) ([]store.Retrieval, error) {
 	rows, err := s.reader.QueryContext(ctx, `
-		SELECT e.id, e.series_id, s.name, e.season, e.episode, c.id, c.filename, c.size, c.retrieved_at, e.filename
+		SELECT e.id, e.series_id, s.name, e.season, e.episode, c.id, c.filename, c.size, c.retrieved_at, e.filename,
+			e.name, e.airdate, s.identifier
 		FROM episode_candidates c JOIN episodes e ON e.id = c.episode_id JOIN series s ON s.id = e.series_id
 		WHERE c.retrieved_at >= ? ORDER BY c.retrieved_at DESC, c.id DESC`, formatTime(since))
 	if err != nil {
@@ -657,15 +658,18 @@ func (s *Store) Retrievals(ctx context.Context, since time.Time) ([]store.Retrie
 		var r store.Retrieval
 		var season, episode int
 		var at string
-		var filename sql.NullString
+		var filename, title, airdate sql.NullString
+		var identifier string
 		if err := rows.Scan(&r.EpisodeID, &r.SeriesID, &r.Series, &season, &episode, &r.CandidateID, &r.Release,
-			&r.Size, &at, &filename); err != nil {
+			&r.Size, &at, &filename, &title, &airdate, &identifier); err != nil {
 			return nil, fmt.Errorf("reading finished downloads: %w", err)
 		}
 		if r.RetrievedAt, err = parseTime(at); err != nil {
 			return nil, fmt.Errorf("reading finished downloads: %w", err)
 		}
 		r.Code, r.Filename = tv.FormatCode(season, episode), filename.String
+		r.Season, r.Episode, r.Title, r.Airdate = season, episode, title.String, airdate.String
+		r.Identifier = tv.Identifier(identifier)
 		out = append(out, r)
 	}
 	return out, rows.Err()

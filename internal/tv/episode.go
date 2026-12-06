@@ -58,6 +58,29 @@ func FormatCode(season, episode int) string {
 	return fmt.Sprintf("s%02de%02d", season, episode)
 }
 
+// DisplayCode is how the UI names an episode, or the consecutive episodes of one file: s01e05,
+// s01e01-e02 within a season, s01e12-s02e01 across seasons, or the air date for a series named
+// by date. It's fixed, whatever the naming templates say, so renaming files never changes how
+// an episode looks on a page. A date series' episode with no air date falls back to its code.
+func DisplayCode(id Identifier, eps ...*Episode) string {
+	if len(eps) == 0 {
+		return ""
+	}
+	first, last := eps[0], eps[len(eps)-1]
+	if id == IdentifierDate && first.Airdate != "" {
+		return first.Airdate
+	}
+	code := first.Code()
+	switch {
+	case len(eps) == 1, last.Season == first.Season && last.Episode == first.Episode:
+	case last.Season == first.Season:
+		code += fmt.Sprintf("-e%02d", last.Episode)
+	default:
+		code += "-" + last.Code()
+	}
+	return code
+}
+
 // Code renders the episode's slot as s01e05.
 func (e *Episode) Code() string {
 	return FormatCode(e.Season, e.Episode)

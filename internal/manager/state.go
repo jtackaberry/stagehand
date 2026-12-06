@@ -78,10 +78,11 @@ func (s DisplayState) Unfound() bool {
 // EpisodeFacts is everything Derive needs to know about one episode.
 type EpisodeFacts struct {
 	Episode *tv.Episode
-	// Series is the series' name, and Schedule and Paused come from it too.
-	Series   string
-	Schedule tv.Schedule
-	Paused   bool
+	// Series is the series' name, and Identifier, Schedule and Paused come from it too.
+	Series     string
+	Identifier tv.Identifier
+	Schedule   tv.Schedule
+	Paused     bool
 	// Eligible says whether promotion would make the episode wanted now, as Library.Promote
 	// decides it.
 	Eligible bool
@@ -221,6 +222,47 @@ func queueState(s QueueState) DisplayState {
 // queries however many there are: the series, the queue, the candidate counts and the search
 // times, each read once.
 func (m *Manager) EpisodeFacts(ctx context.Context, eps []*tv.Episode) (*Facts, error) {
+	return m.facts(ctx, eps, nil)
+}
+
+// QueueFacts returns the facts about every episode in the download queue, in queue order.
+func (m *Manager) QueueFacts(ctx context.Context) (*Facts, error) {
+	st, err := m.store()
+	if err != nil {
+		return nil, err
+	}
+	queue, err := m.Queue(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(queue))
+	for i, q := range queue {
+		ids[i] = q.EpisodeID
+	}
+	var eps []*tv.Episode
+	if len(ids) > 0 {
+		if eps, err = st.ListEpisodes(ctx, store.EpisodeFilter{IDs: ids}); err != nil {
+			return nil, err
+		}
+	}
+	byID := make(map[int64]*tv.Episode, len(eps))
+	for _, e := range eps {
+		byID[e.ID] = e
+	}
+	// An episode can leave between the two reads (its series removed, say), and then it's
+	// left out rather than shown from a queue entry alone.
+	ordered := make([]*tv.Episode, 0, len(queue))
+	for _, q := range queue {
+		if e := byID[q.EpisodeID]; e != nil {
+			ordered = append(ordered, e)
+		}
+	}
+	return m.facts(ctx, ordered, queue)
+}
+
+// facts gathers the facts about eps. queue is the download queue if the caller has read it
+// already, or nil to read it here.
+func (m *Manager) facts(ctx context.Context, eps []*tv.Episode, queue []QueueEntry) (*Facts, error) {
 	st, err := m.store()
 	if err != nil {
 		return nil, err
@@ -243,9 +285,10 @@ func (m *Manager) EpisodeFacts(ctx context.Context, eps []*tv.Episode) (*Facts, 
 	for _, s := range all {
 		series[s.ID] = s
 	}
-	queue, err := m.Queue(ctx)
-	if err != nil {
-		return nil, err
+	if queue == nil {
+		if queue, err = m.Queue(ctx); err != nil {
+			return nil, err
+		}
 	}
 	queued := make(map[int64]int, len(queue))
 	for i, q := range queue {
@@ -277,7 +320,7 @@ func (m *Manager) EpisodeFacts(ctx context.Context, eps []*tv.Episode) (*Facts, 
 	for i, e := range eps {
 		f := EpisodeFacts{Episode: e, Candidates: summaries[e.ID]}
 		if s := series[e.SeriesID]; s != nil {
-			f.Series, f.Schedule, f.Paused = s.Name, s.Schedule(), s.Paused
+			f.Series, f.Identifier, f.Schedule, f.Paused = s.Name, s.Identifier, s.Schedule(), s.Paused
 		}
 		f.Eligible = e.Eligible(now, f.Schedule, window)
 		if at, ok := queued[e.ID]; ok {

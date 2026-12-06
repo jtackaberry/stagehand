@@ -1,0 +1,92 @@
+package web
+
+import (
+	"fmt"
+	"time"
+)
+
+// Every page formats times, sizes and rates through these, so they read the same everywhere.
+// Times are in the server's time zone, since the server renders them.
+
+// relTime says how far t is from now in words: "just now", "3 min ago", "in 2 days". Beyond a
+// month either way it gives the date instead, since "in 47 days" is harder to place than a
+// date.
+func relTime(now, t time.Time) string {
+	d := t.Sub(now)
+	future := d > 0
+	if !future {
+		d = -d
+	}
+	var n int
+	var unit string
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		n, unit = int(d/time.Minute), "min"
+	case d < 24*time.Hour:
+		n, unit = int(d/time.Hour), "hour"
+	case d < 31*24*time.Hour:
+		n, unit = int(d/(24*time.Hour)), "day"
+	default:
+		return "on " + t.Local().Format(dateLayout)
+	}
+	s := fmt.Sprintf("%d %s", n, unit)
+	if n != 1 && unit != "min" {
+		s += "s"
+	}
+	if future {
+		return "in " + s
+	}
+	return s + " ago"
+}
+
+const (
+	dateLayout     = "Jan 2, 2006"
+	dateTimeLayout = "Mon Jan 2, 2006 15:04 MST"
+)
+
+// absTime is the full date and time, for the tooltip beside a relative time.
+func absTime(t time.Time) string { return t.Local().Format(dateTimeLayout) }
+
+// isoTime is t for a <time> element's datetime attribute.
+func isoTime(t time.Time) string { return t.Format(time.RFC3339) }
+
+// airDate gives an air date (YYYY-MM-DD) as a date for people, or a dash when it's unknown.
+// Air dates are calendar dates, never shown relative to now.
+func airDate(date string) string {
+	if date == "" {
+		return "–"
+	}
+	t, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return date
+	}
+	return t.Format(dateLayout)
+}
+
+// formatSize gives a size in MB, or in GB from 1000 MB, with one decimal. The switch comes a
+// little before a full gigabyte so nothing reads as "1023.9 MB".
+func formatSize(bytes int64) string {
+	const mb, gb = 1 << 20, 1 << 30
+	if bytes < 1000*mb {
+		return fmt.Sprintf("%.1f MB", float64(bytes)/mb)
+	}
+	return fmt.Sprintf("%.1f GB", float64(bytes)/gb)
+}
+
+// formatRate gives a transfer rate in KB/s below a megabyte a second and MB/s from there.
+func formatRate(bytesPerSecond int64) string {
+	const kb, mb = 1024, 1024 * 1024
+	if bytesPerSecond < mb {
+		return fmt.Sprintf("%d KB/s", bytesPerSecond/kb)
+	}
+	return fmt.Sprintf("%.1f MB/s", float64(bytesPerSecond)/mb)
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}

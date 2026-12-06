@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"sync"
 	"time"
@@ -48,7 +49,8 @@ func (w *Web) Shutdown() {
 // Routes registers the UI's pages on mux. It claims "/" as a catch-all, so unknown paths get
 // the UI's 404 page, and anything else the server serves needs a more specific pattern.
 func (w *Web) Routes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /{$}", w.page(page{Title: "Downloads", Section: sectionDownloads}))
+	mux.HandleFunc("GET /{$}", w.handleDownloads)
+	mux.HandleFunc("POST /check", w.handleCheck)
 	mux.HandleFunc("GET /library", w.page(page{Title: "Library", Section: sectionLibrary}))
 	mux.HandleFunc("GET /library/add", w.page(page{Title: "Add series", Section: sectionLibrary}))
 	mux.HandleFunc("GET /series/{id}", w.handleSeries)
@@ -89,6 +91,7 @@ func (w *Web) handleNotFound(rw http.ResponseWriter, r *http.Request) {
 func (w *Web) render(rw http.ResponseWriter, r *http.Request, status int, c templ.Component) {
 	var buf bytes.Buffer
 	ctx := context.WithValue(withBase(r.Context(), w.base), pathKey{}, r.URL.Path)
+	ctx = context.WithValue(ctx, queryKey{}, r.URL.Query())
 	if err := c.Render(ctx, &buf); err != nil {
 		log.Error("rendering page failed", "path", r.URL.Path, "error", err)
 		http.Error(rw, "internal error rendering the page", http.StatusInternalServerError)
@@ -102,8 +105,9 @@ func (w *Web) render(rw http.ResponseWriter, r *http.Request, status int, c temp
 }
 
 type (
-	baseKey struct{}
-	pathKey struct{}
+	baseKey  struct{}
+	pathKey  struct{}
+	queryKey struct{}
 )
 
 // currentPath is the path of the page being rendered, without the base path, which the page's
@@ -111,6 +115,25 @@ type (
 func currentPath(ctx context.Context) string {
 	p, _ := ctx.Value(pathKey{}).(string)
 	return p
+}
+
+// liveURL is the URL of the live update stream for the page being rendered: its path, and its
+// query, since what some regions show depends on it.
+func liveURL(ctx context.Context) string {
+	q, _ := ctx.Value(queryKey{}).(url.Values)
+	return liveURLFor(ctx, currentPath(ctx), q)
+}
+
+// liveURLFor is the live update stream's URL for the page at path with query q.
+func liveURLFor(ctx context.Context, path string, q url.Values) string {
+	params := url.Values{}
+	for k, v := range q {
+		if k != "page" {
+			params[k] = v
+		}
+	}
+	params.Set("page", path)
+	return string(href(ctx, "/events?"+params.Encode()))
 }
 
 func withBase(ctx context.Context, base string) context.Context {

@@ -1,8 +1,6 @@
 package web
 
 import (
-	"net/url"
-
 	"go.urandom.ca/stagehand/internal/web/components"
 	"go.urandom.ca/stagehand/internal/web/components/button"
 	"go.urandom.ca/stagehand/internal/web/components/dropdownmenu"
@@ -51,17 +49,7 @@ templ layout(p page) {
 				{ children... }
 			</main>
 			@tabBar(p.Section)
-			// The page's one live update stream. It carries only partials aimed at their own
-			// elements, so the connection element itself never swaps. hx-sse reconnects by
-			// itself once a stream has been open. The second trigger is for the connection
-			// status component, to retry a first connection that never opened.
-			<div
-				id="live"
-				hidden
-				hx-sse:connect={ string(href(ctx, "/events?page="+url.QueryEscape(currentPath(ctx)))) }
-				hx-trigger="load, stagehand-reconnect"
-				hx-swap="none"
-			></div>
+			@liveConnection(liveURL(ctx))
 			// Live updates append toasts here, and the toaster shows them.
 			<div id="toast-sink" hidden></div>
 			@toast.Toaster(toast.ToasterProps{Timeout: 6000})

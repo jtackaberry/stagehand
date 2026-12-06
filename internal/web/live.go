@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -49,6 +50,28 @@ type region struct {
 	// render returns the region's content, which replaces the element's (morphed, so client
 	// state inside survives).
 	render func(ctx context.Context, v *view) (templ.Component, error)
+	// parts, set instead of render, makes the region several elements whose number varies,
+	// such as a progress cell per download. Each is sent on its own, and only parts whose
+	// element is on the page apply.
+	parts func(ctx context.Context, v *view) ([]regionPart, error)
+}
+
+// regionPart is one element of a region made of several.
+type regionPart struct {
+	id      string
+	content templ.Component
+}
+
+// contents returns what the region renders, as one part per element.
+func (rg region) contents(ctx context.Context, v *view) ([]regionPart, error) {
+	if rg.parts != nil {
+		return rg.parts(ctx, v)
+	}
+	c, err := rg.render(ctx, v)
+	if err != nil {
+		return nil, err
+	}
+	return []regionPart{{rg.id, c}}, nil
 }
 
 // globalRegions are in the layout, so every page shows them.
@@ -68,11 +91,18 @@ func regionsFor(path string) []region {
 // view is what regions render from. Each push reads what it needs once, however many regions
 // want it.
 type view struct {
-	m     *manager.Manager
+	m *manager.Manager
+	// query is the page's query string, which some pages render from (the Downloads page's
+	// completed range, say).
+	query url.Values
 	queue []manager.QueueEntry
 	// loaded says queue has been read (or was handed over by the progress feed).
 	loaded   bool
 	queueErr error
+}
+
+func newView(m *manager.Manager, query url.Values) *view {
+	return &view{m: m, query: query}
 }
 
 // Queue returns the download queue, reading it on first use.
@@ -92,9 +122,13 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
-	page := r.URL.Query().Get("page")
+	// Everything but page is the page's own query, which its regions may render from.
+	query := r.URL.Query()
+	page := query.Get("page")
+	query.Del("page")
 	s := &stream{w: w, rw: rw, fl: fl, ctx: withBase(r.Context(), w.base), regions: regionsFor(page),
 		last: map[string]string{}}
+	fresh := func() *view { return newView(w.manager, query) }
 
 	topics := []events.Topic{events.TopicToast}
 	wantProgress := false
@@ -122,9 +156,9 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 	h.Set("X-Accel-Buffering", "no")
 	rw.WriteHeader(http.StatusOK)
 
-	log.Debug("live updates connected", "page", page, "regions", len(s.regions))
+	log.Debug("live updates connected", "page", page, "query", query.Encode(), "regions", len(s.regions))
 	defer log.Debug("live updates disconnected", "page", page)
-	if !s.push(s.regions, &view{m: w.manager}, false) {
+	if !s.push(s.regions, fresh(), false) {
 		return
 	}
 
@@ -174,7 +208,7 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 				}
 			}
 			clear(stale)
-			if !s.push(due, &view{m: w.manager}, false) {
+			if !s.push(due, fresh(), false) {
 				return
 			}
 		case q := <-ticks:
@@ -184,7 +218,9 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 					due = append(due, rg)
 				}
 			}
-			if !s.push(due, &view{m: w.manager, queue: q, loaded: true}, true) {
+			v := fresh()
+			v.queue, v.loaded = q, true
+			if !s.push(due, v, true) {
 				return
 			}
 		case <-keepalive.C:
@@ -218,24 +254,26 @@ type stream struct {
 func (s *stream) push(regions []region, v *view, onlyChanged bool) bool {
 	var buf bytes.Buffer
 	for _, rg := range regions {
-		c, err := rg.render(s.ctx, v)
+		parts, err := rg.contents(s.ctx, v)
 		if err != nil {
 			// Left as it was. The next push that covers it tries again.
 			log.Debug("not rendering a live region", "region", rg.id, "error", err)
 			continue
 		}
-		var html bytes.Buffer
-		if err := c.Render(s.ctx, &html); err != nil {
-			log.Error("rendering a live region failed", "region", rg.id, "error", err)
-			continue
-		}
-		if onlyChanged && s.last[rg.id] == html.String() {
-			continue
-		}
-		s.last[rg.id] = html.String()
-		inner := templ.WithChildren(s.ctx, templ.Raw(html.String()))
-		if err := partial("#"+rg.id, "innerMorph").Render(inner, &buf); err != nil {
-			log.Error("rendering a live region failed", "region", rg.id, "error", err)
+		for _, p := range parts {
+			var html bytes.Buffer
+			if err := p.content.Render(s.ctx, &html); err != nil {
+				log.Error("rendering a live region failed", "region", p.id, "error", err)
+				continue
+			}
+			if onlyChanged && s.last[p.id] == html.String() {
+				continue
+			}
+			s.last[p.id] = html.String()
+			inner := templ.WithChildren(s.ctx, templ.Raw(html.String()))
+			if err := partial("#"+p.id, "innerMorph").Render(inner, &buf); err != nil {
+				log.Error("rendering a live region failed", "region", p.id, "error", err)
+			}
 		}
 	}
 	if buf.Len() == 0 {

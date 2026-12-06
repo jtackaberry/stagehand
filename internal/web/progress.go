@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/a-h/templ"
 
@@ -53,20 +52,4 @@ func renderGlobalProgress(ctx context.Context, v *view) (templ.Component, error)
 		return nil, err
 	}
 	return globalProgress(summarize(q)), nil
-}
-
-// formatRate gives a transfer rate in KB/s below a megabyte a second and MB/s from there.
-func formatRate(bytesPerSecond int64) string {
-	const kb, mb = 1024, 1024 * 1024
-	if bytesPerSecond < mb {
-		return fmt.Sprintf("%d KB/s", bytesPerSecond/kb)
-	}
-	return fmt.Sprintf("%.1f MB/s", float64(bytesPerSecond)/mb)
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return fmt.Sprintf("%d %s", n, many)
 }

@@ -162,3 +162,10 @@
     bottom: calc(4rem + 1rem + env(safe-area-inset-bottom));
   }
 }
+
+/* "Not found yet" shows its first 10 rows until expanded (unfoundShown in downloads.go). It's
+   done here rather than per row, so a push that moves a row past the cut hides it without
+   any client code noticing. */
+.unfound-rows.is-collapsed > li:nth-child(n + 11) {
+  display: none;
+}

@@ -1,0 +1,199 @@
+package web
+
+import (
+	"strconv"
+	"strings"
+	"time"
+
+	"go.urandom.ca/stagehand/internal/manager"
+	"go.urandom.ca/stagehand/internal/web/components/button"
+	"go.urandom.ca/stagehand/internal/web/components/icon"
+)
+
+// downloadsPage is the root page. Each section's content comes rendered, keyed by its region
+// id, so the page loads complete and the live stream keeps it so.
+templ downloadsPage(p page, content map[string]templ.Component) {
+	@layout(p) {
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<h1 class="text-2xl font-semibold tracking-tight">{ p.Title }</h1>
+			<div id="check-button">
+				@content["check-button"]
+			</div>
+		</div>
+		<div id="queue" class="mt-6">
+			@content["queue"]
+		</div>
+		<div id="unfound" class="mt-8">
+			@content["unfound"]
+		</div>
+		<div id="completed" class="mt-8">
+			@content["completed"]
+		</div>
+	}
+}
+
+// regionError stands in for a section that couldn't be read. The next push for it tries again.
+templ regionError() {
+	<p class="text-sm text-destructive">Couldn't load this section. It'll try again on the next change.</p>
+}
+
+// sectionHeading is a section's title, with a count when there's anything to count.
+templ sectionHeading(title string, count int) {
+	<h2 class="flex items-baseline gap-2 text-lg font-medium">
+		{ title }
+		if count > 0 {
+			<span class="text-sm font-normal text-muted-foreground tabular-nums">{ strconv.Itoa(count) }</span>
+		}
+	</h2>
+}
+
+// checkButton is "Download needed episodes now", busy while any check runs. Between the click
+// and the check starting, htmx's request class keeps it looking busy.
+templ checkButton(busy bool) {
+	@button.Button(button.Props{
+		ID:       "check-now",
+		Variant:  button.VariantDefault,
+		Disabled: busy,
+		Class:    "[&.htmx-request]:pointer-events-none [&.htmx-request]:opacity-70",
+		Attributes: templ.Attributes{
+			"hx-post":   string(href(ctx, "/check")),
+			"hx-swap":   "none",
+			"aria-busy": strconv.FormatBool(busy),
+		},
+	}) {
+		if busy {
+			@icon.LoaderCircle(icon.Props{Class: "animate-spin", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			Checking for episodes
+		} else {
+			@icon.LoaderCircle(icon.Props{Class: "hidden animate-spin group-[.htmx-request]/button:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			@icon.CloudDownload(icon.Props{Class: "group-[.htmx-request]/button:hidden", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			Download needed episodes now
+		}
+	}
+}
+
+// rowClasses lay a row out as a card on phones, stacked, and on wider screens as one line:
+// the chip, what the episode is, and its state or details at the end.
+const rowClasses = "grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-3 py-2.5 sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+
+// rowEnd is the last column, which drops under the rest on phones.
+const rowEnd = "col-span-2 sm:col-span-1 sm:max-w-64 sm:justify-self-end"
+
+// episodeHeading is what an episode row leads with: its series and title.
+templ episodeHeading(series, title string) {
+	<div class="min-w-0">
+		<div class="truncate font-medium">
+			{ series }
+			if title != "" {
+				<span class="text-muted-foreground">·</span> { title }
+			}
+		</div>
+		{ children... }
+	</div>
+}
+
+templ queueSection(rows []queueRow, shared manager.SharedFacts) {
+	@sectionHeading("Queue", len(rows))
+	if len(rows) == 0 {
+		<p class="mt-2 text-sm text-muted-foreground">
+			Nothing downloading or waiting.
+			if !shared.NextCheck.IsZero() {
+				// No closing full stop: templ puts a space between the time and anything after it.
+				{ "The next check is " }
+				@timeAgo(shared.Now, shared.NextCheck)
+			}
+		</p>
+	} else {
+		<ul class="mt-3 flex flex-col gap-2">
+			for _, r := range rows {
+				<li id={ "q-" + strconv.FormatInt(r.Facts.Episode.ID, 10) } class={ rowClasses }>
+					@episodeChip(r.Code)
+					@episodeHeading(r.Facts.Series, r.Facts.Episode.Name) {
+						if r.State.Queue != nil {
+							<div class="truncate text-xs text-muted-foreground" title={ r.State.Queue.Filename }>{ r.State.Queue.Filename }</div>
+						}
+					}
+					<div class={ rowEnd }>
+						@episodeStatus(r.Facts.Episode.ID, r.State, shared.Now)
+					</div>
+				</li>
+			}
+		</ul>
+	}
+}
+
+// unfoundSection is "Not found yet", left out entirely when there's nothing in it. Past
+// unfoundShown rows it collapses, and the toggle's state lives in Alpine, which the morphs
+// keep. Hiding rows is the stylesheet's job (.is-collapsed hides those past the cut), so a row
+// moving past it by a push hides without Alpine having to notice. The class is always rendered
+// collapsed, as Alpine renders it, so a morph and Alpine never disagree about it.
+templ unfoundSection(rows []unfoundRow, now time.Time) {
+	if len(rows) > 0 {
+		<section id="unfound-list" x-data="{ all: false }">
+			@sectionHeading("Not found yet", len(rows))
+			<p class="mt-1 text-sm text-muted-foreground">Wanted and aired, with nothing to download yet. Stagehand keeps looking at every check.</p>
+			<ul class="unfound-rows is-collapsed mt-3 flex flex-col gap-2" :class="{ 'is-collapsed': !all }">
+				for _, r := range rows {
+					<li id={ "u-" + strconv.FormatInt(r.Facts.Episode.ID, 10) } class={ rowClasses }>
+						@episodeChip(r.Code)
+						@episodeHeading(r.Facts.Series, r.Facts.Episode.Name) {
+							<div class="text-xs text-muted-foreground">aired { airDate(r.Facts.Episode.Airdate) }</div>
+						}
+						<div class={ rowEnd }>
+							@episodeStatus(r.Facts.Episode.ID, r.State, now)
+						</div>
+					</li>
+				}
+			</ul>
+			if len(rows) > unfoundShown {
+				<button type="button" class="mt-2 text-sm text-primary underline-offset-4 hover:underline" x-on:click="all = !all">
+					<span x-show="!all">Show all { strconv.Itoa(len(rows)) }</span>
+					<span x-show="all" x-cloak>Show fewer</span>
+				</button>
+			}
+		</section>
+	}
+}
+
+templ completedSection(rows []completedRow, rg completedRange, now time.Time) {
+	<div class="flex flex-wrap items-center justify-between gap-3">
+		@sectionHeading("Completed", len(rows))
+		<label class="flex items-center gap-2 text-sm text-muted-foreground">
+			<span class="sr-only">Show downloads finished</span>
+			<select
+				id="completed-range"
+				name="completed"
+				class="rounded-md border border-input bg-background px-2 py-1 text-sm text-foreground"
+				hx-get={ string(href(ctx, "/")) }
+				hx-trigger="change"
+				hx-swap="none"
+				hx-push-url="true"
+			>
+				for _, r := range completedRanges {
+					<option value={ r.key } selected?={ r.key == rg.key }>{ r.label }</option>
+				}
+			</select>
+		</label>
+	</div>
+	if len(rows) == 0 {
+		<p class="mt-2 text-sm text-muted-foreground">Nothing finished { rg.within }.</p>
+	} else {
+		<ul class="mt-3 flex flex-col gap-2">
+			for _, r := range rows {
+				<li id={ "c-" + strconv.FormatInt(r.ID, 10) } class={ rowClasses }>
+					@episodeChip(r.Code)
+					@episodeHeading(r.Series, strings.Join(r.Titles, " / ")) {
+						<div class="truncate text-xs text-muted-foreground" title={ r.Release }>{ r.Release }</div>
+					}
+					<div class={ rowEnd, "flex gap-3 text-xs text-muted-foreground tabular-nums sm:flex-col sm:items-end sm:gap-1" }>
+						<span>{ formatSize(r.Size) }</span>
+						<span>
+							{ "finished " }
+							@timeAgo(now, r.FinishedAt)
+						</span>
+					</div>
+				</li>
+			}
+		</ul>
+	}
+}
