@@ -109,7 +109,7 @@ func runRun(cmd *cobra.Command, args []string) error {
 	serveErr := make(chan error, 1)
 	go func() {
 		defer cancel()
-		serveErr <- server.NewServer().
+		serveErr <- server.NewServer(stagehand.Manager).
 			WithBindAddress(cfg.Web.BindAddress).
 			WithPort(cfg.Web.Port).
 			WithBasePrefix(cfg.Web.BasePrefix).

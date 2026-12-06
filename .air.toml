@@ -5,14 +5,18 @@ tmp_dir = "tmp"
   entrypoint = ["tmp/app"]
   # Defined in Makefile
   # args_bin = []
+  # The Makefile target regenerates templ output, the component bundle and the stylesheet
+  # before building, so editing a template, a stylesheet or a component script is enough.
   cmd = "make tmp/app OUT=tmp/app"
   #post_cmd = ["ls -l tmp/app"]
   delay = 250
   kill_delay = 250
-  exclude_dir = []
-  exclude_file = ["assets/output.css"]
-  exclude_regex = ["_templ\\.go", "_test\\.go"]
-  include_ext = ["go", "tpl", "tmpl", "templ", "html", "js", "css"]
+  # local/ holds throwaway prototypes with templates and stylesheets of their own.
+  exclude_dir = ["tmp", "local", "docs"]
+  # What the build itself writes has to be ignored, or every build would trigger the next.
+  exclude_file = ["assets/css/output.css", "internal/web/components/scripts_bundle.go"]
+  exclude_regex = ["_templ\\.go$", "_test\\.go$", "assets/js/shadcn-templ-[0-9a-f]+\\.js$"]
+  include_ext = ["go", "templ", "js", "css", "sql", "yaml", "png", "ico"]
   send_interrupt = true  # Ensure SIGINT is sent on rebuild
   stop_on_error = true
 

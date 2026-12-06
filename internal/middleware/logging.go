@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -11,10 +12,14 @@ import (
 // size and HTTP status code for logging purposes.
 type loggingResponseWriter struct {
 	http.ResponseWriter
-	status  int
-	size    int
-	silence bool
+	status int
+	size   int
 }
+
+// silenceKey is the context key under which [LoggingHandler] leaves the flag that
+// [SilenceLoggingHandlerFunc] sets. The flag travels with the request rather than the response
+// writer because other middleware (compression, say) wraps the writer and would hide it.
+type silenceKey struct{}
 
 func (r *loggingResponseWriter) Write(b []byte) (int, error) {
 	size, err := r.ResponseWriter.Write(b)
@@ -41,13 +46,15 @@ func (r *loggingResponseWriter) Flush() {
 func LoggingHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, _ := log.AddContextInfo(r.Context(), true)
+		silence := new(bool)
+		ctx = context.WithValue(ctx, silenceKey{}, silence)
 		lw := &loggingResponseWriter{ResponseWriter: w}
 
 		t0 := time.Now()
 		next.ServeHTTP(lw, r.WithContext(ctx))
 		t1 := time.Now()
 
-		if lw.silence {
+		if *silence {
 			// Log was suppressed for this request.
 			return
 		}
@@ -88,9 +95,8 @@ func LoggingHandlerFunc(next http.HandlerFunc) http.HandlerFunc {
 // frequently called and would otherwise clutter the logs.
 func SilenceLoggingHandlerFunc(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		lw, ok := w.(*loggingResponseWriter)
-		if ok {
-			lw.silence = true
+		if silence, ok := r.Context().Value(silenceKey{}).(*bool); ok {
+			*silence = true
 		}
 		next.ServeHTTP(w, r)
 	}

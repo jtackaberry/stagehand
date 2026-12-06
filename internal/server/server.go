@@ -1,9 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"fmt"
-	"hash/fnv"
 	"net"
 	"net/http"
 	"strconv"
@@ -12,21 +12,25 @@ import (
 
 	"go.urandom.ca/stagehand/assets"
 	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/middleware"
+	"go.urandom.ca/stagehand/internal/web"
 )
 
 type Server struct {
+	manager        *manager.Manager
 	bindAddress    string
 	port           int
 	basePrefix     string
 	requestLogging bool
 	shutdownGrace  time.Duration
-	cacheBuster    string
 	buildDate      string
 }
 
-func NewServer() *Server {
+// NewServer returns a server for the web UI, whose handlers act through m.
+func NewServer(m *manager.Manager) *Server {
 	return &Server{
+		manager:       m,
 		port:          8080,
 		basePrefix:    "",
 		shutdownGrace: 0,
@@ -67,20 +71,20 @@ func (s *Server) WithBasePrefix(prefix string) *Server {
 	return s
 }
 
-func (s *Server) WithCacheBuster(cacheBuster string) *Server {
-	s.cacheBuster = cacheBuster
-	return s
-}
-
-// handleAsset handles a request to serve a static asset from the embedded filesystem
+// handleAsset serves an embedded asset by its hashed name. The name changes whenever the
+// content does, so a response can be cached for as long as browsers allow. Unhashed names
+// aren't served, since nothing links to them and caching them this way would be wrong.
 func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("asset")
-	// Set long cache lifetime for static assets since we use cache busting when needed
+	a, ok := assets.Lookup(r.PathValue("asset"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	http.ServeFileFS(w, r, assets.FS, name)
-}
-
-func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("ETag", a.ETag)
+	// ServeContent picks the type from the extension and answers conditional and range
+	// requests. Embedded files have no modification time, so the ETag does that job.
+	http.ServeContent(w, r, a.Name, time.Time{}, bytes.NewReader(a.Data))
 }
 
 // handleHealthZ answers health checks. The build date goes in a header so the body stays the
@@ -93,35 +97,24 @@ func (s *Server) handleHealthZ(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("ok"))
 }
 
-func (s *Server) basePathMiddleware(next http.Handler) http.Handler {
-	h := fnv.New32a()
-	h.Write([]byte(s.cacheBuster))
-	// Just take the bottom 16 bits for a short build hash which
-	// should be enough for cache busting.
-	buildHash := fmt.Sprintf("%04x", h.Sum32()&0xffff)
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := context.WithValue(r.Context(), "base", s.basePrefix)
-		ctx = context.WithValue(ctx, "buildhash", buildHash)
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
-}
-
 // Run starts the server and blocks until ctx is cancelled and the server has shut down. It
 // returns an error only when the listener couldn't be established or the shutdown didn't
 // complete.
 func (s *Server) Run(ctx context.Context) error {
 	router := http.NewServeMux()
 
-	// Compression is wrapped by logging, where there is logging, so that compression time
-	// is included in the logged request duration.
-	var handler http.Handler = GzipHandler(s.basePathMiddleware(router))
+	// The web UI has no authentication, so without a cross-origin guard any page the user
+	// happens to visit could post to Stagehand through their browser, and some actions delete
+	// files. The guard wraps the router so that it covers every path, including ones
+	// registered later and ones no handler matches. Compression is wrapped by logging, where
+	// there is logging, so that compression time is included in the logged request duration.
+	var handler http.Handler = GzipHandler(crossOriginProtection().Handler(router))
 	if s.requestLogging {
 		// Individual handlers can still suppress their own line.
 		handler = middleware.LoggingHandler(handler)
 	}
 	if s.basePrefix != "" {
-		handler = http.StripPrefix(s.basePrefix, handler)
+		handler = s.stripBasePrefix(handler)
 	}
 
 	addr := net.JoinHostPort(s.bindAddress, strconv.Itoa(s.port))
@@ -142,15 +135,44 @@ func (s *Server) Run(ctx context.Context) error {
 		log.Info("shutting down now")
 		shutdownErr <- server.Shutdown(context.Background())
 	}()
-	// Only handles for / exactly
-	router.HandleFunc("GET /{$}", s.handleIndex)
-	router.HandleFunc("GET /assets/{asset...}", s.handleAsset)
+	router.HandleFunc("GET "+assets.URLPrefix+"{asset...}", s.handleAsset)
 	// Suppress logging for health check endpoint
 	router.HandleFunc("GET /healthz", middleware.SilenceLoggingHandlerFunc(s.handleHealthZ))
+	// Everything else is the UI, which claims the remaining paths for its 404 page.
+	web.New(s.manager, s.basePrefix).Routes(router)
 
 	log.Info("starting server", "addr", addr, "request_logging", s.requestLogging)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		return fmt.Errorf("cannot listen on %s: %w", addr, err)
 	}
 	return <-shutdownErr
+}
+
+// crossOriginProtection refuses state-changing requests a browser made on behalf of another
+// site, going by Sec-Fetch-Site or, from older browsers, Origin. Safe methods and requests
+// with neither header (curl, scripts) pass. Refusals are logged, since a page quietly failing
+// to post is otherwise hard to explain.
+func crossOriginProtection() *http.CrossOriginProtection {
+	p := http.NewCrossOriginProtection()
+	p.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		log.Warn("refused cross-origin request", "method", r.Method, "path", r.URL.Path,
+			"sec_fetch_site", r.Header.Get("Sec-Fetch-Site"), "origin", r.Header.Get("Origin"),
+			"host", r.Host)
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+	}))
+	return p
+}
+
+// stripBasePrefix removes the base prefix before routing. The prefix alone, without a trailing
+// slash, is redirected to the UI's root, since that's how people type it and what a proxy
+// rule like "location /stagehand" passes through.
+func (s *Server) stripBasePrefix(next http.Handler) http.Handler {
+	strip := http.StripPrefix(s.basePrefix, next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == s.basePrefix {
+			http.Redirect(w, r, s.basePrefix+"/", http.StatusMovedPermanently)
+			return
+		}
+		strip.ServeHTTP(w, r)
+	})
 }

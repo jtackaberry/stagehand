@@ -1,0 +1,9 @@
+package components
+
+// Scripts renders the one script tag that loads the component JS bundle. Render it once in the
+// layout <head>. The caller resolves the URL, because the bundle is served like every other
+// embedded asset (under the base path, with a content hash), and this package knows neither.
+// Bundle names the file to resolve.
+templ Scripts(src string) {
+	<script defer nonce={ templ.GetNonce(ctx) } src={ src }></script>
+}

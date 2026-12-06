@@ -1,0 +1,199 @@
+package web
+
+import (
+	"go.urandom.ca/stagehand/internal/web/components"
+	"go.urandom.ca/stagehand/internal/web/components/dropdownmenu"
+	"go.urandom.ca/stagehand/internal/web/components/icon"
+	"go.urandom.ca/stagehand/internal/web/components/toast"
+)
+
+// layout is the shell around every page: the top bar, the phone tab bar and the regions that
+// live updates fill in.
+templ layout(p page) {
+	<!DOCTYPE html>
+	<html lang="en" class="dark">
+		<head>
+			<meta charset="utf-8"/>
+			// viewport-fit=cover lets the page run under a phone's notch and home indicator,
+			// which is what makes env(safe-area-inset-*) report real values. The bars pad
+			// themselves by those insets so nothing they hold ends up underneath.
+			<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+			<meta name="color-scheme" content="dark"/>
+			<title>{ p.Title } · Stagehand</title>
+			<link rel="icon" href={ asset(ctx, "img/favicon.ico") }/>
+			<link rel="stylesheet" href={ asset(ctx, "css/output.css") }/>
+			<script src={ asset(ctx, "vendor/htmx.js") }></script>
+			// htmx 4 extensions register themselves when their script runs, so they must
+			// follow htmx.js. alpine-compat makes morphs Alpine-aware: before a node is
+			// morphed, it evaluates the node's Alpine bindings into the incoming HTML, so
+			// the morph keeps what Alpine rendered instead of stripping it.
+			<script src={ asset(ctx, "vendor/hx-sse.js") }></script>
+			<script src={ asset(ctx, "vendor/hx-alpine-compat.js") }></script>
+			<script src={ asset(ctx, "vendor/Sortable.min.js") }></script>
+			// Deferred, so it starts after every classic script above, including any that
+			// register Alpine components on alpine:init.
+			<script defer src={ asset(ctx, "vendor/alpine-3.17.6.min.js") }></script>
+			@components.Scripts(asset(ctx, components.Bundle))
+		</head>
+		<body class="min-h-svh bg-background text-foreground antialiased">
+			@topBar(p.Section)
+			// The bottom padding on phones clears the fixed tab bar, so the end of the page
+			// can always be scrolled into view above it.
+			<main class="mx-auto max-w-5xl px-3 pt-4 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:px-6 sm:pt-6 md:pb-8">
+				{ children... }
+			</main>
+			@tabBar(p.Section)
+			// Live updates append toasts here, and the toaster shows them.
+			<div id="toast-sink" hidden></div>
+			@toast.Toaster()
+		</body>
+	</html>
+}
+
+templ topBar(current section) {
+	// The banner is set inline because assets are only served under hashed names, which the
+	// stylesheet can't know. The gradient stays underneath as the colour shown until the image
+	// loads.
+	<header
+		class="sticky top-0 z-40 border-b border-white/10 bg-gradient-to-r from-violet-950 via-fuchsia-950 to-indigo-950 bg-cover bg-center pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
+		style={ templ.SafeCSS("background-image: url(" + asset(ctx, "img/banner.jpg") + ")") }
+	>
+		<div class="flex h-17 items-center gap-2 px-3 sm:px-6">
+			// Both images are centred in the bar, then nudged so their ink lines up rather than
+			// their boxes. The logo's box centre falls in the x-height, but the "g" descender
+			// pulls the ink well below the baseline, so the lettering reads as sitting high.
+			// Shifting it down by 12% of its height puts the band between the capitals and the
+			// baseline on the bar's centre and lets the descender hang. The masks' ink is
+			// nearly centred in their image already. Percentages keep this right at any size.
+			// Both images carry transparent padding on their facing sides, more than the gap
+			// wanted between the ink, so the logo pulls in over it.
+			<a href={ href(ctx, "/") } class="mr-4 flex shrink-0 items-center">
+				<img src={ asset(ctx, "img/masks.png") } alt="" class="h-11 w-auto translate-y-[3%]"/>
+				<img src={ asset(ctx, "img/logo.png") } alt="Stagehand" class="-ml-1 h-16 w-auto translate-y-[12%]"/>
+			</a>
+			<nav aria-label="Main" class="hidden items-center gap-1 md:flex">
+				for _, e := range navPrimary {
+					@topLink(e, current)
+				}
+			</nav>
+			<span class="flex-1"></span>
+			// Overall download progress. In the bar on desktop, and on phones a thin strip
+			// fixed along the top edge, since the phone bar has no room beside the logo.
+			<div id="global-progress" class="fixed inset-x-0 top-[env(safe-area-inset-top)] z-50 h-0.5 md:static md:h-auto md:w-56"></div>
+			// Shows while the live-update connection is down.
+			<div id="connection-status"></div>
+			<nav aria-label="Secondary" class="hidden items-center gap-1 md:flex">
+				for _, e := range navSecondary {
+					@topLink(e, current)
+				}
+			</nav>
+		</div>
+	</header>
+}
+
+templ topLink(e navEntry, current section) {
+	<a
+		href={ href(ctx, e.path) }
+		class={ "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors",
+			navLinkClasses(e.section == current) }
+		if e.section == current {
+			aria-current="page"
+		}
+	>
+		@e.icon(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-hidden": "true"}})
+		{ e.label }
+	</a>
+}
+
+// navLinkClasses gives every top bar link a tinted pill. The banner behind the bar is busy,
+// and the dark tint keeps the labels readable wherever its bubbles happen to fall.
+func navLinkClasses(active bool) string {
+	if active {
+		return "bg-white/10 font-medium text-white shadow-[inset_0_-2px_0_var(--primary)]"
+	}
+	return "bg-black/50 text-white/80 hover:bg-black/30 hover:text-white"
+}
+
+// tabBar is the phone navigation, fixed to the bottom edge where thumbs reach it.
+templ tabBar(current section) {
+	<nav
+		aria-label="Main"
+		class="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/95 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur md:hidden"
+	>
+		<div class="grid h-16 grid-cols-4">
+			for _, e := range navPrimary {
+				<a
+					href={ href(ctx, e.path) }
+					class={ tabClasses(e.section == current) }
+					if e.section == current {
+						aria-current="page"
+					}
+				>
+					@e.icon(icon.Props{Size: 22, Attributes: templ.Attributes{"aria-hidden": "true"}})
+					<span>{ e.label }</span>
+				</a>
+			}
+			@dropdownmenu.DropdownMenu(dropdownmenu.Props{ID: "nav-more"}) {
+				<button class={ tabClasses(inSecondary(current)) } { dropdownmenu.Trigger(ctx)... }>
+					@icon.Ellipsis(icon.Props{Size: 22, Attributes: templ.Attributes{"aria-hidden": "true"}})
+					<span>More</span>
+				</button>
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideTop, Align: dropdownmenu.AlignEnd, SideOffset: 8, Class: "w-44"}) {
+					for _, e := range navSecondary {
+						@dropdownmenu.Item(dropdownmenu.ItemProps{
+							Href:       string(href(ctx, e.path)),
+							Class:      menuItemClasses(e.section == current),
+							Attributes: currentAttr(e.section == current),
+						}) {
+							@e.icon(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
+							{ e.label }
+						}
+					}
+				}
+			}
+		</div>
+	</nav>
+}
+
+func tabClasses(active bool) string {
+	c := "relative flex flex-col items-center justify-center gap-1 text-[0.7rem] text-muted-foreground transition-colors hover:text-foreground"
+	if active {
+		// The strip along the top edge marks the current tab in the accent colour.
+		c += " text-primary hover:text-primary before:absolute before:inset-x-5 before:top-0 before:h-0.5 before:rounded-full before:bg-primary"
+	}
+	return c
+}
+
+func menuItemClasses(active bool) string {
+	if active {
+		return "py-2 text-primary"
+	}
+	return "py-2"
+}
+
+func currentAttr(active bool) templ.Attributes {
+	if active {
+		return templ.Attributes{"aria-current": "page"}
+	}
+	return nil
+}
+
+// placeholderPage is a page with only its heading, for pages not built yet.
+templ placeholderPage(p page) {
+	@layout(p) {
+		<h1 class="text-2xl font-semibold tracking-tight">{ p.Title }</h1>
+		<p class="mt-2 text-muted-foreground">Nothing here yet.</p>
+	}
+}
+
+templ notFoundPage(path string) {
+	@layout(page{Title: "Not found"}) {
+		<h1 class="text-2xl font-semibold tracking-tight">Not found</h1>
+		<p class="mt-2 text-muted-foreground">
+			There's no page at <code class="rounded bg-muted px-1.5 py-0.5 text-sm">{ path }</code>.
+		</p>
+		<p class="mt-4">
+			<a href={ href(ctx, "/") } class="text-primary underline-offset-4 hover:underline">Go to Downloads</a>
+		</p>
+	}
+}

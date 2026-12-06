@@ -7,25 +7,33 @@ TAG := $(or $(shell git describe --tags --match 'v*' 2>/dev/null), $(shell echo 
 VERSION := $(shell echo $(TAG) | sed 's/^v//' | sed 's/\(.\+\)-\([[:digit:]]\+\)-\(g.*\)/\1.\2+\3/g')
 OUT ?= $(PROJECT)
 
+TAILWIND ?= tailwindcss
+
 # Everything the binary is built from, other than what the recipe generates. Generated files
 # are left out so a regeneration that changes nothing doesn't count as a change, and tests are
 # left out because they aren't part of the binary (air doesn't rebuild for them either, which
 # wait-live relies on).
-SOURCES := main.go go.mod go.sum $(shell find cmd internal assets -type f \
+SOURCES := main.go go.mod go.sum components.json $(shell find cmd internal assets -type f \
 	\( -name '*.go' -o -name '*.templ' -o -name '*.sql' -o -name '*.yaml' \
 	   -o -name '*.js' -o -name '*.css' -o -name '*.png' -o -name '*.ico' \) \
 	-not -name '*_templ.go' -not -name '*_test.go' -not -name 'scripts_bundle.go' \
 	-not -path 'assets/css/output.css' -not -path 'assets/js/shadcn-templ-*.js')
 
-$(OUT): cmd/*.go internal/*/*.go internal/*/*/*.go internal/*/*.yaml internal/*/*/migrations/*.sql \
-		assets/*.go assets/js/* assets/css/*
-	#go tool templ generate
-	#tailwindcss -i ./assets/css/input.css -o ./assets/css/output.css
+# Generation runs in dependency order: templ turns templates into Go, the component bundle is
+# rebuilt from the components' scripts, and Tailwind scans the templates for the classes
+# output.css needs. Then Go embeds the results.
+$(OUT): $(SOURCES)
+	go tool templ generate
+	go tool shadcn-templ bundle --silent
+	$(TAILWIND) --minify -i assets/css/globals.css -o assets/css/output.css
 	CGO_ENABLED=0 go build -ldflags="-s -w -X 'go.urandom.ca/$(PROJECT)/cmd.versionString=$(VERSION)' -X 'go.urandom.ca/$(PROJECT)/cmd.versionBuildDate=$(shell date -Iseconds -u)'" -o $(OUT) main.go
 
+# Updates the tools, then refreshes shadcn-templ's base files (the theme CSS, utils, and its
+# part of globals.css) for the configuration in components.json. Stagehand's own rules in
+# globals.css survive it, but review the diff all the same.
 .PHONY: init
 init: update-tools
-	go tool templui init
+	go tool shadcn-templ init --force
 
 
 .PHONY: clean
