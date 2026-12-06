@@ -11,6 +11,8 @@ tmp_dir = "tmp"
   #post_cmd = ["ls -l tmp/app"]
   delay = 250
   kill_delay = 250
+  rerun = true
+  rerun_delay = 250
   # local/ holds throwaway prototypes with templates and stylesheets of their own.
   exclude_dir = ["tmp", "local", "docs"]
   # What the build itself writes has to be ignored, or every build would trigger the next.
