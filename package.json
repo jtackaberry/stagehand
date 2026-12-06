@@ -1,0 +1,6 @@
+{
+  "devDependencies": {
+    "@types/alpinejs": "^3.13.11",
+    "typescript": "^7.0.2"
+  }
+}

@@ -63,3 +63,8 @@ update-tools:
 .PHONY: test
 test:
 	go test -race ./...
+
+
+.PHONY: lint
+lint:
+	npx tsc

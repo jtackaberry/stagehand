@@ -1,3 +1,5 @@
 local/
-docs/
+/docs/
 /stagehand
+/tmp/
+node_modules/

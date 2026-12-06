@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "es2021",
+    "lib": ["es2021", "dom"],
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "ignoreDeprecations": "6.0",
+    "types": ["@types/alpinejs"]
+  },
+  // Only our own scripts. Component scripts live under internal/web/components and vendored
+  // libraries under assets/vendor, so neither is matched. The shadcn-templ bundle is generated
+  // into assets/js and has to be excluded by name.
+  "include": ["assets/js/**/*"],
+  "exclude": ["assets/js/shadcn-templ-*.js"]
+}
