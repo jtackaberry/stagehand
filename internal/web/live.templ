@@ -54,17 +54,17 @@ templ globalProgress(s progressSummary) {
 		hidden?={ s.Active == 0 }
 		title={ plural(s.Active, "download", "downloads") + " running" }
 		aria-label={ progressLabel(s) }
-		class="flex h-full items-center gap-2 md:rounded-md md:bg-black/50 md:px-3 md:py-1.5 md:text-xs md:text-white/90 md:hover:bg-black/30"
+		class="flex h-full items-center gap-2 md:rounded-md md:bg-scrim/60 md:px-3 md:py-1.5 md:text-xs md:text-foreground md:hover:bg-scrim/40"
 	>
-		<span class="block h-full w-full overflow-hidden bg-white/10 md:h-1.5 md:w-20 md:shrink-0 md:rounded-full">
+		<span class="block h-full w-full overflow-hidden bg-muted md:h-1.5 md:w-20 md:shrink-0 md:rounded-full">
 			if s.Percent() >= 0 {
 				<span
-					class="block h-full bg-primary transition-[width] duration-700 ease-linear"
+					class="block h-full bg-state-active transition-[width] duration-700 ease-linear"
 					style={ templ.SafeCSS("width: " + strconv.Itoa(s.Percent()) + "%") }
 				></span>
 			} else {
 				// No size known yet, so only that something is moving.
-				<span class="block h-full w-full animate-pulse bg-primary/60"></span>
+				<span class="block h-full w-full animate-pulse bg-state-active/60"></span>
 			}
 		</span>
 		if s.Percent() >= 0 {

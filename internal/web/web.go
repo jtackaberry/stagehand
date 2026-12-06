@@ -57,6 +57,7 @@ func (w *Web) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /upcoming", w.page(page{Title: "Upcoming", Section: sectionUpcoming}))
 	mux.HandleFunc("GET /settings", w.handleSettings)
 	mux.HandleFunc("POST /settings/test-toast", w.handleTestToast)
+	mux.HandleFunc("GET /img/series/{id}/{kind}", w.handleSeriesImage)
 	mux.HandleFunc("GET /events", w.handleEvents)
 	mux.HandleFunc("GET /log", w.page(page{Title: "Log", Section: sectionLog}))
 	mux.HandleFunc("/", w.handleNotFound)

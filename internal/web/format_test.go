@@ -3,6 +3,8 @@ package web
 import (
 	"testing"
 	"time"
+
+	"go.urandom.ca/stagehand/internal/manager"
 )
 
 func TestRelTime(t *testing.T) {
@@ -47,6 +49,27 @@ func TestFormatSize(t *testing.T) {
 	for _, c := range cases {
 		if got := formatSize(c.n); got != c.want {
 			t.Errorf("formatSize(%d) = %q, want %q", c.n, got, c.want)
+		}
+	}
+}
+
+func TestFormatETA(t *testing.T) {
+	const mb = 1 << 20
+	cases := []struct {
+		p    *manager.DownloadProgress
+		want string
+	}{
+		{nil, "–"},
+		{&manager.DownloadProgress{Position: 5 * mb, Rate: mb}, "–"},                              // size unknown
+		{&manager.DownloadProgress{Position: 5 * mb, Total: 100 * mb}, "–"},                       // no rate yet
+		{&manager.DownloadProgress{Position: 100 * mb, Total: 100 * mb, Rate: mb}, "–"},           // nothing left
+		{&manager.DownloadProgress{Position: 55 * mb, Total: 100 * mb, Rate: mb}, "45s"},          //
+		{&manager.DownloadProgress{Position: 261 * mb, Total: 2560 * mb, Rate: 3 * mb}, "12m46s"}, //
+		{&manager.DownloadProgress{Position: 0, Total: 2560 * mb, Rate: mb / 2}, "1h25m"},         //
+	}
+	for _, c := range cases {
+		if got := formatETA(c.p); got != c.want {
+			t.Errorf("formatETA(%+v) = %q, want %q", c.p, got, c.want)
 		}
 	}
 }

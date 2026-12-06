@@ -58,10 +58,11 @@ func FormatCode(season, episode int) string {
 	return fmt.Sprintf("s%02de%02d", season, episode)
 }
 
-// DisplayCode is how the UI names an episode, or the consecutive episodes of one file: s01e05,
-// s01e01-e02 within a season, s01e12-s02e01 across seasons, or the air date for a series named
-// by date. It's fixed, whatever the naming templates say, so renaming files never changes how
-// an episode looks on a page. A date series' episode with no air date falls back to its code.
+// DisplayCode is how the UI names an episode, or the consecutive episodes of one file: 1x05,
+// 1x01-02 within a season, 1x12-2x01 across seasons, or the air date for a series named by
+// date. Numbers aren't padded, so the code is as short as it can be. It's fixed, whatever the
+// naming templates say, so renaming files never changes how an episode looks on a page. A date
+// series' episode with no air date falls back to its season and episode.
 func DisplayCode(id Identifier, eps ...*Episode) string {
 	if len(eps) == 0 {
 		return ""
@@ -70,13 +71,13 @@ func DisplayCode(id Identifier, eps ...*Episode) string {
 	if id == IdentifierDate && first.Airdate != "" {
 		return first.Airdate
 	}
-	code := first.Code()
+	code := fmt.Sprintf("%dx%d", first.Season, first.Episode)
 	switch {
 	case len(eps) == 1, last.Season == first.Season && last.Episode == first.Episode:
 	case last.Season == first.Season:
-		code += fmt.Sprintf("-e%02d", last.Episode)
+		code += fmt.Sprintf("-%d", last.Episode)
 	default:
-		code += "-" + last.Code()
+		code += fmt.Sprintf("-%dx%d", last.Season, last.Episode)
 	}
 	return code
 }

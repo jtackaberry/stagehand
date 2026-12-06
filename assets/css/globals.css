@@ -50,6 +50,16 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Stagehand's own tokens. One per episode state family, plus the warning colour and the
+     scrim that sits over the banner art. */
+  --color-state-active: var(--state-active);
+  --color-state-waiting: var(--state-waiting);
+  --color-state-failed: var(--state-failed);
+  --color-state-done: var(--state-done);
+  --color-state-notfound: var(--state-notfound);
+  --color-warning: var(--warning);
+  --color-scrim: var(--scrim);
 }
 
 :root {
@@ -130,12 +140,62 @@
   }
 }
 
-/* Stagehand's colour: shadcn's neutral dark theme with a violet/fuchsia primary, echoing the
-   old Stagehand banner. A first pass, until the visual identity is designed properly. */
+/* Stagehand's palette, "greasepaint": near-black with a violet tint (hue 305, the banner's),
+   fuchsia as the brand colour, and a separate colour for each family of episode states so a
+   page of rows can be read at a glance. It's dark only (the document always carries .dark),
+   and later pages use these tokens and never raw colours. Body text and badges are at least
+   WCAG AA against the surfaces they sit on.
+
+   Surfaces step up in lightness: background, card, muted/secondary, popover. */
 .dark {
+  --background: oklch(0.14 0.02 305);
+  --foreground: oklch(0.97 0.01 305);
+  --card: oklch(0.19 0.025 305);
+  --card-foreground: oklch(0.97 0.01 305);
+  --popover: oklch(0.21 0.03 305);
+  --popover-foreground: oklch(0.97 0.01 305);
+  /* The label on a primary button is white, which reads better than dark on this fuchsia
+     even though the contrast is only 3.3:1. The same fuchsia as text on a card is 5.5:1.
+     Lightening it for text would cost the button, and darkening it for the button would
+     cost the text, so it stays here. */
   --primary: oklch(0.67 0.24 322);
   --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.25 0.03 305);
+  --secondary-foreground: oklch(0.97 0.01 305);
+  --muted: oklch(0.25 0.03 305);
+  --muted-foreground: oklch(0.72 0.03 305);
+  --accent: oklch(0.28 0.05 310);
+  --accent-foreground: oklch(0.97 0.01 305);
+  --destructive: oklch(0.72 0.18 22);
+  --border: oklch(0.7 0.08 305 / 16%);
+  --input: oklch(0.7 0.08 305 / 22%);
   --ring: oklch(0.67 0.24 322 / 60%);
+
+  /* Episode state families. Each is a text colour that passes AA on cards and on its own 15%
+     tint, which is how badges use it. */
+  --state-active: oklch(0.8 0.12 235);
+  --state-waiting: oklch(0.78 0.06 290);
+  --state-failed: oklch(0.72 0.18 22);
+  --state-done: oklch(0.8 0.16 155);
+  --state-notfound: oklch(0.84 0.15 80);
+
+  --warning: oklch(0.84 0.15 80);
+  /* A dark tint to lay over the banner art, so labels stay readable wherever its bubbles fall. */
+  --scrim: oklch(0.1 0.02 305);
+
+  --chart-1: oklch(0.67 0.24 322);
+  --chart-2: oklch(0.8 0.12 235);
+  --chart-3: oklch(0.8 0.16 155);
+  --chart-4: oklch(0.84 0.15 80);
+  --chart-5: oklch(0.72 0.18 22);
+  --sidebar: oklch(0.19 0.025 305);
+  --sidebar-foreground: oklch(0.97 0.01 305);
+  --sidebar-primary: oklch(0.67 0.24 322);
+  --sidebar-primary-foreground: oklch(0.99 0 0);
+  --sidebar-accent: oklch(0.28 0.05 310);
+  --sidebar-accent-foreground: oklch(0.97 0.01 305);
+  --sidebar-border: oklch(0.7 0.08 305 / 16%);
+  --sidebar-ring: oklch(0.67 0.24 322 / 60%);
 }
 
 /* Alpine removes x-cloak from an element when it initialises it, so this hides x-show
@@ -168,4 +228,32 @@
    any client code noticing. */
 .unfound-rows.is-collapsed > li:nth-child(n + 11) {
   display: none;
+}
+
+/* The toast component draws every type the same. A tint on the icon says which it is, using
+   the state colours so a failure reads like a failure everywhere else in the app. */
+[data-slot="toast"][data-type="success"] [data-slot="toast-icon"] {
+  color: var(--state-done);
+}
+[data-slot="toast"][data-type="error"] [data-slot="toast-icon"] {
+  color: var(--state-failed);
+}
+[data-slot="toast"][data-type="warning"] [data-slot="toast-icon"] {
+  color: var(--warning);
+}
+[data-slot="toast"][data-type="info"] [data-slot="toast-icon"] {
+  color: var(--state-active);
+}
+
+/* The toast component centres its icon and close button against the whole toast. With a
+   description under the title that leaves the icon floating between the two lines, so they
+   align to the top instead, and the margins centre each on the title's 1.25rem line. */
+[data-slot="toast-content"] {
+  align-items: flex-start;
+}
+[data-slot="toast-icon"] {
+  margin-top: 0.125rem;
+}
+[data-slot="toast-close"] {
+  margin-block: -0.25rem;
 }

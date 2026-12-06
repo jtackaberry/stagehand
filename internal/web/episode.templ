@@ -2,6 +2,7 @@ package web
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"go.urandom.ca/stagehand/internal/manager"
@@ -12,11 +13,19 @@ import (
 // and a download's progress. They render from manager.EpisodeState alone, so a page can't
 // show an episode differently from another page, or from the CLI.
 
-// episodeChip is an episode's code (s01e05, s01e01-e02, or an air date), as tv.DisplayCode
-// gives it.
+// episodeChip is an episode's code (1x05, 1x01-02, or an air date), as tv.DisplayCode gives it.
+// The "x" is dimmer than the numbers around it, so the season and episode stand out from the
+// separator. A monospaced line box has more room under its digits than over them, so the padding
+// is 5px above and 3px below to centre the digits in the chip. That's tuned to the usual
+// monospace fonts, which are close enough to each other for a pixel either way not to show.
 templ episodeChip(code string) {
-	<span class="inline-flex shrink-0 items-center rounded-md bg-secondary px-1.5 py-0.5 font-mono text-xs text-secondary-foreground tabular-nums">
-		{ code }
+	<span class="inline-flex shrink-0 items-center rounded-md border border-primary/20 bg-primary/15 px-1.5 pt-[5px] pb-[3px] font-mono text-xs leading-none text-foreground tabular-nums">
+		for i, part := range strings.Split(code, "x") {
+			if i > 0 {
+				<span class="px-[5px] text-foreground/50">x</span>
+			}
+			{ part }
+		}
 	</span>
 }
 
@@ -43,20 +52,20 @@ templ episodeStatus(episodeID int64, st manager.EpisodeState, now time.Time) {
 			case manager.StateQueued:
 				@queuedDetail(st)
 			case manager.StateElsewhere:
-				<span class="text-muted-foreground">in another Stagehand process</span>
+				<span class="text-foreground/80">in another Stagehand process</span>
 			case manager.StateFailed:
 				if st.Queue != nil && st.Queue.Reason != "" {
-					<span class="line-clamp-2 text-destructive sm:text-right" title={ st.Queue.Reason }>{ st.Queue.Reason }</span>
+					<span class="line-clamp-2 text-state-failed sm:text-right" title={ st.Queue.Reason }>{ st.Queue.Reason }</span>
 				}
 				@checkTimes(st, now)
 			case manager.StateNoUsable:
-				<span class="text-muted-foreground sm:text-right">{ versionsPhrase(st) }</span>
+				<span class="text-foreground/80 sm:text-right">{ versionsPhrase(st) }</span>
 				@checkTimes(st, now)
 			case manager.StateNotSearched, manager.StateNotFound:
 				@checkTimes(st, now)
 		}
 		if st.Paused && st.State != manager.StateQueued {
-			<span class="text-muted-foreground">series paused</span>
+			<span class="text-foreground/80">series paused</span>
 		}
 	</div>
 }
@@ -64,9 +73,9 @@ templ episodeStatus(episodeID int64, st manager.EpisodeState, now time.Time) {
 // queuedDetail says where a queued episode is, or why it isn't moving.
 templ queuedDetail(st manager.EpisodeState) {
 	if st.QueuePosition > 0 {
-		<span class="text-muted-foreground tabular-nums">{ "#" + strconv.Itoa(st.QueuePosition) } in the queue</span>
+		<span class="text-foreground/80 tabular-nums">{ "#" + strconv.Itoa(st.QueuePosition) } in the queue</span>
 	} else if st.Paused {
-		<span class="text-muted-foreground">series paused</span>
+		<span class="text-foreground/80">series paused</span>
 	}
 }
 
@@ -77,11 +86,11 @@ templ replacingDetail(episodeID int64, st manager.EpisodeState) {
 			case manager.QueueDownloading, manager.QueuePausing:
 				@progressCellBox(episodeID, q)
 			case manager.QueueElsewhere:
-				<span class="text-muted-foreground">downloading in another Stagehand process</span>
+				<span class="text-foreground/80">downloading in another Stagehand process</span>
 			case manager.QueueHeld:
-				<span class="line-clamp-2 text-destructive sm:text-right" title={ q.Reason }>failed: { q.Reason }</span>
+				<span class="line-clamp-2 text-state-failed sm:text-right" title={ q.Reason }>failed: { q.Reason }</span>
 			default:
-				<span class="text-muted-foreground tabular-nums">{ "#" + strconv.Itoa(st.QueuePosition) } in the queue</span>
+				<span class="text-foreground/80 tabular-nums">{ "#" + strconv.Itoa(st.QueuePosition) } in the queue</span>
 		}
 	}
 }
@@ -90,7 +99,7 @@ templ replacingDetail(episodeID int64, st manager.EpisodeState) {
 // out when unknown.
 templ checkTimes(st manager.EpisodeState, now time.Time) {
 	if !st.LastSearched.IsZero() || !st.NextCheck.IsZero() {
-		<span class="text-muted-foreground sm:text-right">
+		<span class="text-foreground/80 sm:text-right">
 			if !st.LastSearched.IsZero() {
 				{ "searched " }
 				@timeAgo(now, st.LastSearched)
@@ -108,7 +117,7 @@ templ checkTimes(st manager.EpisodeState, now time.Time) {
 
 // progressCellBox is the element live progress updates aim at, holding the cell.
 templ progressCellBox(episodeID int64, q *manager.QueueEntry) {
-	<div id={ progressCellID(episodeID) } class="w-full sm:w-56">
+	<div id={ progressCellID(episodeID) } class="w-full sm:w-64">
 		@progressCell(q)
 	</div>
 }
@@ -117,7 +126,7 @@ templ progressCellBox(episodeID int64, q *manager.QueueEntry) {
 // about once a second while the download runs.
 templ progressCell(q *manager.QueueEntry) {
 	if q == nil || q.Progress == nil {
-		<span class="text-muted-foreground">
+		<span class="text-foreground/80">
 			if q != nil && q.State == manager.QueuePausing {
 				pausing
 			} else {
@@ -137,23 +146,28 @@ templ progressCell(q *manager.QueueEntry) {
 				}
 			>
 				if p := percentOf(q.Progress); p >= 0 {
-					<div class="h-full rounded-full bg-primary transition-[width] duration-700 ease-linear" style={ templ.SafeCSS("width: " + strconv.Itoa(p) + "%") }></div>
+					<div class="h-full rounded-full bg-state-active transition-[width] duration-700 ease-linear" style={ templ.SafeCSS("width: " + strconv.Itoa(p) + "%") }></div>
 				} else {
-					<div class="h-full w-full animate-pulse bg-primary/60"></div>
+					<div class="h-full w-full animate-pulse bg-state-active/60"></div>
 				}
 			</div>
-			<div class="flex justify-between gap-2 text-muted-foreground tabular-nums">
+			// Size done over total, the rate, and the time left, spread across the bar's width.
+			<div class="flex justify-between gap-2 text-foreground/80 tabular-nums">
 				<span>
-					if p := percentOf(q.Progress); p >= 0 {
-						{ strconv.Itoa(p) }% of { formatSize(q.Progress.Total) }
+					if q.Progress.Total > 0 {
+						{ formatSize(q.Progress.Position) } / { formatSize(q.Progress.Total) }
 					} else {
 						{ formatSize(q.Progress.Position) }
 					}
-					if q.State == manager.QueuePausing {
-						{ " · pausing" }
-					}
 				</span>
 				<span>{ formatRate(q.Progress.Rate) }</span>
+				<span class="min-w-[3.5em] text-right">
+					if q.State == manager.QueuePausing {
+						pausing
+					} else {
+						{ formatETA(q.Progress) }
+					}
+				</span>
 			</div>
 		</div>
 	}
@@ -166,21 +180,80 @@ func percentOf(p *manager.DownloadProgress) int {
 	return int(min(100, p.Position*100/p.Total))
 }
 
-// stateTone colours a state's badge from the theme: the accent for what's moving, muted for
-// what's waiting on something, destructive for failure.
-func stateTone(st manager.EpisodeState) string {
+// stateFamily groups the display states by what they mean to the person watching, and each
+// family has a colour token. Pages colour by family, never by state, so a new state needs only
+// a place in one of them.
+type stateFamily int
+
+const (
+	// familyWaiting is waiting on something: its turn, its air date, the next check.
+	familyWaiting stateFamily = iota
+	// familyActive is in motion: downloading, or being searched for.
+	familyActive
+	// familyFailed is wanted and not arriving because something went wrong.
+	familyFailed
+	// familyDone is had.
+	familyDone
+	// familyNotFound is wanted, aired and not out there yet.
+	familyNotFound
+	// familyInert is not wanted, so it has no colour of its own.
+	familyInert
+)
+
+func familyOf(st manager.EpisodeState) stateFamily {
 	switch st.State {
 	case manager.StateDownloading, manager.StateSearching:
-		return "bg-primary/15 text-primary"
+		return familyActive
 	case manager.StateReplacing:
+		// A replacement is the file you have being swapped, so it shows what the swap is
+		// doing, and the done colour while it waits.
 		if st.Queue != nil && (st.Queue.State == manager.QueueDownloading || st.Queue.State == manager.QueuePausing) {
-			return "bg-primary/15 text-primary"
+			return familyActive
 		}
-		return "bg-secondary text-secondary-foreground"
-	case manager.StateFailed:
-		return "bg-destructive/15 text-destructive"
-	case manager.StateQueued, manager.StateElsewhere, manager.StateDownloaded:
-		return "bg-secondary text-secondary-foreground"
+		return familyDone
+	case manager.StateFailed, manager.StateNoUsable:
+		return familyFailed
+	case manager.StateDownloaded:
+		return familyDone
+	case manager.StateNotFound:
+		return familyNotFound
+	case manager.StateQueued, manager.StateElsewhere, manager.StateUpcoming, manager.StateNotSearched:
+		return familyWaiting
+	}
+	return familyInert
+}
+
+// stateTone colours a state's badge: its family's colour as text on a faint tint of itself.
+func stateTone(st manager.EpisodeState) string {
+	switch familyOf(st) {
+	case familyActive:
+		return "bg-state-active/15 text-state-active"
+	case familyFailed:
+		return "bg-state-failed/15 text-state-failed"
+	case familyDone:
+		return "bg-state-done/15 text-state-done"
+	case familyNotFound:
+		return "bg-state-notfound/15 text-state-notfound"
+	case familyWaiting:
+		return "bg-state-waiting/15 text-state-waiting"
 	}
 	return "bg-muted text-muted-foreground"
+}
+
+// stateEdge is the stripe down a row's left edge, for the rows that want a glance: a download
+// in motion, something failed, or something not found. Everything else has none, so the stripe
+// still means something when it's there. It's an inset shadow so it takes no room, and rows
+// with and without one line up.
+func stateEdge(st manager.EpisodeState) string {
+	switch familyOf(st) {
+	case familyActive:
+		if st.State != manager.StateSearching {
+			return "shadow-[inset_3px_0_0_var(--state-active)]"
+		}
+	case familyFailed:
+		return "shadow-[inset_3px_0_0_var(--state-failed)]"
+	case familyNotFound:
+		return "shadow-[inset_3px_0_0_var(--state-notfound)]"
+	}
+	return ""
 }

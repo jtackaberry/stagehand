@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<style>path{fill:#17101c}.a{fill:none;stroke:#17101c;stroke-width:2;stroke-linecap:round}@media (prefers-color-scheme:dark){path{fill:#f6f2f8}.a{stroke:#f6f2f8}}</style>
+<path class="a" d="M9 4L16 10.5L23 4"/>
+<path fill-rule="evenodd" d="M4 10H28A2 2 0 0 1 30 12V28A2 2 0 0 1 28 30H4A2 2 0 0 1 2 28V12A2 2 0 0 1 4 10ZM7 14H21A1 1 0 0 1 22 15V25A1 1 0 0 1 21 26H7A1 1 0 0 1 6 25V15A1 1 0 0 1 7 14ZM24 18A2 2 0 1 0 28 18A2 2 0 1 0 24 18ZM24 24A2 2 0 1 0 28 24A2 2 0 1 0 24 24Z"/>
+</svg>

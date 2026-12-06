@@ -67,11 +67,11 @@ func TestDisplayCode(t *testing.T) {
 		eps  []*Episode
 		want string
 	}{
-		{IdentifierEpcode, []*Episode{ep(1, 5, "2026-01-02")}, "s01e05"},
-		{IdentifierEpcode, []*Episode{ep(1, 1, ""), ep(1, 2, "")}, "s01e01-e02"},
-		{IdentifierEpcode, []*Episode{ep(1, 12, ""), ep(2, 1, "")}, "s01e12-s02e01"},
+		{IdentifierEpcode, []*Episode{ep(1, 5, "2026-01-02")}, "1x5"},
+		{IdentifierEpcode, []*Episode{ep(5, 10, ""), ep(5, 11, "")}, "5x10-11"},
+		{IdentifierEpcode, []*Episode{ep(1, 12, ""), ep(2, 1, "")}, "1x12-2x1"},
 		{IdentifierDate, []*Episode{ep(2026, 41, "2026-12-03")}, "2026-12-03"},
-		{IdentifierDate, []*Episode{ep(2026, 41, "")}, "s2026e41"},
+		{IdentifierDate, []*Episode{ep(2026, 41, "")}, "2026x41"},
 		{IdentifierEpcode, nil, ""},
 	}
 	for _, c := range cases {

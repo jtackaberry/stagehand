@@ -34,7 +34,7 @@ templ downloadsPage(p page, content map[string]templ.Component) {
 
 // regionError stands in for a section that couldn't be read. The next push for it tries again.
 templ regionError() {
-	<p class="text-sm text-destructive">Couldn't load this section. It'll try again on the next change.</p>
+	<p class="text-sm text-state-failed">Couldn't load this section. It'll try again on the next change.</p>
 }
 
 // sectionHeading is a section's title, with a count when there's anything to count.
@@ -42,9 +42,20 @@ templ sectionHeading(title string, count int) {
 	<h2 class="flex items-baseline gap-2 text-lg font-medium">
 		{ title }
 		if count > 0 {
-			<span class="text-sm font-normal text-muted-foreground tabular-nums">{ strconv.Itoa(count) }</span>
+			<span class="rounded-full bg-muted px-2 py-0.5 text-xs font-normal text-muted-foreground tabular-nums">{ strconv.Itoa(count) }</span>
 		}
 	</h2>
+}
+
+// emptyState is what a section says when it has nothing to list: a dashed outline in place of
+// the rows, so the gap looks intended, with a line on what to expect or do.
+templ emptyState() {
+	<div class="mt-3 flex items-center gap-3 rounded-lg border border-dashed border-border px-4 py-4 text-sm text-muted-foreground">
+		@icon.Inbox(icon.Props{Size: 18, Class: "shrink-0", Attributes: templ.Attributes{"aria-hidden": "true"}})
+		<p>
+			{ children... }
+		</p>
+	</div>
 }
 
 // checkButton is "Download needed episodes now", busy while any check runs. Between the click
@@ -52,7 +63,7 @@ templ sectionHeading(title string, count int) {
 templ checkButton(busy bool) {
 	@button.Button(button.Props{
 		ID:       "check-now",
-		Variant:  button.VariantDefault,
+		Variant:  button.VariantSecondary,
 		Disabled: busy,
 		Class:    "[&.htmx-request]:pointer-events-none [&.htmx-request]:opacity-70",
 		Attributes: templ.Attributes{
@@ -72,43 +83,69 @@ templ checkButton(busy bool) {
 	}
 }
 
-// rowClasses lay a row out as a card on phones, stacked, and on wider screens as one line:
-// the chip, what the episode is, and its state or details at the end.
-const rowClasses = "grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-3 py-2.5 sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+// rowClasses lay a row out as a card on phones, stacked, and on wider screens as one line: what
+// the episode is on the left, and its state or details at the end.
+const rowClasses = "relative isolate overflow-hidden grid grid-cols-[minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto]"
+
+// rowBanner is a series' banner, faded in from the row's right edge behind its content. The
+// row isolates its stacking context, so the banner sits above the row's own background and
+// below everything in it. At 15% opacity even a white banner leaves the muted text on it at
+// 4.8:1 against the card, so that's as strong as artwork can be. The image always fills the
+// row's height and crops its sides to do it, since leaving it at its own proportions would
+// stop short of the card's bottom on narrow screens. It spans the whole row on phones, where
+// the fade keeps the text side clear, and the right 60% from there up. A series with no
+// banner answers 404, and an image with an empty alt that fails to load shows nothing.
+templ rowBanner(seriesID int64) {
+	<img
+		src={ string(href(ctx, "/img/series/"+strconv.FormatInt(seriesID, 10)+"/banner")) }
+		alt=""
+		loading="lazy"
+		decoding="async"
+		aria-hidden="true"
+		class="pointer-events-none absolute inset-y-0 right-0 -z-10 h-full w-full object-cover object-center opacity-15 [mask-image:linear-gradient(to_right,transparent,black)] sm:w-3/5"
+	/>
+}
 
 // rowEnd is the last column, which drops under the rest on phones.
-const rowEnd = "col-span-2 sm:col-span-1 sm:max-w-64 sm:justify-self-end"
+const rowEnd = "sm:max-w-64 sm:justify-self-end"
 
-// episodeHeading is what an episode row leads with: its series and title.
-templ episodeHeading(series, title string) {
+// episodeHeading is what an episode row leads with, in the order it's said aloud: the series,
+// the episode's code, then its title, on one line. The three share a baseline, which centres
+// the chip's digits on the text beside them: aligning their boxes' centres doesn't, because
+// the text's line boxes carry space above the capitals that the chip doesn't. The title gives
+// way first when space runs out, so the code stays put.
+templ episodeHeading(series, code, title string) {
 	<div class="min-w-0">
-		<div class="truncate font-medium">
-			{ series }
+		<div class="flex min-w-0 items-baseline gap-3">
+			<span class="max-w-[60%] shrink-0 truncate font-medium">{ series }</span>
+			@episodeChip(code)
 			if title != "" {
-				<span class="text-muted-foreground">·</span> { title }
+				<span class="min-w-0 truncate text-sm text-foreground/90">{ title }</span>
 			}
 		</div>
-		{ children... }
+		<div class="mt-1">
+			{ children... }
+		</div>
 	</div>
 }
 
 templ queueSection(rows []queueRow, shared manager.SharedFacts) {
 	@sectionHeading("Queue", len(rows))
 	if len(rows) == 0 {
-		<p class="mt-2 text-sm text-muted-foreground">
+		@emptyState() {
 			Nothing downloading or waiting.
 			if !shared.NextCheck.IsZero() {
 				// No closing full stop: templ puts a space between the time and anything after it.
 				{ "The next check is " }
 				@timeAgo(shared.Now, shared.NextCheck)
 			}
-		</p>
+		}
 	} else {
 		<ul class="mt-3 flex flex-col gap-2">
 			for _, r := range rows {
-				<li id={ "q-" + strconv.FormatInt(r.Facts.Episode.ID, 10) } class={ rowClasses }>
-					@episodeChip(r.Code)
-					@episodeHeading(r.Facts.Series, r.Facts.Episode.Name) {
+				<li id={ "q-" + strconv.FormatInt(r.Facts.Episode.ID, 10) } class={ rowClasses, stateEdge(r.State) }>
+					@rowBanner(r.Facts.Episode.SeriesID)
+					@episodeHeading(r.Facts.Series, r.Code, r.Facts.Episode.Name) {
 						if r.State.Queue != nil {
 							<div class="truncate text-xs text-muted-foreground" title={ r.State.Queue.Filename }>{ r.State.Queue.Filename }</div>
 						}
@@ -131,12 +168,11 @@ templ unfoundSection(rows []unfoundRow, now time.Time) {
 	if len(rows) > 0 {
 		<section id="unfound-list" x-data="{ all: false }">
 			@sectionHeading("Not found yet", len(rows))
-			<p class="mt-1 text-sm text-muted-foreground">Wanted and aired, with nothing to download yet. Stagehand keeps looking at every check.</p>
 			<ul class="unfound-rows is-collapsed mt-3 flex flex-col gap-2" :class="{ 'is-collapsed': !all }">
 				for _, r := range rows {
-					<li id={ "u-" + strconv.FormatInt(r.Facts.Episode.ID, 10) } class={ rowClasses }>
-						@episodeChip(r.Code)
-						@episodeHeading(r.Facts.Series, r.Facts.Episode.Name) {
+					<li id={ "u-" + strconv.FormatInt(r.Facts.Episode.ID, 10) } class={ rowClasses, stateEdge(r.State) }>
+						@rowBanner(r.Facts.Episode.SeriesID)
+						@episodeHeading(r.Facts.Series, r.Code, r.Facts.Episode.Name) {
 							<div class="text-xs text-muted-foreground">aired { airDate(r.Facts.Episode.Airdate) }</div>
 						}
 						<div class={ rowEnd }>
@@ -159,11 +195,11 @@ templ completedSection(rows []completedRow, rg completedRange, now time.Time) {
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		@sectionHeading("Completed", len(rows))
 		<label class="flex items-center gap-2 text-sm text-muted-foreground">
-			<span class="sr-only">Show downloads finished</span>
+			<span class="sr-only">Show completed downloads</span>
 			<select
 				id="completed-range"
 				name="completed"
-				class="rounded-md border border-input bg-background px-2 py-1 text-sm text-foreground"
+				class="rounded-md border border-input bg-card px-2 py-1 text-sm text-foreground"
 				hx-get={ string(href(ctx, "/")) }
 				hx-trigger="change"
 				hx-swap="none"
@@ -176,19 +212,21 @@ templ completedSection(rows []completedRow, rg completedRange, now time.Time) {
 		</label>
 	</div>
 	if len(rows) == 0 {
-		<p class="mt-2 text-sm text-muted-foreground">Nothing finished { rg.within }.</p>
+		@emptyState() {
+			Nothing downloaded { rg.within }.
+		}
 	} else {
 		<ul class="mt-3 flex flex-col gap-2">
 			for _, r := range rows {
 				<li id={ "c-" + strconv.FormatInt(r.ID, 10) } class={ rowClasses }>
-					@episodeChip(r.Code)
-					@episodeHeading(r.Series, strings.Join(r.Titles, " / ")) {
+					@rowBanner(r.SeriesID)
+					@episodeHeading(r.Series, r.Code, strings.Join(r.Titles, " / ")) {
 						<div class="truncate text-xs text-muted-foreground" title={ r.Release }>{ r.Release }</div>
 					}
-					<div class={ rowEnd, "flex gap-3 text-xs text-muted-foreground tabular-nums sm:flex-col sm:items-end sm:gap-1" }>
+					<div class={ rowEnd, "flex gap-3 text-xs text-foreground/80 tabular-nums sm:flex-col sm:items-end sm:gap-1" }>
 						<span>{ formatSize(r.Size) }</span>
 						<span>
-							{ "finished " }
+							{ "downloaded " }
 							@timeAgo(now, r.FinishedAt)
 						</span>
 					</div>

@@ -3,6 +3,8 @@ package web
 import (
 	"fmt"
 	"time"
+
+	"go.urandom.ca/stagehand/internal/manager"
 )
 
 // Every page formats times, sizes and rates through these, so they read the same everywhere.
@@ -89,4 +91,20 @@ func plural(n int, one, many string) string {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
+}
+
+// formatETA says how long a download has left at its current rate: "45s", "12m14s", "1h05m".
+// It's a dash while there's no rate or no known size to measure against.
+func formatETA(p *manager.DownloadProgress) string {
+	if p == nil || p.Total <= 0 || p.Rate <= 0 || p.Position >= p.Total {
+		return "–"
+	}
+	d := time.Duration((p.Total-p.Position)/p.Rate) * time.Second
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d/time.Second))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm%02ds", int(d/time.Minute), int(d%time.Minute/time.Second))
+	}
+	return fmt.Sprintf("%dh%02dm", int(d/time.Hour), int(d%time.Hour/time.Minute))
 }

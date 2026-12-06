@@ -21,7 +21,11 @@ templ layout(p page) {
 			<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
 			<meta name="color-scheme" content="dark"/>
 			<title>{ p.Title } · Stagehand</title>
-			<link rel="icon" href={ asset(ctx, "img/favicon.ico") }/>
+			// The SVG is one drawing that turns light or dark with the browser's colour scheme, which
+			// no single raster icon can do on both kinds of tab strip. The ICO is a self-contained
+			// tile for browsers that don't take SVG icons.
+			<link rel="icon" href={ asset(ctx, "img/favicon.ico") } sizes="48x48"/>
+			<link rel="icon" href={ asset(ctx, "img/favicon.svg") } type="image/svg+xml" sizes="any"/>
 			<link rel="stylesheet" href={ asset(ctx, "css/output.css") }/>
 			<script src={ asset(ctx, "vendor/htmx.js") }></script>
 			// htmx 4 extensions register themselves when their script runs, so they must
@@ -62,7 +66,7 @@ templ topBar(current section) {
 	// stylesheet can't know. The gradient stays underneath as the colour shown until the image
 	// loads.
 	<header
-		class="sticky top-0 z-40 border-b border-white/10 bg-gradient-to-r from-violet-950 via-fuchsia-950 to-indigo-950 bg-cover bg-center pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
+		class="sticky top-0 z-40 border-b border-border bg-gradient-to-r from-background via-primary/30 to-background bg-cover bg-center pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
 		style={ templ.SafeCSS("background-image: url(" + asset(ctx, "img/banner.jpg") + ")") }
 	>
 		<div class="flex h-17 items-center gap-2 px-3 sm:px-6">
@@ -93,7 +97,7 @@ templ topBar(current section) {
 					x-cloak
 					x-show="lost"
 					role="status"
-					class="flex items-center gap-1.5 rounded-md bg-black/60 px-2.5 py-1.5 text-xs text-amber-200"
+					class="flex items-center gap-1.5 rounded-md bg-scrim/70 px-2.5 py-1.5 text-xs text-warning"
 				>
 					@icon.LoaderCircle(icon.Props{Size: 14, Class: "animate-spin", Attributes: templ.Attributes{"aria-hidden": "true"}})
 					Reconnecting
@@ -126,16 +130,16 @@ templ topLink(e navEntry, current section) {
 // and the dark tint keeps the labels readable wherever its bubbles happen to fall.
 func navLinkClasses(active bool) string {
 	if active {
-		return "bg-white/10 font-medium text-white shadow-[inset_0_-2px_0_var(--primary)]"
+		return "bg-scrim/70 font-medium text-foreground shadow-[inset_0_-2px_0_var(--primary)]"
 	}
-	return "bg-black/50 text-white/80 hover:bg-black/30 hover:text-white"
+	return "bg-scrim/60 text-foreground/80 hover:bg-scrim/40 hover:text-foreground"
 }
 
 // tabBar is the phone navigation, fixed to the bottom edge where thumbs reach it.
 templ tabBar(current section) {
 	<nav
 		aria-label="Main"
-		class="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-background/95 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur md:hidden"
+		class="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur md:hidden"
 	>
 		<div class="grid h-16 grid-cols-4">
 			for _, e := range navPrimary {
@@ -173,12 +177,14 @@ templ tabBar(current section) {
 }
 
 func tabClasses(active bool) string {
-	c := "relative flex flex-col items-center justify-center gap-1 text-[0.7rem] text-muted-foreground transition-colors hover:text-foreground"
+	c := "relative flex flex-col items-center justify-center gap-1 text-[0.7rem] transition-colors"
 	if active {
-		// The strip along the top edge marks the current tab in the accent colour.
-		c += " text-primary hover:text-primary before:absolute before:inset-x-5 before:top-0 before:h-0.5 before:rounded-full before:bg-primary"
+		// The strip along the top edge marks the current tab in the accent colour. The text
+		// colour is set here and not beside the inactive one, since two text colours on one
+		// element leave it to the stylesheet's order which wins.
+		return c + " text-primary hover:text-primary before:absolute before:inset-x-5 before:top-0 before:h-0.5 before:rounded-full before:bg-primary"
 	}
-	return c
+	return c + " text-muted-foreground hover:text-foreground"
 }
 
 func menuItemClasses(active bool) string {

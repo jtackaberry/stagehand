@@ -15,7 +15,7 @@ TAILWIND ?= tailwindcss
 # wait-live relies on).
 SOURCES := main.go go.mod go.sum components.json $(shell find cmd internal assets -type f \
 	\( -name '*.go' -o -name '*.templ' -o -name '*.sql' -o -name '*.yaml' \
-	   -o -name '*.js' -o -name '*.css' -o -name '*.png' -o -name '*.ico' \) \
+	   -o -name '*.js' -o -name '*.css' -o -name '*.png' -o -name '*.ico' -o -name '*.svg' \) \
 	-not -name '*_templ.go' -not -name '*_test.go' -not -name 'scripts_bundle.go' \
 	-not -path 'assets/css/output.css' -not -path 'assets/js/shadcn-templ-*.js')
 
