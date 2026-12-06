@@ -21,7 +21,7 @@ tmp_dir = "tmp"
   stop_on_error = true
 
 [proxy]
-  enabled = true
+  enabled = false
   proxy_port = 8088
   app_port = 7088
 

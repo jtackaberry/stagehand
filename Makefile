@@ -42,13 +42,15 @@ clean:
 
 .PHONY: live
 live:
-	go tool air -c .air.toml -build.args_bin="run --port 7088"
+	go tool air -c .air.toml -build.args_bin="run --port 8088"
 
-# Waits until the app make live runs is on a build at least as new as SOURCES.
-LIVE_URL ?= http://localhost:7088
-LIVE_TIMEOUT ?= 90
+# Waits until the app make live runs is on a build at least as new as SOURCES. It builds
+# first, so a compile error stops it at once with the compiler's message, where waiting would
+# only time out: air can't finish a build that doesn't compile either.
+LIVE_URL ?= http://localhost:8088
+LIVE_TIMEOUT ?= 45
 .PHONY: wait-live
-wait-live:
+wait-live: $(OUT)
 	@LIVE_URL="$(LIVE_URL)" LIVE_TIMEOUT="$(LIVE_TIMEOUT)" scripts/wait-live.sh $(SOURCES)
 
 .PHONY: image

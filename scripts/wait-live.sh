@@ -4,11 +4,11 @@
 # builds its own binary and keeps the old app running when that build fails.
 #
 # Usage: wait-live.sh FILE...
-# Environment: LIVE_URL (default http://localhost:7088), LIVE_TIMEOUT in seconds (default 90).
+# Environment: LIVE_URL (default http://localhost:8088), LIVE_TIMEOUT in seconds (default 45).
 set -eu
 
-url=${LIVE_URL:-http://localhost:7088}
-timeout=${LIVE_TIMEOUT:-90}
+url=${LIVE_URL:-http://localhost:8088}
+timeout=${LIVE_TIMEOUT:-45}
 
 if [ $# -eq 0 ]; then
     echo "wait-live: no source files given" >&2
