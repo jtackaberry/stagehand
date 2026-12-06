@@ -22,6 +22,7 @@ type Server struct {
 	requestLogging bool
 	shutdownGrace  time.Duration
 	cacheBuster    string
+	buildDate      string
 }
 
 func NewServer() *Server {
@@ -54,6 +55,13 @@ func (s *Server) WithShutdownGrace(grace time.Duration) *Server {
 	return s
 }
 
+// WithBuildDate sets the build date that /healthz reports, so a script can tell which build
+// is the one running.
+func (s *Server) WithBuildDate(date string) *Server {
+	s.buildDate = date
+	return s
+}
+
 func (s *Server) WithBasePrefix(prefix string) *Server {
 	s.basePrefix = strings.TrimSuffix(prefix, "/")
 	return s
@@ -75,7 +83,12 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 }
 
+// handleHealthZ answers health checks. The build date goes in a header so the body stays the
+// plain "ok" that health checkers look for.
 func (s *Server) handleHealthZ(w http.ResponseWriter, r *http.Request) {
+	if s.buildDate != "" {
+		w.Header().Set("X-Stagehand-Build", s.buildDate)
+	}
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("ok"))
 }

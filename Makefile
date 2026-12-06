@@ -7,6 +7,16 @@ TAG := $(or $(shell git describe --tags --match 'v*' 2>/dev/null), $(shell echo 
 VERSION := $(shell echo $(TAG) | sed 's/^v//' | sed 's/\(.\+\)-\([[:digit:]]\+\)-\(g.*\)/\1.\2+\3/g')
 OUT ?= $(PROJECT)
 
+# Everything the binary is built from, other than what the recipe generates. Generated files
+# are left out so a regeneration that changes nothing doesn't count as a change, and tests are
+# left out because they aren't part of the binary (air doesn't rebuild for them either, which
+# wait-live relies on).
+SOURCES := main.go go.mod go.sum $(shell find cmd internal assets -type f \
+	\( -name '*.go' -o -name '*.templ' -o -name '*.sql' -o -name '*.yaml' \
+	   -o -name '*.js' -o -name '*.css' -o -name '*.png' -o -name '*.ico' \) \
+	-not -name '*_templ.go' -not -name '*_test.go' -not -name 'scripts_bundle.go' \
+	-not -path 'assets/css/output.css' -not -path 'assets/js/shadcn-templ-*.js')
+
 $(OUT): cmd/*.go internal/*/*.go internal/*/*/*.go internal/*/*.yaml internal/*/*/migrations/*.sql \
 		assets/*.go assets/js/* assets/css/*
 	#go tool templ generate
@@ -25,6 +35,13 @@ clean:
 .PHONY: live
 live:
 	go tool air -c .air.toml -build.args_bin="run --port 7088"
+
+# Waits until the app make live runs is on a build at least as new as SOURCES.
+LIVE_URL ?= http://localhost:7088
+LIVE_TIMEOUT ?= 90
+.PHONY: wait-live
+wait-live:
+	@LIVE_URL="$(LIVE_URL)" LIVE_TIMEOUT="$(LIVE_TIMEOUT)" scripts/wait-live.sh $(SOURCES)
 
 .PHONY: image
 image:
