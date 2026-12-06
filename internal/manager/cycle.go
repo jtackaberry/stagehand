@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -52,6 +53,17 @@ func (s scope) includes(id int64) bool { _, ok := s.series[id]; return s.all || 
 
 func (s scope) forced(id int64) bool { return s.forceAll || s.series[id] }
 
+// task is the scope as the task registry describes it, for observers.
+func (s scope) task() task.Scope {
+	if s.all {
+		return task.Scope{All: true}
+	}
+	if len(s.series) == 0 {
+		return task.Scope{}
+	}
+	return task.Scope{SeriesIDs: slices.Sorted(maps.Keys(s.series))}
+}
+
 // cycleOptions say what one cycle does.
 type cycleOptions struct {
 	// sync runs a metadata sync first.
@@ -84,7 +96,8 @@ type CycleResult struct {
 // Failures along the way are logged and the cycle carries on, since a provider being down is
 // no reason not to search. Only cancellation fails it.
 func (m *Manager) cycle(opts cycleOptions) *task.Future[CycleResult] {
-	return task.Start(m.tasks, task.KindCheck, "cycle", func(ctx context.Context, em task.Emitter) (CycleResult, error) {
+	// The scope is what the cycle searches, so one that only syncs has none.
+	return task.StartScoped(m.tasks, task.KindCheck, "cycle", opts.check.task(), func(ctx context.Context, em task.Emitter) (CycleResult, error) {
 		var res CycleResult
 		if opts.sync {
 			em.Progress(0, 0, "syncing metadata")

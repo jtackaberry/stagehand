@@ -318,7 +318,7 @@ func runSeriesShow(cmd *cobra.Command, args []string) error {
 	}
 	if seriesFlags.episodes {
 		fmt.Fprintln(stdout(cmd))
-		return printEpisodes(cmd, eps, nil)
+		return printEpisodes(cmd, eps, nil, nil)
 	}
 	return nil
 }

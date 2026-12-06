@@ -244,6 +244,20 @@ type Store interface {
 	// through ReplaceCandidates. Episodes never searched are absent.
 	SearchedAt(ctx context.Context, episodeIDs []int64) (map[int64]map[string]time.Time, error)
 
+	// CandidateSummaries counts, for each of the episodes, its candidates and what keeps those
+	// that can't be claimed from being claimable, judged against the attempt limit as
+	// ClaimCandidate judges it. Episodes with no candidates are absent.
+	CandidateSummaries(ctx context.Context, episodeIDs []int64, maxAttempts int) (map[int64]CandidateSummary, error)
+
+	// ListUnqueued returns the episodes that are wanted, or undecided but possibly eligible for
+	// promotion, and that the queue doesn't list because nothing they have can be downloaded:
+	// no candidate is active or selectable. Orphans and the episodes of paused series are left
+	// out. Oldest air date first, with unknown dates last.
+	//
+	// The air-date bounds are a coarse cut, made by date alone. The caller still decides by
+	// exact air time which of these have aired and which undecided ones are eligible.
+	ListUnqueued(ctx context.Context, f UnqueuedFilter) ([]*tv.Episode, error)
+
 	// ListCandidates returns an episode's candidates in selection order: pinned first, then
 	// by score and size.
 	ListCandidates(ctx context.Context, episodeID int64) ([]*tv.Candidate, error)
@@ -444,6 +458,35 @@ type ProviderState struct {
 	// LastAttempt is when a sync last started, and LastSuccess when one last completed.
 	LastAttempt time.Time `json:"last_attempt,omitzero"`
 	LastSuccess time.Time `json:"last_success,omitzero"`
+}
+
+// CandidateSummary counts an episode's candidates. Selectable are those a claim could take.
+// Each of the rest is counted once, under the first of these that applies: active (being
+// downloaded), retrieved, excluded by the user, rejected by verification, out of attempts,
+// disqualified by ranking, and no longer available. A reserved disposition counts in Total
+// alone.
+type CandidateSummary struct {
+	Total        int `json:"total"`
+	Selectable   int `json:"selectable"`
+	Active       int `json:"active,omitempty"`
+	Retrieved    int `json:"retrieved,omitempty"`
+	Excluded     int `json:"excluded,omitempty"`
+	Rejected     int `json:"rejected,omitempty"`
+	Exhausted    int `json:"exhausted,omitempty"`
+	Disqualified int `json:"disqualified,omitempty"`
+	Unavailable  int `json:"unavailable,omitempty"`
+}
+
+// UnqueuedFilter bounds ListUnqueued.
+type UnqueuedFilter struct {
+	// MaxAttempts is the attempt limit, as for ClaimCandidate.
+	MaxAttempts int
+	// AiredBy (YYYY-MM-DD) leaves out needed and undecided episodes whose air date is later,
+	// or unknown. Forced episodes are kept whatever their date.
+	AiredBy string
+	// UndecidedSince (YYYY-MM-DD) leaves out undecided episodes whose air date is earlier,
+	// and specials are always left out of those, since promotion never takes either.
+	UndecidedSince string
 }
 
 // EpisodeFilter narrows ListEpisodes. Every field set must match, and the zero value

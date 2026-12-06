@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.urandom.ca/stagehand/internal/app"
+	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
 )
@@ -71,9 +72,9 @@ var (
 	}
 
 	episodesFlags struct {
-		season                      int
-		statuses                    []string
-		needed, conflicts, orphaned bool
+		season                               int
+		statuses                             []string
+		needed, conflicts, orphaned, unfound bool
 	}
 )
 
@@ -84,6 +85,9 @@ func init() {
 	f.BoolVar(&episodesFlags.needed, "needed", false, `only episodes wanted for download`)
 	f.BoolVar(&episodesFlags.conflicts, "conflicts", false, `only episodes the providers disagree about`)
 	f.BoolVar(&episodesFlags.orphaned, "orphaned", false, `only episodes no provider lists any more`)
+	f.BoolVar(&episodesFlags.unfound, "unfound", false,
+		`only wanted, aired episodes with nothing to download (not searched yet, not found yet, or no usable version), oldest first`)
+	episodesListCmd.MarkFlagsMutuallyExclusive("unfound", "conflicts")
 
 	episodesCmd.AddCommand(episodesListCmd, episodesShowCmd, episodesStatusCmd, episodesForceCmd)
 	rootCmd.AddCommand(episodesCmd)
@@ -91,7 +95,7 @@ func init() {
 
 func runEpisodesList(cmd *cobra.Command, args []string) error {
 	ctx := context.Background()
-	stagehand, err := openStore(ctx)
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
@@ -105,7 +109,8 @@ func runEpisodesList(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		filter.SeriesID = &s.ID
-	} else {
+	}
+	if len(args) == 0 || episodesFlags.unfound {
 		// Listing across series needs a column saying which one each episode is from.
 		all, err := stagehand.Store.ListSeries(ctx)
 		if err != nil {
@@ -115,6 +120,22 @@ func runEpisodesList(cmd *cobra.Command, args []string) error {
 		for _, s := range all {
 			names[s.ID] = s.Name
 		}
+	}
+	if episodesFlags.unfound {
+		facts, err := stagehand.UnfoundFacts(ctx)
+		if err != nil {
+			return err
+		}
+		if filter.SeriesID != nil {
+			kept := facts.Episodes[:0]
+			for _, f := range facts.Episodes {
+				if f.Episode.SeriesID == *filter.SeriesID {
+					kept = append(kept, f)
+				}
+			}
+			facts.Episodes = kept
+		}
+		return printEpisodeStates(cmd, facts, names)
 	}
 	if cmd.Flags().Changed("season") {
 		filter.Season = &episodesFlags.season
@@ -138,10 +159,105 @@ func runEpisodesList(cmd *cobra.Command, args []string) error {
 	if episodesFlags.conflicts {
 		return printConflicts(ctx, cmd, stagehand.Store, eps, names)
 	}
-	if rootFlags.json {
-		return printJSON(nonNil(eps))
+	facts, err := stagehand.EpisodeFacts(ctx, eps)
+	if err != nil {
+		return err
 	}
-	return printEpisodes(cmd, eps, names)
+	return printEpisodeStates(cmd, facts, names)
+}
+
+// episodeWithState is an episode in --json output, with its display state.
+type episodeWithState struct {
+	*tv.Episode
+	State manager.EpisodeState `json:"state"`
+}
+
+// printEpisodeStates writes episodes with their display states, as a table or as JSON. With
+// names, the table has a column for the series.
+func printEpisodeStates(cmd *cobra.Command, facts *manager.Facts, names map[int64]string) error {
+	states := facts.States()
+	if rootFlags.json {
+		out := make([]episodeWithState, len(states))
+		for i, f := range facts.Episodes {
+			out[i] = episodeWithState{f.Episode, states[i]}
+		}
+		return printJSON(out)
+	}
+	eps := make([]*tv.Episode, len(facts.Episodes))
+	for i, f := range facts.Episodes {
+		eps[i] = f.Episode
+	}
+	texts := make([]string, len(states))
+	for i, st := range states {
+		texts[i] = stateText(st, facts.Now)
+	}
+	return printEpisodes(cmd, eps, names, texts)
+}
+
+// stateText is a display state with the details worth seeing at a glance.
+func stateText(st manager.EpisodeState, now time.Time) string {
+	s := string(st.State)
+	switch st.State {
+	case manager.StateQueued, manager.StateDownloading, manager.StateElsewhere:
+		if st.QueuePosition > 0 {
+			s += fmt.Sprintf(" #%d", st.QueuePosition)
+		}
+		if p := st.Queue; p != nil && p.Progress != nil && p.Progress.Total > 0 {
+			s += fmt.Sprintf(" %d%%", p.Progress.Position*100/p.Progress.Total)
+		}
+	case manager.StateReplacing:
+		s += fmt.Sprintf(" (%s #%d)", st.Queue.State, st.QueuePosition)
+	case manager.StateFailed:
+		s += fmt.Sprintf(" #%d: %s", st.QueuePosition, st.Queue.Reason)
+	case manager.StateNoUsable:
+		s += " (" + candidateCounts(st.Candidates) + ")"
+	}
+	if st.State.Unfound() || st.State == manager.StateFailed {
+		if !st.LastSearched.IsZero() {
+			s += ", searched " + ago(now, st.LastSearched)
+		}
+		if !st.NextCheck.IsZero() {
+			s += ", next check " + st.NextCheck.Local().Format("Jan 2 15:04")
+		}
+	}
+	if st.Paused {
+		s += " [paused]"
+	}
+	return s
+}
+
+// candidateCounts says why an episode's candidates can't be taken, as "2 rejected, 1 gone".
+func candidateCounts(c store.CandidateSummary) string {
+	var parts []string
+	for _, n := range []struct {
+		n    int
+		what string
+	}{
+		{c.Active, "active"}, {c.Retrieved, "retrieved"}, {c.Excluded, "excluded"}, {c.Rejected, "rejected"},
+		{c.Exhausted, "out of attempts"}, {c.Disqualified, "disqualified"}, {c.Unavailable, "unavailable"},
+	} {
+		if n.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n.n, n.what))
+		}
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("%d", c.Total)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// ago says roughly how long before now t was.
+func ago(now, t time.Time) string {
+	d := now.Sub(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 }
 
 // printConflicts lists conflicted episodes, each followed by what every provider claimed.
@@ -193,18 +309,27 @@ func printConflicts(ctx context.Context, cmd *cobra.Command, st store.Store, eps
 	return w.Flush()
 }
 
-// printEpisodes writes an episode table. With names, it adds a column for the series.
-func printEpisodes(cmd *cobra.Command, eps []*tv.Episode, names map[int64]string) error {
+// printEpisodes writes an episode table. With names, it adds a column for the series, and
+// with states, one for each episode's display state.
+func printEpisodes(cmd *cobra.Command, eps []*tv.Episode, names map[int64]string, states []string) error {
 	w := tabwriter.NewWriter(stdout(cmd), 0, 0, 2, ' ', 0)
 	if names != nil {
 		fmt.Fprint(w, "SERIES\t")
 	}
-	fmt.Fprintln(w, "ID\tCODE\tAIRDATE\tSTATUS\tNAME\tFLAGS")
-	for _, e := range eps {
+	fmt.Fprint(w, "ID\tCODE\tAIRDATE\tSTATUS\t")
+	if states != nil {
+		fmt.Fprint(w, "STATE\t")
+	}
+	fmt.Fprintln(w, "NAME\tFLAGS")
+	for i, e := range eps {
 		if names != nil {
 			fmt.Fprintf(w, "%s\t", names[e.SeriesID])
 		}
-		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", e.ID, e.Code(), orDash(e.Airdate), e.Status, e.Name, episodeFlagsText(e))
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t", e.ID, e.Code(), orDash(e.Airdate), e.Status)
+		if states != nil {
+			fmt.Fprintf(w, "%s\t", states[i])
+		}
+		fmt.Fprintf(w, "%s\t%s\n", e.Name, episodeFlagsText(e))
 	}
 	return w.Flush()
 }
@@ -246,7 +371,7 @@ func selectEpisodes(ctx context.Context, st store.Store, seriesArg string, codes
 
 func runEpisodesShow(cmd *cobra.Command, args []string) error {
 	ctx := context.Background()
-	stagehand, err := openStore(ctx)
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
@@ -256,8 +381,17 @@ func runEpisodesShow(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	facts, err := stagehand.EpisodeFacts(ctx, eps)
+	if err != nil {
+		return err
+	}
+	states := facts.States()
 	if rootFlags.json {
-		return printJSON(eps)
+		out := make([]episodeWithState, len(eps))
+		for i, e := range eps {
+			out[i] = episodeWithState{e, states[i]}
+		}
+		return printJSON(out)
 	}
 	out := stdout(cmd)
 	for i, e := range eps {
@@ -277,6 +411,10 @@ func runEpisodesShow(cmd *cobra.Command, args []string) error {
 			row("airs", at.Local().Format("2006-01-02 15:04 MST"))
 		}
 		row("status", e.Status)
+		row("state", stateText(states[i], facts.Now))
+		if q := states[i].Queue; q != nil {
+			row("version", q.Filename)
+		}
 		if e.Filename != "" {
 			row("file", e.Filename)
 		}
@@ -324,5 +462,5 @@ func setEpisodeStatus(cmd *cobra.Command, seriesArg string, codes []string, stat
 	if rootFlags.json {
 		return printJSON(eps)
 	}
-	return printEpisodes(cmd, eps, nil)
+	return printEpisodes(cmd, eps, nil, nil)
 }

@@ -300,6 +300,56 @@ func scanCandidate(row scanner) (*tv.Candidate, error) {
 	return &c, nil
 }
 
+// CandidateSummaries implements store.Store.
+func (s *Store) CandidateSummaries(ctx context.Context, episodeIDs []int64, maxAttempts int) (map[int64]store.CandidateSummary, error) {
+	out := map[int64]store.CandidateSummary{}
+	for chunk := range slices.Chunk(episodeIDs, 500) {
+		args := make([]any, 0, 1+len(chunk))
+		args = append(args, maxAttempts)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		// Each candidate lands in one bucket, tried in the order CandidateSummary documents.
+		// Only pending and failed, the dispositions a claim can take, get past the first
+		// four, and what survives every test is selectable. Bucket 0 is a reserved
+		// disposition.
+		rows, err := s.reader.QueryContext(ctx, `
+			SELECT episode_id, count(*), sum(b = 1), sum(b = 2), sum(b = 3), sum(b = 4), sum(b = 5), sum(b = 6),
+				sum(b = 7), sum(b = 8)
+			FROM (SELECT episode_id, CASE
+					WHEN disposition = 'active' THEN 1
+					WHEN disposition = 'retrieved' THEN 2
+					WHEN disposition = 'excluded' THEN 3
+					WHEN disposition = 'rejected' THEN 4
+					WHEN disposition NOT IN ('pending', 'failed') THEN 0
+					WHEN attempts >= ? THEN 5
+					WHEN disqualified = 1 THEN 6
+					WHEN available = 0 THEN 7
+					ELSE 8 END AS b
+				FROM episode_candidates WHERE episode_id IN (`+placeholders(len(chunk))+`))
+			GROUP BY episode_id`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("summarising candidates: %w", err)
+		}
+		for rows.Next() {
+			var id int64
+			var c store.CandidateSummary
+			if err := rows.Scan(&id, &c.Total, &c.Active, &c.Retrieved, &c.Excluded, &c.Rejected, &c.Exhausted,
+				&c.Disqualified, &c.Unavailable, &c.Selectable); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("summarising candidates: %w", err)
+			}
+			out[id] = c
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // SearchedAt implements store.Store.
 func (s *Store) SearchedAt(ctx context.Context, episodeIDs []int64) (map[int64]map[string]time.Time, error) {
 	out := map[int64]map[string]time.Time{}

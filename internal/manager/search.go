@@ -47,7 +47,8 @@ func (m *Manager) Search(req SearchRequest) *task.Future[SearchResult] {
 		parts[i] = strconv.FormatInt(id, 10)
 	}
 	key := fmt.Sprintf("series:%d:episodes:%s:save:%t", req.SeriesID, strings.Join(parts, ","), req.Save)
-	return task.Start(m.tasks, task.KindSearch, key, func(ctx context.Context, em task.Emitter) (SearchResult, error) {
+	scope := task.Scope{SeriesIDs: []int64{req.SeriesID}, EpisodeIDs: ids}
+	return task.StartScoped(m.tasks, task.KindSearch, key, scope, func(ctx context.Context, em task.Emitter) (SearchResult, error) {
 		st, err := m.store()
 		if err != nil {
 			return SearchResult{}, err

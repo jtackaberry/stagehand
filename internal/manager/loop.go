@@ -25,6 +25,10 @@ type loop struct {
 	pending   scope
 	syncAsked bool
 	wake      chan struct{}
+	// running is set while Run runs, and next is when its next scheduled check is due, zero
+	// when none is scheduled.
+	running bool
+	next    time.Time
 	// started, when set, hears about each cycle the loop starts. It's for tests, which can
 	// then watch the schedule without anything a cycle does touching the network.
 	started func(cycleOptions)
@@ -49,6 +53,21 @@ func (m *Manager) Check(req CheckRequest) {
 	m.loop.pending.add(req)
 	m.loop.mu.Unlock()
 	poke(m.loop.wake)
+}
+
+// NextCheck returns when the next scheduled check is due. It's unknown (false) when Run isn't
+// running, as in a CLI command, or when searchers.hours schedules none.
+func (m *Manager) NextCheck() (time.Time, bool) {
+	m.loop.mu.Lock()
+	defer m.loop.mu.Unlock()
+	return m.loop.next, m.loop.running && !m.loop.next.IsZero()
+}
+
+// setNext records when the loop's next scheduled check is due, for NextCheck.
+func (l *loop) setNext(next time.Time) {
+	l.mu.Lock()
+	l.next = next
+	l.mu.Unlock()
 }
 
 // Sync asks for a metadata sync soon, whether or not one is due. Like Check, it's acted on by
@@ -78,6 +97,15 @@ func (m *Manager) Run(ctx context.Context) error {
 	})
 	defer wg.Wait()
 
+	m.loop.mu.Lock()
+	m.loop.running = true
+	m.loop.mu.Unlock()
+	defer func() {
+		m.loop.mu.Lock()
+		m.loop.running, m.loop.next = false, time.Time{}
+		m.loop.mu.Unlock()
+	}()
+
 	m.Check(CheckRequest{})
 
 	ticker := time.NewTicker(tick)
@@ -104,6 +132,7 @@ func (m *Manager) Run(ctx context.Context) error {
 		if !slices.Equal(cfg.Searchers.Hours, hours) {
 			hours = slices.Clone(cfg.Searchers.Hours)
 			next = nextCheck(now, hours, rand.IntN(60))
+			m.loop.setNext(next)
 			logNext(next)
 		}
 		if !next.IsZero() && !now.Before(next) {
@@ -112,6 +141,7 @@ func (m *Manager) Run(ctx context.Context) error {
 				next = nextCheck(next, hours, rand.IntN(60))
 			}
 			m.Check(CheckRequest{})
+			m.loop.setNext(next)
 			logNext(next)
 		}
 

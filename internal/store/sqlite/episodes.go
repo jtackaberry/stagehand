@@ -316,6 +316,34 @@ func (s *Store) queryEpisodes(ctx context.Context, clause string, args ...any) (
 	if err != nil {
 		return nil, fmt.Errorf("reading episodes: %w", err)
 	}
+	return scanEpisodes(rows)
+}
+
+// ListUnqueued implements store.Store.
+func (s *Store) ListUnqueued(ctx context.Context, f store.UnqueuedFilter) ([]*tv.Episode, error) {
+	// The NOT EXISTS is the queue's own condition turned around: the queue lists an episode
+	// that's wanted, or has a pinned candidate, when it has an active or selectable candidate.
+	// Without one, a pin queues nothing either.
+	rows, err := s.reader.QueryContext(ctx, `
+		SELECT `+prefixed("e.", episodeColumns)+`
+		FROM episodes e JOIN series s ON s.id = e.series_id
+		WHERE e.orphaned = 0 AND s.paused = 0
+			AND (e.status = ?
+				OR (e.status = ? AND e.airdate <= ?)
+				OR (e.status = ? AND e.season != 0 AND e.airdate BETWEEN ? AND ?))
+			AND NOT EXISTS (SELECT 1 FROM episode_candidates c WHERE c.episode_id = e.id
+				AND (c.disposition = 'active' OR (`+selectableAs("c")+`)))
+		ORDER BY e.airdate IS NULL, e.airdate, s.name COLLATE NOCASE, e.series_id, e.season, e.episode, e.id`,
+		int(tv.StatusNeedForced), int(tv.StatusNeed), f.AiredBy, int(tv.StatusNone), f.UndecidedSince, f.AiredBy,
+		f.MaxAttempts)
+	if err != nil {
+		return nil, fmt.Errorf("reading unqueued episodes: %w", err)
+	}
+	return scanEpisodes(rows)
+}
+
+// scanEpisodes reads rows of episodeColumns, closing them.
+func scanEpisodes(rows *sql.Rows) ([]*tv.Episode, error) {
 	defer rows.Close()
 	var list []*tv.Episode
 	for rows.Next() {

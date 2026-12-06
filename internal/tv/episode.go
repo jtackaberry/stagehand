@@ -116,8 +116,14 @@ func (e *Episode) Obsolete(now time.Time, sched Schedule, window time.Duration) 
 // inconsistently and people rarely want. Anyone who does can force one. Pausing a series is
 // deliberately not checked here, since it's a property of the subscription, not the episode.
 func (e *Episode) Eligible(now time.Time, sched Schedule, obsoleteWindow time.Duration) bool {
-	return e.Status == StatusNone &&
-		e.Season != 0 &&
+	return e.Promotable() &&
 		e.Aired(now, sched) &&
 		!e.Obsolete(now, sched, obsoleteWindow)
+}
+
+// Promotable reports whether an undecided episode could ever become eligible: Eligible without
+// the conditions that depend on when it aired. One that isn't will never be wanted unless the
+// user says so, whatever its air date.
+func (e *Episode) Promotable() bool {
+	return e.Status == StatusNone && e.Season != 0
 }

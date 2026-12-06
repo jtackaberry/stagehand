@@ -55,6 +55,11 @@ type Task struct {
 	Kind  string
 	Key   string
 	State TaskState
+	// All, SeriesIDs and EpisodeIDs are what the operation covers, when it said: every
+	// series, or these series, narrowed to these episodes when any are listed.
+	All        bool
+	SeriesIDs  []int64
+	EpisodeIDs []int64
 	// Error is set when State is TaskFailed.
 	Error string
 }

@@ -56,7 +56,8 @@ func (m *Manager) publishEpisodes(ctx context.Context, episodeIDs []int64) {
 // publishTask is the task registry's observer: it announces every operation starting and
 // ending.
 func (m *Manager) publishTask(h *task.Handle, ev task.Event) {
-	t := &events.Task{Kind: string(h.Kind()), Key: h.Key()}
+	sc := h.Scope()
+	t := &events.Task{Kind: string(h.Kind()), Key: h.Key(), All: sc.All, SeriesIDs: sc.SeriesIDs, EpisodeIDs: sc.EpisodeIDs}
 	switch ev.Type {
 	case task.Started:
 		t.State = events.TaskStarted

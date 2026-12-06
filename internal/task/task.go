@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -94,11 +95,34 @@ type Emitter interface {
 // ones are dropped. Progress needs no bound, since consecutive progress events coalesce.
 const logBacklog = 64
 
+// Scope says which series and episodes an operation works on, so an observer (a busy button,
+// an episode showing that it's being searched for) can tell without parsing the key.
+type Scope struct {
+	// All is set when the operation covers every series.
+	All bool
+	// SeriesIDs are the series covered. With EpisodeIDs empty, the whole of each is.
+	SeriesIDs []int64
+	// EpisodeIDs narrows the scope to these episodes of the series.
+	EpisodeIDs []int64
+}
+
+// Covers reports whether the scope includes the episode of the series.
+func (s Scope) Covers(seriesID, episodeID int64) bool {
+	if s.All {
+		return true
+	}
+	if !slices.Contains(s.SeriesIDs, seriesID) {
+		return false
+	}
+	return len(s.EpisodeIDs) == 0 || slices.Contains(s.EpisodeIDs, episodeID)
+}
+
 // Handle observes one running or finished operation.
 type Handle struct {
 	id     string
 	kind   Kind
 	key    string
+	scope  Scope
 	cancel context.CancelCauseFunc
 	done   chan struct{}
 
@@ -118,6 +142,9 @@ func (h *Handle) Kind() Kind { return h.kind }
 
 // Key is the deduplication key the operation was started with, or empty.
 func (h *Handle) Key() string { return h.key }
+
+// Scope is what the operation works on, empty for operations started without one.
+func (h *Handle) Scope() Scope { return h.scope }
 
 // Cancel asks the operation to stop, by cancelling its context with ErrCancelled as the cause.
 // It still ends with Done or Failed, depending on what the operation makes of the cancellation.
@@ -355,7 +382,7 @@ func NewRegistry(ctx context.Context) *Registry {
 // Starting after the registry's context is cancelled still runs fn, with a context that is
 // already done. Whether that means stopping at once is up to fn.
 func (r *Registry) Start(kind Kind, key string, fn func(context.Context, Emitter) error) *Handle {
-	return r.start(kind, key, func(ctx context.Context, em Emitter) (any, error) {
+	return r.start(kind, key, Scope{}, func(ctx context.Context, em Emitter) (any, error) {
 		return nil, fn(ctx, em)
 	})
 }
@@ -373,7 +400,14 @@ type Future[T any] struct {
 // scoped by kind and a given kind and key come from one call site, they do in practice, and
 // Value reports it as an error rather than panicking if they ever don't.
 func Start[T any](r *Registry, kind Kind, key string, fn func(context.Context, Emitter) (T, error)) *Future[T] {
-	return &Future[T]{r.start(kind, key, func(ctx context.Context, em Emitter) (any, error) {
+	return StartScoped(r, kind, key, Scope{}, fn)
+}
+
+// StartScoped is Start for an operation that says what it works on. An operation joined by
+// key keeps the scope it was started with, since the same kind and key always mean the same
+// work.
+func StartScoped[T any](r *Registry, kind Kind, key string, scope Scope, fn func(context.Context, Emitter) (T, error)) *Future[T] {
+	return &Future[T]{r.start(kind, key, scope, func(ctx context.Context, em Emitter) (any, error) {
 		return fn(ctx, em)
 	})}
 }
@@ -399,7 +433,7 @@ func (f *Future[T]) Value(ctx context.Context) (T, error) {
 	}
 }
 
-func (r *Registry) start(kind Kind, key string, fn func(context.Context, Emitter) (any, error)) *Handle {
+func (r *Registry) start(kind Kind, key string, scope Scope, fn func(context.Context, Emitter) (any, error)) *Handle {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if key != "" {
@@ -415,6 +449,7 @@ func (r *Registry) start(kind Kind, key string, fn func(context.Context, Emitter
 		id:     fmt.Sprintf("%s-%d", kind, r.next),
 		kind:   kind,
 		key:    key,
+		scope:  scope,
 		cancel: cancel,
 		done:   make(chan struct{}),
 		subs:   map[*Subscription]struct{}{},

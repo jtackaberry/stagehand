@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -44,9 +45,11 @@ func TestPublishes(t *testing.T) {
 	expect("library", func(ev events.Event) bool { return ev.Topic == events.TopicLibrary })
 
 	// With no searchers enabled the search fails, which is announced as well as its start.
-	e.m.Search(SearchRequest{SeriesID: id}).Value(ctx)
+	// Both say what the search covers, for anything showing it as busy.
+	e.m.Search(SearchRequest{SeriesID: id, EpisodeIDs: e.eps}).Value(ctx)
 	expect("task started", func(ev events.Event) bool {
-		return ev.Topic == events.TopicTask && ev.Task.Kind == "search" && ev.Task.State == events.TaskStarted
+		return ev.Topic == events.TopicTask && ev.Task.Kind == "search" && ev.Task.State == events.TaskStarted &&
+			slices.Equal(ev.Task.SeriesIDs, []int64{id}) && slices.Equal(ev.Task.EpisodeIDs, e.eps)
 	})
 	expect("task failed", func(ev events.Event) bool {
 		return ev.Topic == events.TopicTask && ev.Task.State == events.TaskFailed && ev.Task.Error != ""
