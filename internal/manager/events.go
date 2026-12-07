@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"sync"
 
 	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/log"
@@ -72,4 +73,42 @@ func (m *Manager) publishTask(h *task.Handle, ev task.Event) {
 		return
 	}
 	m.events.Publish(events.Event{Topic: events.TopicTask, Task: t})
+}
+
+// externalWatch remembers the database's data version as last read, to tell when another
+// process has written to it.
+type externalWatch struct {
+	mu      sync.Mutex
+	version int64
+	read    bool
+}
+
+// NoticeExternalChanges announces changes other processes (the CLI) have made to the database
+// since it was last called, as a queue event and a library event, which between them make
+// every live view re-read, and has the queue processor look at the queue again. It reports whether there were any. The first call only takes a
+// reading. Changes this process makes are announced as it makes them, and never count here.
+func (m *Manager) NoticeExternalChanges(ctx context.Context) bool {
+	st, err := m.store()
+	if err != nil {
+		return false
+	}
+	v, err := st.DataVersion(ctx)
+	if err != nil {
+		log.Debug("couldn't tell whether the database changed", "error", err)
+		return false
+	}
+	w := &m.external
+	w.mu.Lock()
+	changed := w.read && v != w.version
+	w.version, w.read = v, true
+	w.mu.Unlock()
+	if changed {
+		log.Debug("another process changed the database, refreshing live views", "data_version", v)
+		m.publishQueue()
+		m.publishLibrary()
+		// The change may have rearranged the queue (a move from the CLI, say), which the
+		// queue processor would otherwise only notice at its next tick.
+		poke(m.queue.wake)
+	}
+	return changed
 }

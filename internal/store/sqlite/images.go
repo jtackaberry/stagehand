@@ -28,6 +28,24 @@ func (s *Store) SeriesImageURLs(ctx context.Context, seriesID int64) (map[store.
 	return urls, rows.Err()
 }
 
+// SeriesWithImage implements store.Store.
+func (s *Store) SeriesWithImage(ctx context.Context, kind store.ImageKind) (map[int64]bool, error) {
+	rows, err := s.reader.QueryContext(ctx, `SELECT series_id FROM series_images WHERE kind = ?`, string(kind))
+	if err != nil {
+		return nil, fmt.Errorf("reading which series have a %s: %w", kind, err)
+	}
+	defer rows.Close()
+	out := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("reading which series have a %s: %w", kind, err)
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
 // SeriesImage implements store.Store.
 func (s *Store) SeriesImage(ctx context.Context, seriesID int64, kind store.ImageKind) (*store.SeriesImage, error) {
 	img := &store.SeriesImage{Kind: kind}

@@ -402,30 +402,56 @@ func scanEpisodes(rows *sql.Rows) ([]*tv.Episode, error) {
 func (s *Store) SetEpisodeStatus(ctx context.Context, episodeIDs []int64, status tv.Status) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		for _, id := range episodeIDs {
-			res, err := tx.ExecContext(ctx, `
-				UPDATE episodes SET
-					notified_failed_at = CASE WHEN status = ? THEN notified_failed_at END,
-					retrieval_error = CASE WHEN status = ? THEN retrieval_error END,
-					retrieval_error_at = CASE WHEN status = ? THEN retrieval_error_at END,
-					status = ?
-				WHERE id = ?`, int(status), int(status), int(status), int(status), id)
-			if err != nil {
-				return fmt.Errorf("setting status of episode %d: %w", id, err)
-			}
-			if err := requireRow(res, "episode", id); err != nil {
+			if err := setEpisodeStatus(ctx, tx, id, status); err != nil {
 				return err
-			}
-			// Both say not to download the episode, and a chosen candidate left pinned would
-			// keep queueing it.
-			if status == tv.StatusIgnore || status == tv.StatusHave {
-				if _, err := tx.ExecContext(ctx, `UPDATE episode_candidates SET pinned = 0
-					WHERE episode_id = ? AND pinned = 1`, id); err != nil {
-					return fmt.Errorf("unpinning episode %d's candidates: %w", id, err)
-				}
 			}
 		}
 		return nil
 	})
+}
+
+// ForgetFiles implements store.Store. The status change is SetEpisodeStatus's, so it unpins
+// and clears the retrieval error the same way.
+func (s *Store) ForgetFiles(ctx context.Context, episodeIDs []int64, status tv.Status) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		for _, id := range episodeIDs {
+			if err := setEpisodeStatus(ctx, tx, id, status); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE episodes SET filename = NULL, file_size = NULL,
+				file_width = NULL, file_height = NULL, file_codec = NULL, file_score = NULL
+				WHERE id = ?`, id); err != nil {
+				return fmt.Errorf("forgetting episode %d's file: %w", id, err)
+			}
+		}
+		return nil
+	})
+}
+
+// setEpisodeStatus sets one episode's status inside tx.
+func setEpisodeStatus(ctx context.Context, tx *sql.Tx, id int64, status tv.Status) error {
+	res, err := tx.ExecContext(ctx, `
+		UPDATE episodes SET
+			notified_failed_at = CASE WHEN status = ? THEN notified_failed_at END,
+			retrieval_error = CASE WHEN status = ? THEN retrieval_error END,
+			retrieval_error_at = CASE WHEN status = ? THEN retrieval_error_at END,
+			status = ?
+		WHERE id = ?`, int(status), int(status), int(status), int(status), id)
+	if err != nil {
+		return fmt.Errorf("setting status of episode %d: %w", id, err)
+	}
+	if err := requireRow(res, "episode", id); err != nil {
+		return err
+	}
+	// Both say not to download the episode, and a chosen candidate left pinned would keep
+	// queueing it.
+	if status == tv.StatusIgnore || status == tv.StatusHave {
+		if _, err := tx.ExecContext(ctx, `UPDATE episode_candidates SET pinned = 0
+			WHERE episode_id = ? AND pinned = 1`, id); err != nil {
+			return fmt.Errorf("unpinning episode %d's candidates: %w", id, err)
+		}
+	}
+	return nil
 }
 
 // PromoteEpisodes sets episodes that are still undecided to StatusNeed, all in one transaction.

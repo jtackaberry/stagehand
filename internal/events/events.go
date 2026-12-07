@@ -71,6 +71,7 @@ const (
 	ToastInfo    ToastType = "info"
 	ToastSuccess ToastType = "success"
 	ToastError   ToastType = "error"
+	ToastWarning ToastType = "warning"
 )
 
 // Toast is a short message for whoever has a page open.

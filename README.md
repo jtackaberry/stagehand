@@ -108,6 +108,8 @@ airs.
 - Want one now, aired or not: `stagehand episodes force 3 s02e10`
 - Stop wanting some: `stagehand episodes status 3 s01e01-04 ignore`
 - Mark one as already had: `stagehand episodes status 3 s01e05 have`
+- Delete downloaded files and stop wanting the episodes: `stagehand episodes delete 3 s01e01-04`.
+  A file holding several episodes goes for all of them. `--dry-run` lists what would go.
 
 ## Searching
 

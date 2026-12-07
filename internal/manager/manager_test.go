@@ -886,7 +886,7 @@ func TestMoveInQueuePreempts(t *testing.T) {
 		t.Errorf("second episode %q, want waiting for the one slot", s)
 	}
 
-	if err := e.m.MoveInQueue(context.Background(), e.eps[1], 0); err != nil {
+	if err := e.m.MoveInQueue(context.Background(), e.eps[1:2], 0); err != nil {
 		t.Fatal(err)
 	}
 	e.waitFor("the moved episode downloaded", func() bool { return e.status(e.eps[1]) == tv.StatusHave })
@@ -1127,5 +1127,44 @@ func TestSkipAndCancel(t *testing.T) {
 	}
 	if q, _ := e.m.Queue(ctx); e.status(e.eps[1]) != tv.StatusHave || len(q) != 0 {
 		t.Errorf("cancelled replacement: %s, queue %+v, want had and nothing queued", e.status(e.eps[1]), q)
+	}
+}
+
+// An unusable retriever halts the queue, and both resuming it and retrying lift the halt, so
+// downloads start at once instead of at the next check.
+func TestQueueHaltLifts(t *testing.T) {
+	lifts := map[string]func(e *env){
+		"resume": func(e *env) { e.m.ResumeQueue() },
+		"retry": func(e *env) {
+			if _, err := e.m.Retry(context.Background(), e.eps[1:]); err != nil {
+				e.t.Fatal(err)
+			}
+		},
+	}
+	for name, lift := range lifts {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, 2, "retrievers.parallel=1")
+			hd := fixture(t, "hd-eng-fre.mkv")
+			e.offer("e1", hd, e.eps[0])
+			e.offer("e2", hd, e.eps[1])
+			e.mu.Lock()
+			e.refused["/e1"] = true
+			e.mu.Unlock()
+			e.serveInBackground()
+			e.waitFor("the queue halted", func() bool { return e.m.QueueHalt() != nil })
+			if h := e.m.QueueHalt(); !strings.Contains(h.Reason, "unusable") || h.Since.IsZero() {
+				t.Errorf("halt %+v, want the retriever's error and when", h)
+			}
+			e.mu.Lock()
+			e.refused["/e1"] = false
+			e.mu.Unlock()
+			lift(e)
+			if h := e.m.QueueHalt(); h != nil {
+				t.Errorf("still halted: %+v", h)
+			}
+			e.waitFor("both downloaded", func() bool {
+				return e.status(e.eps[0]) == tv.StatusHave && e.status(e.eps[1]) == tv.StatusHave
+			})
+		})
 	}
 }

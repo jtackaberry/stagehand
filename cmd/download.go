@@ -380,7 +380,7 @@ func runQueueMove(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := stagehand.MoveInQueue(ctx, ep.ID, position-1); err != nil {
+	if err := stagehand.MoveInQueue(ctx, []int64{ep.ID}, position-1); err != nil {
 		return managerError(err)
 	}
 	return runQueueList(cmd, nil)

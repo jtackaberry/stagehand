@@ -3,10 +3,12 @@ package web
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/a-h/templ"
@@ -26,10 +28,12 @@ import (
 func init() {
 	pageRegions["/"] = []region{
 		// task, because a search starting or ending changes what a row shows.
-		{id: "queue", topics: []events.Topic{events.TopicQueue, events.TopicSeries, events.TopicTask}, render: renderQueue},
+		// library, because changes another process made are announced as library and queue,
+		// with no series to name.
+		{id: "queue", topics: []events.Topic{events.TopicQueue, events.TopicSeries, events.TopicLibrary, events.TopicTask}, render: renderQueue},
 		{id: "queue-progress", progress: true, parts: renderQueueProgress},
-		{id: "unfound", topics: []events.Topic{events.TopicQueue, events.TopicSeries, events.TopicTask}, render: renderUnfound},
-		{id: "completed", topics: []events.Topic{events.TopicQueue, events.TopicSeries}, render: renderCompleted},
+		{id: "unfound", topics: []events.Topic{events.TopicQueue, events.TopicSeries, events.TopicLibrary, events.TopicTask}, render: renderUnfound},
+		{id: "completed", topics: []events.Topic{events.TopicQueue, events.TopicSeries, events.TopicLibrary}, render: renderCompleted},
 		{id: "check-button", topics: []events.Topic{events.TopicTask}, render: renderCheckButton},
 	}
 }
@@ -113,6 +117,20 @@ type queueRow struct {
 	Facts manager.EpisodeFacts
 	State manager.EpisodeState
 	Code  string
+	// Banner says the series has a banner to show behind the row.
+	Banner bool
+}
+
+// Failed says the row's download failed, so it's held until a retry or the next check. A
+// replacement can fail as well as a download of an episode wanted.
+func (r queueRow) Failed() bool {
+	return r.State.Queue != nil && r.State.Queue.State == manager.QueueHeld
+}
+
+// Replacing says the row is a replacement for a file the episode has, which stopping only
+// withdraws, keeping the file.
+func (r queueRow) Replacing() bool {
+	return r.State.State == manager.StateReplacing
 }
 
 func renderQueue(ctx context.Context, v *view) (templ.Component, error) {
@@ -120,12 +138,19 @@ func renderQueue(ctx context.Context, v *view) (templ.Component, error) {
 	if err != nil {
 		return nil, err
 	}
+	banners := v.Banners(ctx)
 	states := facts.States()
 	rows := make([]queueRow, len(states))
 	for i, f := range facts.Episodes {
-		rows[i] = queueRow{Facts: f, State: states[i], Code: displayCode(f)}
+		rows[i] = queueRow{Facts: f, State: states[i], Code: displayCode(f), Banner: hasBanner(banners, f.Episode.SeriesID)}
 	}
-	return queueSection(rows, facts.SharedFacts), nil
+	return queueSection(rows, facts.SharedFacts, v.m.QueueHalt()), nil
+}
+
+// hasBanner says whether to show a series' banner. Without knowing (banners is nil), it's
+// shown, since the worst a missing one costs is a 404.
+func hasBanner(banners map[int64]bool, seriesID int64) bool {
+	return banners == nil || banners[seriesID]
 }
 
 // renderQueueProgress renders a progress cell for each download running in this process,
@@ -154,9 +179,10 @@ func progressCellID(episodeID int64) string {
 
 // unfoundRow is one row of "Not found yet".
 type unfoundRow struct {
-	Facts manager.EpisodeFacts
-	State manager.EpisodeState
-	Code  string
+	Facts  manager.EpisodeFacts
+	State  manager.EpisodeState
+	Code   string
+	Banner bool
 }
 
 // unfoundShown is how many rows "Not found yet" shows before the rest wait behind a toggle.
@@ -167,25 +193,38 @@ func renderUnfound(ctx context.Context, v *view) (templ.Component, error) {
 	if err != nil {
 		return nil, err
 	}
+	banners := v.Banners(ctx)
 	states := facts.States()
 	rows := make([]unfoundRow, len(states))
 	for i, f := range facts.Episodes {
-		rows[i] = unfoundRow{Facts: f, State: states[i], Code: displayCode(f)}
+		rows[i] = unfoundRow{Facts: f, State: states[i], Code: displayCode(f), Banner: hasBanner(banners, f.Episode.SeriesID)}
 	}
 	return unfoundSection(rows, facts.Now), nil
 }
 
-// completedRow is one file in the completed list: every episode one download produced.
+// completedRow is one episode in the completed list, as its latest download left it. An
+// episode downloaded twice (replaced with another version) has one row, for the download that
+// made the file it has now. One whose file was deleted since keeps its row, marked deleted.
 type completedRow struct {
-	ID         int64
+	EpisodeID  int64
 	SeriesID   int64
 	Series     string
 	Code       string
-	Titles     []string
+	Title      string
 	Release    string
 	Size       int64
 	FinishedAt time.Time
+	Banner     bool
+	// Filename is the episode's file now, relative to the series directory, empty if it was
+	// deleted.
+	Filename string
+	// Shared are the other episodes listed whose file is this one's (a multi-episode file),
+	// which deleting this one's file deletes too.
+	Shared []completedRow
 }
+
+// Deleted says the episode's file is gone.
+func (r completedRow) Deleted() bool { return r.Filename == "" }
 
 func renderCompleted(ctx context.Context, v *view) (templ.Component, error) {
 	rg := rangeOf(v.query)
@@ -194,40 +233,41 @@ func renderCompleted(ctx context.Context, v *view) (templ.Component, error) {
 	if err != nil {
 		return nil, err
 	}
-	return completedSection(groupRetrievals(got), rg, now), nil
+	rows := groupRetrievals(got)
+	banners := v.Banners(ctx)
+	for i := range rows {
+		rows[i].Banner = hasBanner(banners, rows[i].SeriesID)
+	}
+	return completedSection(rows, rg, now), nil
 }
 
-// groupRetrievals makes one row per file from the history, which has one entry per episode.
-// The episodes of one file were retrieved by one claim, so they share the series, the release
-// and the moment, which is what groups them, and the history lists them next to each other.
+// groupRetrievals makes one row per episode from the history, which is most recent first, so
+// an episode's first entry is its latest download. Episodes sharing a file name each other in
+// Shared.
 func groupRetrievals(rs []store.Retrieval) []completedRow {
 	var rows []completedRow
-	var groups [][]store.Retrieval
+	seen := map[int64]bool{}
 	for _, r := range rs {
-		if n := len(groups); n > 0 {
-			g := groups[n-1][0]
-			if g.SeriesID == r.SeriesID && g.Release == r.Release && g.RetrievedAt.Equal(r.RetrievedAt) {
-				groups[n-1] = append(groups[n-1], r)
-				continue
+		if seen[r.EpisodeID] {
+			continue
+		}
+		seen[r.EpisodeID] = true
+		ep := &tv.Episode{Season: r.Season, Episode: r.Episode, Airdate: r.Airdate}
+		rows = append(rows, completedRow{EpisodeID: r.EpisodeID, SeriesID: r.SeriesID, Series: r.Series,
+			Code: tv.DisplayCode(r.Identifier, ep), Title: r.Title, Release: r.Release, Size: r.Size,
+			FinishedAt: r.RetrievedAt, Filename: r.Filename})
+	}
+	for i := range rows {
+		if rows[i].Deleted() {
+			continue
+		}
+		for j, o := range rows {
+			if j != i && o.SeriesID == rows[i].SeriesID && o.Filename == rows[i].Filename {
+				rows[i].Shared = append(rows[i].Shared, completedRow{EpisodeID: o.EpisodeID, Code: o.Code, Title: o.Title})
 			}
 		}
-		groups = append(groups, []store.Retrieval{r})
-	}
-	for _, g := range groups {
-		// Within a file the history's order is by candidate, not by episode.
-		slices.SortFunc(g, func(a, b store.Retrieval) int {
-			return cmp.Or(cmp.Compare(a.Season, b.Season), cmp.Compare(a.Episode, b.Episode))
-		})
-		first := g[0]
-		row := completedRow{ID: first.CandidateID, SeriesID: first.SeriesID, Series: first.Series,
-			Release: first.Release, Size: first.Size, FinishedAt: first.RetrievedAt}
-		eps := make([]*tv.Episode, len(g))
-		for i, r := range g {
-			eps[i] = &tv.Episode{Season: r.Season, Episode: r.Episode, Airdate: r.Airdate}
-			row.Titles = append(row.Titles, r.Title)
-		}
-		row.Code = tv.DisplayCode(first.Identifier, eps...)
-		rows = append(rows, row)
+		// In episode order, as the confirmation names them.
+		slices.SortFunc(rows[i].Shared, func(a, b completedRow) int { return cmp.Compare(a.Code, b.Code) })
 	}
 	return rows
 }
@@ -272,4 +312,41 @@ func (w *Web) handleCheck(rw http.ResponseWriter, r *http.Request) {
 // displayCode is how a row names its episode.
 func displayCode(f manager.EpisodeFacts) string {
 	return tv.DisplayCode(f.Identifier, f.Episode)
+}
+
+// idsJSON is the hx-vals of a button acting on these episodes. They go as one comma-separated
+// field, since hx-vals can't repeat a field the way a form does.
+func idsJSON(ids []string) string {
+	b, err := json.Marshal(map[string]string{"id": strings.Join(ids, ",")})
+	if err != nil {
+		// A map of strings always encodes.
+		panic(err)
+	}
+	return string(b)
+}
+
+func idStrings(ids []int64) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = strconv.FormatInt(id, 10)
+	}
+	return out
+}
+
+// deleteText is what deleting an episode's file says it will do. It names the file and, for a
+// file holding several episodes, the others it holds, since they go with it.
+func deleteText(r completedRow) string {
+	if len(r.Shared) == 0 {
+		return "Deletes " + r.Filename + "."
+	}
+	others := make([]string, len(r.Shared))
+	for i, o := range r.Shared {
+		others[i] = o.Code + " " + o.Title
+	}
+	those := "That episode is"
+	if len(others) > 1 {
+		those = "Those episodes are"
+	}
+	return "Deletes " + r.Filename + ", which also holds " + strings.Join(others, ", ") + ". " +
+		those + " ignored too."
 }

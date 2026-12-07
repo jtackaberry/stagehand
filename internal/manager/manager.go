@@ -73,6 +73,12 @@ type Manager struct {
 	cancel context.CancelFunc
 	loop   *loop
 	queue  *queue
+	// ctx is the manager's lifetime, and background holds the work started under it that
+	// outlives the call that started it (a library update after deleting files, say), which
+	// Close waits for.
+	ctx        context.Context
+	background sync.WaitGroup
+	external   externalWatch
 
 	mu         sync.Mutex
 	providers  *provider.Registry
@@ -91,7 +97,7 @@ func New(ctx context.Context, a *app.App, opts Options) *Manager {
 		bus = events.New()
 	}
 	m := &Manager{app: a, opts: opts, events: bus, tasks: task.NewRegistry(ctx), cancel: cancel,
-		loop: newLoop(), queue: newQueue()}
+		loop: newLoop(), queue: newQueue(), ctx: ctx}
 	m.tasks.Observe(m.publishTask)
 	return m
 }
@@ -103,6 +109,9 @@ func New(ctx context.Context, a *app.App, opts Options) *Manager {
 func (m *Manager) Close(ctx context.Context) error {
 	m.cancel()
 	err := m.tasks.Wait(ctx)
+	if werr := waitGroup(ctx, &m.background); werr != nil {
+		err = errors.Join(err, werr)
+	}
 	m.mu.Lock()
 	d := m.downloader
 	m.mu.Unlock()
@@ -118,6 +127,25 @@ func (m *Manager) Close(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// inBackground runs fn on its own goroutine, under a context that ends with the manager, and
+// has Close wait for it. It's for follow-up work the caller shouldn't wait on, which a command
+// exiting straight after mustn't cut short either.
+func (m *Manager) inBackground(fn func(ctx context.Context)) {
+	m.background.Go(func() { fn(m.ctx) })
+}
+
+// waitGroup waits for wg, or until ctx is done.
+func waitGroup(ctx context.Context, wg *sync.WaitGroup) error {
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // App is what the manager was built over.

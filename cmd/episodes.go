@@ -71,6 +71,22 @@ var (
 		},
 	}
 
+	episodesDeleteCmd = &cobra.Command{
+		Use:   "delete <series> <code>...",
+		Short: "Delete episodes' downloaded files and stop wanting them",
+		Long: "Deletes each episode's downloaded file and sets the episode to ignore. A file holding " +
+			"several episodes is deleted for all of them, and all of them are ignored. A file already " +
+			"gone only has its record cleared. A file recorded outside misc.tvdir, or leading out of " +
+			"it through a symlink, is refused, and then nothing is deleted. Episodes without a file " +
+			"are skipped. Kodi is asked to rescan the series' directories afterwards.\n\n" + episodeCodesHelp,
+		Args: cobra.MinimumNArgs(2),
+		RunE: runEpisodesDelete,
+	}
+
+	episodesDeleteFlags struct {
+		dryRun bool
+	}
+
 	episodesFlags struct {
 		season                               int
 		statuses                             []string
@@ -89,7 +105,9 @@ func init() {
 		`only wanted, aired episodes with nothing to download (not searched yet, not found yet, or no usable version), oldest first`)
 	episodesListCmd.MarkFlagsMutuallyExclusive("unfound", "conflicts")
 
-	episodesCmd.AddCommand(episodesListCmd, episodesShowCmd, episodesStatusCmd, episodesForceCmd)
+	episodesDeleteCmd.Flags().BoolVar(&episodesDeleteFlags.dryRun, "dry-run", false, `list what would be deleted, deleting nothing`)
+
+	episodesCmd.AddCommand(episodesListCmd, episodesShowCmd, episodesStatusCmd, episodesForceCmd, episodesDeleteCmd)
 	rootCmd.AddCommand(episodesCmd)
 }
 
@@ -463,4 +481,57 @@ func setEpisodeStatus(cmd *cobra.Command, seriesArg string, codes []string, stat
 		return printJSON(eps)
 	}
 	return printEpisodes(cmd, eps, nil, nil)
+}
+
+func runEpisodesDelete(cmd *cobra.Command, args []string) error {
+	ctx := context.Background()
+	stagehand, err := openSession(ctx, app.Options{})
+	if err != nil {
+		return err
+	}
+	defer stagehand.Close()
+
+	_, eps, err := selectEpisodes(ctx, stagehand.Store, args[0], args[1:])
+	if err != nil {
+		return err
+	}
+	ids := make([]int64, len(eps))
+	for i, e := range eps {
+		ids[i] = e.ID
+	}
+	var files []manager.FileDeletion
+	if episodesDeleteFlags.dryRun {
+		files, err = stagehand.PlanDeleteFiles(ctx, ids)
+	} else {
+		files, err = stagehand.DeleteFiles(ctx, ids)
+	}
+	if len(files) > 0 {
+		if rootFlags.json {
+			if perr := printJSON(files); perr != nil {
+				return perr
+			}
+		} else {
+			printFileDeletions(cmd, files, episodesDeleteFlags.dryRun)
+		}
+	}
+	return managerError(err)
+}
+
+// printFileDeletions lists each file with the episodes it holds.
+func printFileDeletions(cmd *cobra.Command, files []manager.FileDeletion, dryRun bool) {
+	out := stdout(cmd)
+	verb := "deleted"
+	if dryRun {
+		verb = "would delete"
+	}
+	for _, f := range files {
+		v := verb
+		if f.Missing {
+			v += " (already gone)"
+		}
+		fmt.Fprintf(out, "%s %s\n", v, f.Path)
+		for _, e := range f.Episodes {
+			fmt.Fprintf(out, "  %s %s  %s -> ignore\n", f.Series, e.Code(), orDash(e.Name))
+		}
+	}
 }

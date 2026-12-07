@@ -310,6 +310,19 @@ func readLockPID(path string) int {
 	return pid
 }
 
+// DataVersion implements store.Store. SQLite's data_version is per connection: it changes
+// when any other connection commits, and not for the connection's own commits. Every write
+// this store makes goes through the one writer connection, so read there it changes for other
+// processes' writes and never for ours. The pool keeps that connection open between uses; if
+// it were ever replaced, the reading would jump once, which only costs a spurious refresh.
+func (s *Store) DataVersion(ctx context.Context) (int64, error) {
+	var v int64
+	if err := s.writer.QueryRowContext(ctx, "PRAGMA data_version").Scan(&v); err != nil {
+		return 0, fmt.Errorf("reading data_version: %w", err)
+	}
+	return v, nil
+}
+
 // Close releases the connection pools and the lock, in that order.
 func (s *Store) Close() error {
 	// The pools are left in place rather than nilled. sql.DB.Close is idempotent and a

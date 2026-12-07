@@ -3,6 +3,7 @@ package web
 import (
 	"go.urandom.ca/stagehand/internal/web/components"
 	"go.urandom.ca/stagehand/internal/web/components/button"
+	"go.urandom.ca/stagehand/internal/web/components/dialog"
 	"go.urandom.ca/stagehand/internal/web/components/dropdownmenu"
 	"go.urandom.ca/stagehand/internal/web/components/icon"
 	"go.urandom.ca/stagehand/internal/web/components/toast"
@@ -57,6 +58,7 @@ templ layout(p page) {
 			// Live updates append toasts here, and the toaster shows them.
 			<div id="toast-sink" hidden></div>
 			@toast.Toaster(toast.ToasterProps{Timeout: 6000})
+			@confirmDialog()
 		</body>
 	</html>
 }
@@ -82,15 +84,18 @@ templ topBar(current section) {
 				<img src={ asset(ctx, "img/masks.png") } alt="" class="h-11 w-auto translate-y-[3%]"/>
 				<img src={ asset(ctx, "img/logo.png") } alt="Stagehand" class="-ml-1 h-16 w-auto translate-y-[12%]"/>
 			</a>
-			<nav aria-label="Main" class="hidden items-center gap-1 md:flex">
+			<nav aria-label="Main" class="hidden shrink-0 items-center gap-1 md:flex">
 				for _, e := range navPrimary {
 					@topLink(e, current)
 				}
 			</nav>
-			<span class="flex-1"></span>
+			<span class="min-w-0 flex-1"></span>
 			// Overall download progress. In the bar on desktop, and on phones a thin strip
-			// fixed along the top edge, since the phone bar has no room beside the logo.
-			<div id="global-progress" class="fixed inset-x-0 top-[env(safe-area-inset-top)] z-50 h-0.5 md:static md:h-auto md:w-56"></div>
+			// fixed along the top edge, since the phone bar has no room beside the logo. On
+			// desktop it's a container that gives way first when the bar is crowded: it shrinks
+			// from its 14rem, and globalProgress drops its text when it gets narrow, keeping the
+			// bar.
+			<div id="global-progress" class="fixed inset-x-0 top-[env(safe-area-inset-top)] z-50 h-0.5 md:@container md:static md:h-auto md:w-56 md:min-w-12 md:shrink"></div>
 			// Shows while the live update stream is down.
 			<div id="connection-status" x-data="connectionStatus">
 				<span
@@ -103,11 +108,39 @@ templ topBar(current section) {
 					Reconnecting
 				</span>
 			</div>
-			<nav aria-label="Secondary" class="hidden items-center gap-1 md:flex">
+			// Settings and Log, in the bar where there's room for them, and behind More between
+			// the phone layout and that width.
+			<nav aria-label="Secondary" class="hidden shrink-0 items-center gap-1 lg:flex">
 				for _, e := range navSecondary {
 					@topLink(e, current)
 				}
 			</nav>
+			<div class="hidden shrink-0 md:block lg:hidden">
+				@dropdownmenu.DropdownMenu(dropdownmenu.Props{ID: "nav-more-top"}) {
+					// Icon only, with vertical dots, the usual mark of an overflow menu in a top bar.
+					// The phone tab bar's More is labelled, like the tabs beside it.
+					<button
+						class={ "flex items-center rounded-md p-1.5 transition-colors", navLinkClasses(inSecondary(current)) }
+						aria-label="More"
+						title="More"
+						{ dropdownmenu.Trigger(ctx)... }
+					>
+						@icon.EllipsisVertical(icon.Props{Size: 18, Attributes: templ.Attributes{"aria-hidden": "true"}})
+					</button>
+					@dropdownmenu.Content(dropdownmenu.ContentProps{Align: dropdownmenu.AlignEnd, SideOffset: 8, Class: "w-44"}) {
+						for _, e := range navSecondary {
+							@dropdownmenu.Item(dropdownmenu.ItemProps{
+								Href:       string(href(ctx, e.path)),
+								Class:      menuItemClasses(e.section == current),
+								Attributes: currentAttr(e.section == current),
+							}) {
+								@e.icon(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
+								{ e.label }
+							}
+						}
+					}
+				}
+			</div>
 		</div>
 	</header>
 }
@@ -239,5 +272,41 @@ templ settingsPage(p page) {
 				Send test toast
 			}
 		</section>
+	}
+}
+
+// confirmDialog is the one dialog every confirmation uses. A button asks for it with
+// hx-confirm, which is the question, and may add data-confirm-text (a line under it),
+// data-confirm-label (the button that goes ahead, OK by default) and data-confirm-destructive
+// (styling that button for something that can't be undone, such as deleting files). The
+// listener in actions.js fills it in from the button and opens it. On phones it's a sheet
+// along the bottom edge, where thumbs reach its buttons.
+templ confirmDialog() {
+	@dialog.Dialog(dialog.Props{ID: "confirm-dialog"}) {
+		@dialog.Content(dialog.ContentProps{
+			HideCloseButton: true,
+			Class:           "max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none",
+		}) {
+			@dialog.Header() {
+				@dialog.Title(dialog.TitleProps{ID: "confirm-title", Class: "leading-snug"})
+				@dialog.Description(dialog.DescriptionProps{ID: "confirm-text"})
+			}
+			@dialog.Footer(dialog.FooterProps{Class: "max-sm:rounded-b-none max-sm:pb-[calc(1rem+env(safe-area-inset-bottom))]"}) {
+				@button.Button(button.Props{
+					ID:         "confirm-cancel",
+					Variant:    button.VariantOutline,
+					Attributes: dialog.CloseFor("confirm-dialog"),
+				}) {
+					Cancel
+				}
+				@button.Button(button.Props{
+					ID:      "confirm-ok",
+					Variant: button.VariantSecondary,
+					Class:   "data-destructive:bg-destructive/20 data-destructive:text-destructive data-destructive:hover:bg-destructive/30",
+				}) {
+					OK
+				}
+			}
+		}
 	}
 }

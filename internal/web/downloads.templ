@@ -2,7 +2,6 @@ package web
 
 import (
 	"strconv"
-	"strings"
 	"time"
 
 	"go.urandom.ca/stagehand/internal/manager"
@@ -20,9 +19,33 @@ templ downloadsPage(p page, content map[string]templ.Component) {
 				@content["check-button"]
 			</div>
 		</div>
-		<div id="queue" class="mt-6">
-			@content["queue"]
-		</div>
+		// The queue's selection lives in this component, which no push ever swaps. The rows
+		// inside #queue are morphed by every push, so they carry only server facts (data-id,
+		// data-failed) and the component paints the selection onto them after each swap.
+		<section
+			id="queue-section"
+			class="mt-6"
+			x-data="queueSelection"
+			data-move-url={ string(href(ctx, "/queue/move")) }
+			data-queue-url={ string(href(ctx, "/queue")) }
+			x-on:htmx:after:swap.document="sync()"
+			x-on:keydown.escape.document="escape($event)"
+			x-on:click="click($event)"
+			x-on:click.capture="clickCapture($event)"
+			x-on:pointerdown="pointerDown($event)"
+			x-on:pointermove="pointerMove($event)"
+			x-on:pointerup="pointerEnd()"
+			x-on:pointercancel="pointerEnd()"
+			x-on:contextmenu="contextMenu($event)"
+			x-on:keydown="key($event)"
+		>
+			// Says where a row moved by keyboard landed, since the move itself is silent.
+			<p class="sr-only" role="status" aria-live="polite" x-text="announcement"></p>
+			<div id="queue">
+				@content["queue"]
+			</div>
+			@bulkBar()
+		</section>
 		<div id="unfound" class="mt-8">
 			@content["unfound"]
 		</div>
@@ -87,15 +110,31 @@ templ checkButton(busy bool) {
 // the episode is on the left, and its state or details at the end.
 const rowClasses = "relative isolate overflow-hidden grid grid-cols-[minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto]"
 
+// rowShell is the card of a row with controls either side of its content, which goes in
+// rowGrid: the selection controls ahead of it on queue rows, and the actions after it. A
+// selected row takes the accent colour.
+const rowShell = "relative isolate flex items-start gap-2 overflow-hidden rounded-lg border border-border bg-card px-3 py-2.5 data-selected:border-primary/40 data-selected:bg-accent"
+
+// rowGrid lays out a row's content as rowClasses does, inside rowShell.
+// From sm up the two columns are centred on each other, so a lone state chip sits level with
+// the action buttons beside it rather than at the row's top.
+const rowGrid = "grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] items-start gap-x-3 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
+
 // rowBanner is a series' banner, faded in from the row's right edge behind its content. The
 // row isolates its stacking context, so the banner sits above the row's own background and
 // below everything in it. At 15% opacity even a white banner leaves the muted text on it at
 // 4.8:1 against the card, so that's as strong as artwork can be. The image always fills the
 // row's height and crops its sides to do it, since leaving it at its own proportions would
 // stop short of the card's bottom on narrow screens. It spans the whole row on phones, where
-// the fade keeps the text side clear, and the right 60% from there up. A series with no
-// banner answers 404, and an image with an empty alt that fails to load shows nothing.
-templ rowBanner(seriesID int64) {
+// the fade keeps the text side clear, and the right 60% from there up. It's left out for a
+// series with no banner (has), which would only fetch a 404.
+templ rowBanner(seriesID int64, has bool) {
+	if has {
+		@rowBannerImage(seriesID)
+	}
+}
+
+templ rowBannerImage(seriesID int64) {
 	<img
 		src={ string(href(ctx, "/img/series/"+strconv.FormatInt(seriesID, 10)+"/banner")) }
 		alt=""
@@ -129,8 +168,28 @@ templ episodeHeading(series, code, title string) {
 	</div>
 }
 
-templ queueSection(rows []queueRow, shared manager.SharedFacts) {
-	@sectionHeading("Queue", len(rows))
+// queueSection is the queue's heading and rows. Each row leads with a checkbox and a drag grip
+// on desktop. On touch screens neither shows at rest: a long press selects, and selected rows
+// show their grip for dragging (the stylesheet decides, from data-selected). Rows carry no
+// Alpine bindings, since they're morphed by every push: the page component reads data-id and
+// data-failed after each swap and paints the selection back on.
+templ queueSection(rows []queueRow, shared manager.SharedFacts, halt *manager.Halt) {
+	if halt != nil {
+		@haltBanner(halt, shared)
+	}
+	<div class="flex items-center gap-3">
+		if len(rows) > 0 {
+			<input
+				type="checkbox"
+				id="queue-select-all"
+				data-select-all
+				class="size-4 shrink-0 accent-primary pointer-coarse:hidden"
+				aria-label="Select every queued episode"
+				title="Select all"
+			/>
+		}
+		@sectionHeading("Queue", len(rows))
+	</div>
 	if len(rows) == 0 {
 		@emptyState() {
 			Nothing downloading or waiting.
@@ -141,22 +200,289 @@ templ queueSection(rows []queueRow, shared manager.SharedFacts) {
 			}
 		}
 	} else {
-		<ul class="mt-3 flex flex-col gap-2">
+		<ul id="queue-list" class="mt-3 flex flex-col gap-2" aria-label="Download queue">
 			for _, r := range rows {
-				<li id={ "q-" + strconv.FormatInt(r.Facts.Episode.ID, 10) } class={ rowClasses, stateEdge(r.State) }>
-					@rowBanner(r.Facts.Episode.SeriesID)
-					@episodeHeading(r.Facts.Series, r.Code, r.Facts.Episode.Name) {
-						if r.State.Queue != nil {
-							<div class="truncate text-xs text-muted-foreground" title={ r.State.Queue.Filename }>{ r.State.Queue.Filename }</div>
-						}
-					}
-					<div class={ rowEnd }>
-						@episodeStatus(r.Facts.Episode.ID, r.State, shared.Now)
-					</div>
-				</li>
+				@queueRowItem(r, shared)
 			}
 		</ul>
 	}
+}
+
+// haltBanner says the queue processor has stopped starting downloads, and why. It's in the
+// queue region, so it comes and goes with the queue event the halt publishes.
+templ haltBanner(halt *manager.Halt, shared manager.SharedFacts) {
+	// On phones the button goes under the text, lined up with it, so the text keeps the width.
+	<div role="alert" class="mb-3 flex flex-col gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-3">
+		<div class="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
+			@icon.TriangleAlert(icon.Props{Size: 18, Class: "mt-px shrink-0 text-warning sm:mt-0", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			<p class="min-w-0 flex-1">
+				{ "Downloads are paused: " + halt.Reason + "." }
+				if !shared.NextCheck.IsZero() {
+					// Written inline: templ puts a space between nodes on separate lines, which would
+					// land before the closing parenthesis.
+					<span>They resume at the next check (<time datetime={ isoTime(shared.NextCheck) } title={ absTime(shared.NextCheck) }>{ relTime(shared.Now, shared.NextCheck) }</time>).</span>
+				} else {
+					{ " They resume at the next check." }
+				}
+			</p>
+		</div>
+		@button.Button(button.Props{
+			Variant: button.VariantSecondary,
+			Size:    button.SizeSm,
+			Class:   bulkBusy + " ml-[30px] self-start sm:ml-0 sm:self-auto",
+			Attributes: templ.Attributes{
+				"hx-post": string(href(ctx, "/queue/resume")),
+				"hx-swap": "none",
+			},
+		}) {
+			@busyIcon(icon.Play)
+			Resume now
+		}
+	</div>
+}
+
+templ queueRowItem(r queueRow, shared manager.SharedFacts) {
+	{{ id := strconv.FormatInt(r.Facts.Episode.ID, 10) }}
+	{{ name := r.Facts.Series + " " + r.Code }}
+	<li
+		id={ "q-" + id }
+		data-id={ id }
+		data-failed?={ r.Failed() }
+		class={ rowShell, "group/row", stateEdge(r.State) }
+	>
+		@rowBanner(r.Facts.Episode.SeriesID, r.Banner)
+		<div class="flex shrink-0 items-center gap-1 self-center">
+			<input
+				type="checkbox"
+				data-row-check
+				value={ id }
+				class="size-4 accent-primary pointer-coarse:hidden"
+				aria-label={ "Select " + name }
+			/>
+			// A button, so keyboard users can reorder too: with it focused, the arrow keys move
+			// the row a place, and Home and End to either end (queueSelection.key).
+			<button
+				type="button"
+				class="drag-handle -my-2 flex cursor-grab touch-none items-center self-stretch rounded-sm px-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing pointer-coarse:hidden pointer-coarse:group-data-selected/row:flex"
+				title="Drag, or use the arrow keys, to move"
+				aria-label={ "Move " + name }
+				data-name={ name }
+			>
+				@icon.GripVertical(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-hidden": "true"}})
+			</button>
+		</div>
+		<div class={ rowGrid }>
+			@episodeHeading(r.Facts.Series, r.Code, r.Facts.Episode.Name) {
+				if r.State.Queue != nil {
+					<div class="truncate text-xs text-muted-foreground" title={ r.State.Queue.Filename }>{ r.State.Queue.Filename }</div>
+				}
+			}
+			<div class={ rowEnd }>
+				@episodeStatus(r.Facts.Episode.ID, r.State, shared.Now)
+			</div>
+		</div>
+		// Room is left here for Versions, which opens the versions dialog.
+		<div class="flex shrink-0 items-center gap-1 self-center">
+			if r.Failed() {
+				@rowAction(rowActionProps{
+					Label: "Retry " + name,
+					Tip:   "Retry now",
+					URL:   string(href(ctx, "/queue/retry")),
+					ID:    id,
+					Icon:  icon.RotateCw,
+				})
+			}
+			if r.Replacing() {
+				@rowAction(rowActionProps{
+					Label:        "Cancel the replacement of " + name,
+					Tip:          "Cancel replacement",
+					URL:          string(href(ctx, "/queue/cancel")),
+					IDs:          []string{id},
+					Icon:         icon.Ban,
+					Confirm:      "Cancel the replacement of " + name + "?",
+					ConfirmText:  "The file you have stays.",
+					ConfirmLabel: "Cancel replacement",
+				})
+			} else {
+				@rowAction(rowActionProps{
+					Label:        "Ignore " + name,
+					Tip:          "Ignore episode",
+					URL:          string(href(ctx, "/queue/cancel")),
+					ID:           id,
+					Icon:         icon.Ban,
+					Confirm:      "Ignore " + name + "?",
+					ConfirmText:  ignoreText(r),
+					ConfirmLabel: "Ignore",
+				})
+			}
+		</div>
+	</li>
+}
+
+// rowActionProps describe a small icon button acting on one row.
+type rowActionProps struct {
+	// Label is the button's accessible name, and Tip its tooltip.
+	Label, Tip string
+	URL        string
+	// ID is the episode acted on, or IDs, when there are several (a multi-episode file).
+	ID   string
+	IDs  []string
+	Icon func(...icon.Props) templ.Component
+	// Confirm, when set, asks first, with ConfirmText under it and ConfirmLabel on the
+	// button that goes ahead. Destructive styles that button for deleting files.
+	Confirm, ConfirmText, ConfirmLabel string
+	Destructive                        bool
+}
+
+func (p rowActionProps) ids() []string {
+	if p.ID != "" {
+		return append([]string{p.ID}, p.IDs...)
+	}
+	return p.IDs
+}
+
+// rowAction is an icon button that posts its episodes to an action. While the request runs
+// it's disabled and shows a spinner. Asking first goes through the shared confirm dialog,
+// which htmx's confirm event opens.
+templ rowAction(p rowActionProps) {
+	@button.Button(button.Props{
+		Variant:    button.VariantGhost,
+		Size:       button.SizeIconSm,
+		Class:      "text-foreground/80 hover:text-foreground",
+		Attributes: rowActionAttrs(p),
+	}) {
+		@icon.LoaderCircle(icon.Props{Class: "hidden animate-spin group-[.htmx-request]/button:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+		@p.Icon(icon.Props{Class: "group-[.htmx-request]/button:hidden", Attributes: templ.Attributes{"aria-hidden": "true"}})
+	}
+}
+
+func rowActionAttrs(p rowActionProps) templ.Attributes {
+	a := templ.Attributes{
+		"aria-label":  p.Label,
+		"title":       p.Tip,
+		"hx-post":     p.URL,
+		"hx-swap":     "none",
+		"hx-disable":  "this",
+		"hx-vals":     idsJSON(p.ids()),
+		"data-action": "",
+	}
+	if p.Confirm != "" {
+		a["hx-confirm"] = p.Confirm
+		a["data-confirm-label"] = p.ConfirmLabel
+		if p.ConfirmText != "" {
+			a["data-confirm-text"] = p.ConfirmText
+		}
+		if p.Destructive {
+			a["data-confirm-destructive"] = ""
+		}
+	}
+	return a
+}
+
+// ignoreText says what ignoring a queued episode does to what's already downloaded.
+func ignoreText(r queueRow) string {
+	if r.State.State == manager.StateDownloading {
+		return "Its download stops. What's downloaded so far is kept, in case you want it again."
+	}
+	return "It won't be downloaded unless you want it again."
+}
+
+// bulkBar acts on the selected queue rows. It's outside #queue, so no push touches it, and
+// it's an ordinary Alpine template over the page component. The selected ids are hidden
+// inputs, so each button posts them as a form. On phones it sits above the tab bar, and on
+// wider screens it sticks to the bottom of the content. It's tinted with the primary colour, as
+// the selected rows are, and slides up as it appears, since a bar that just turns up below the
+// last row is easy to miss. The tint is mixed into the popover colour rather than laid over
+// it, so the rows scrolling under it don't show through.
+templ bulkBar() {
+	<form
+		id="bulk-bar"
+		x-cloak
+		x-show="count > 0"
+		x-transition:enter="transition duration-200 ease-out motion-reduce:transition-none"
+		x-transition:enter-start="translate-y-4 opacity-0"
+		x-transition:enter-end="translate-y-0 opacity-100"
+		x-transition:leave="transition duration-150 ease-in motion-reduce:transition-none"
+		x-transition:leave-start="translate-y-0 opacity-100"
+		x-transition:leave-end="translate-y-4 opacity-0"
+		class="fixed inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-[color-mix(in_oklch,var(--primary)_18%,var(--popover))] px-3 py-2 shadow-lg shadow-primary/10 md:sticky md:inset-x-auto md:bottom-4"
+		aria-label="Selected episodes"
+	>
+		<template x-for="id in selected" :key="id">
+			<input type="hidden" name="id" :value="id"/>
+		</template>
+		<span class="mr-auto text-sm font-medium tabular-nums" role="status" aria-live="polite" x-text="count === 1 ? '1 selected' : count + ' selected'"></span>
+		@button.Button(button.Props{
+			Variant: button.VariantSecondary,
+			Size:    button.SizeSm,
+			Class:   bulkBusy,
+			Attributes: templ.Attributes{
+				"hx-post":   string(href(ctx, "/queue/move")),
+				"hx-vals":   `{"index": "0"}`,
+				"hx-swap":   "none",
+				":disabled": "atTop",
+				"title":     "Move the selected episodes to the front of the queue, in their order",
+			},
+		}) {
+			@busyIcon(icon.ArrowUpToLine)
+			Move to top
+		}
+		@button.Button(button.Props{
+			Variant: button.VariantSecondary,
+			Size:    button.SizeSm,
+			Class:   bulkBusy,
+			Attributes: templ.Attributes{
+				"hx-post":   string(href(ctx, "/queue/retry")),
+				"hx-swap":   "none",
+				":disabled": "!anyFailed",
+				"title":     "Retry the selected downloads that failed",
+			},
+		}) {
+			@busyIcon(icon.RotateCw)
+			Retry
+		}
+		// hx-confirm is read as the request starts, so binding it keeps the count current.
+		@button.Button(button.Props{
+			Variant: button.VariantSecondary,
+			Size:    button.SizeSm,
+			Class:   bulkBusy,
+			Attributes: templ.Attributes{
+				"hx-post":            string(href(ctx, "/queue/cancel")),
+				"hx-swap":            "none",
+				"hx-confirm":         "Ignore the selected episodes?",
+				":hx-confirm":        "count === 1 ? 'Ignore 1 episode?' : `Ignore ${count} episodes?`",
+				"data-confirm-text":  "They won't be downloaded unless you want them again. Replacements are withdrawn, keeping the files you have.",
+				"data-confirm-label": "Ignore",
+			},
+		}) {
+			@busyIcon(icon.Ban)
+			Ignore
+		}
+		@button.Button(button.Props{
+			Variant: button.VariantGhost,
+			Size:    button.SizeSm,
+			Attributes: templ.Attributes{
+				"x-on:click": "clear()",
+				"title":      "Clear the selection",
+				"aria-label": "Clear the selection",
+			},
+		}) {
+			@icon.X(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
+			// Touch screens are in selection mode while anything is selected, which Done ends.
+			<span class="pointer-fine:hidden">Done</span>
+		}
+	</form>
+}
+
+// bulkBusy shows a bulk button busy while its request runs. It isn't disabled through htmx,
+// as row buttons are, because Alpine owns its disabled state, and htmx re-enabling it after
+// the request would overrule Alpine.
+const bulkBusy = "[&.htmx-request]:pointer-events-none [&.htmx-request]:opacity-70"
+
+// busyIcon is a button's icon, swapped for a spinner while the button's request runs.
+templ busyIcon(ic func(...icon.Props) templ.Component) {
+	@icon.LoaderCircle(icon.Props{Class: "hidden animate-spin group-[.htmx-request]/button:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+	@ic(icon.Props{Class: "group-[.htmx-request]/button:hidden", Attributes: templ.Attributes{"aria-hidden": "true"}})
 }
 
 // unfoundSection is "Not found yet", left out entirely when there's nothing in it. Past
@@ -171,7 +497,7 @@ templ unfoundSection(rows []unfoundRow, now time.Time) {
 			<ul class="unfound-rows is-collapsed mt-3 flex flex-col gap-2" :class="{ 'is-collapsed': !all }">
 				for _, r := range rows {
 					<li id={ "u-" + strconv.FormatInt(r.Facts.Episode.ID, 10) } class={ rowClasses, stateEdge(r.State) }>
-						@rowBanner(r.Facts.Episode.SeriesID)
+						@rowBanner(r.Facts.Episode.SeriesID, r.Banner)
 						@episodeHeading(r.Facts.Series, r.Code, r.Facts.Episode.Name) {
 							<div class="text-xs text-muted-foreground">aired { airDate(r.Facts.Episode.Airdate) }</div>
 						}
@@ -218,20 +544,66 @@ templ completedSection(rows []completedRow, rg completedRange, now time.Time) {
 	} else {
 		<ul class="mt-3 flex flex-col gap-2">
 			for _, r := range rows {
-				<li id={ "c-" + strconv.FormatInt(r.ID, 10) } class={ rowClasses }>
-					@rowBanner(r.SeriesID)
-					@episodeHeading(r.Series, r.Code, strings.Join(r.Titles, " / ")) {
-						<div class="truncate text-xs text-muted-foreground" title={ r.Release }>{ r.Release }</div>
-					}
-					<div class={ rowEnd, "flex gap-3 text-xs text-foreground/80 tabular-nums sm:flex-col sm:items-end sm:gap-1" }>
-						<span>{ formatSize(r.Size) }</span>
-						<span>
-							{ "downloaded " }
-							@timeAgo(now, r.FinishedAt)
-						</span>
-					</div>
-				</li>
+				@completedRowItem(r, now)
 			}
 		</ul>
 	}
+}
+
+// completedRowItem is one episode in the completed list. With its file there it shows the
+// size and when it arrived, and offers Delete. With the file deleted it says so, and offers to
+// download it again, which opens the versions dialog to choose what to download (step 7).
+templ completedRowItem(r completedRow, now time.Time) {
+	{{ name := r.Series + " " + r.Code }}
+	<li id={ "c-" + strconv.FormatInt(r.EpisodeID, 10) } class={ rowShell }>
+		@rowBanner(r.SeriesID, r.Banner)
+		<div class={ rowGrid }>
+			@episodeHeading(r.Series, r.Code, r.Title) {
+				<div class="truncate text-xs text-muted-foreground" title={ r.Release }>{ r.Release }</div>
+			}
+			if r.Deleted() {
+				<div class={ rowEnd }>
+					<span class="inline-flex items-center rounded-full bg-state-failed/15 px-2 py-0.5 text-xs font-medium text-state-failed">Deleted</span>
+				</div>
+			} else {
+				<div class={ rowEnd, "flex gap-3 text-xs text-foreground/80 tabular-nums sm:flex-col sm:items-end sm:gap-1" }>
+					<span>{ formatSize(r.Size) }</span>
+					<span>
+						{ "downloaded " }
+						@timeAgo(now, r.FinishedAt)
+					</span>
+				</div>
+			}
+		</div>
+		// Room is left here for Replace, which opens the versions dialog.
+		<div class="flex w-8 shrink-0 items-center justify-end gap-1 self-center">
+			if r.Deleted() {
+				// A placeholder until the versions dialog exists to open.
+				@button.Button(button.Props{
+					Variant:  button.VariantGhost,
+					Size:     button.SizeIconSm,
+					Disabled: true,
+					Class:    "text-foreground/80",
+					Attributes: templ.Attributes{
+						"aria-label": "Download " + name + " again",
+						"title":      "Download again",
+					},
+				}) {
+					@icon.RotateCcw(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
+				}
+			} else {
+				@rowAction(rowActionProps{
+					Label:        "Delete " + name,
+					Tip:          "Delete",
+					URL:          string(href(ctx, "/episodes/delete")),
+					ID:           strconv.FormatInt(r.EpisodeID, 10),
+					Icon:         icon.Trash2,
+					Confirm:      "Delete " + name + "?",
+					ConfirmText:  deleteText(r),
+					ConfirmLabel: "Delete",
+					Destructive:  true,
+				})
+			}
+		</div>
+	</li>
 }

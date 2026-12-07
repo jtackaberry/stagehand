@@ -154,6 +154,11 @@ type Store interface {
 	// Close releases connections and any lock held.
 	Close() error
 
+	// DataVersion is a number that changes whenever another connection to the database (a
+	// CLI command, say) commits a change, and never for this store's own writes. Only
+	// comparing two readings means anything.
+	DataVersion(ctx context.Context) (int64, error)
+
 	// AddSeries subscribes to a series and applies its first refresh, in one transaction so
 	// that a subscription never exists without its content.
 	AddSeries(ctx context.Context, sub tv.Subscription, r tv.SeriesRefresh) (int64, error)
@@ -193,6 +198,9 @@ type Store interface {
 	// SeriesImageURLs returns, by kind, where each of a series' cached images came from,
 	// without the images themselves.
 	SeriesImageURLs(ctx context.Context, seriesID int64) (map[ImageKind]string, error)
+	// SeriesWithImage returns the ids of the series that have a cached image of the kind, so
+	// a page can leave out the images it would only get a 404 for.
+	SeriesWithImage(ctx context.Context, kind ImageKind) (map[int64]bool, error)
 	// SeriesImage returns one of a series' cached images, or ErrNotFound.
 	SeriesImage(ctx context.Context, seriesID int64, kind ImageKind) (*SeriesImage, error)
 	// SetSeriesImage caches an image of a series, replacing any of the same kind.
@@ -213,6 +221,11 @@ type Store interface {
 	// none are changed. Ignore and have also unpin the episodes' candidates, since both say
 	// not to download, and a pinned candidate queues its episode whatever its status.
 	SetEpisodeStatus(ctx context.Context, episodeIDs []int64, status tv.Status) error
+
+	// ForgetFiles records that the episodes' files are gone: it clears what was known about
+	// each file and sets the status, as SetEpisodeStatus does, in one transaction, so an
+	// episode never says it has a file it doesn't. All or none, like SetEpisodeStatus.
+	ForgetFiles(ctx context.Context, episodeIDs []int64, status tv.Status) error
 
 	// PromoteEpisodes sets each episode that's still undecided to StatusNeed, and returns how
 	// many it changed. An episode that's no longer undecided, or no longer exists, is skipped:

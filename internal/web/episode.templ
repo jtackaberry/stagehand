@@ -70,11 +70,10 @@ templ episodeStatus(episodeID int64, st manager.EpisodeState, now time.Time) {
 	</div>
 }
 
-// queuedDetail says where a queued episode is, or why it isn't moving.
+// queuedDetail says why a queued episode isn't moving, when it isn't. Its place in the queue
+// goes unsaid: a list in queue order shows that already.
 templ queuedDetail(st manager.EpisodeState) {
-	if st.QueuePosition > 0 {
-		<span class="text-foreground/80 tabular-nums">{ "#" + strconv.Itoa(st.QueuePosition) } in the queue</span>
-	} else if st.Paused {
+	if st.QueuePosition == 0 && st.Paused {
 		<span class="text-foreground/80">series paused</span>
 	}
 }
@@ -89,8 +88,6 @@ templ replacingDetail(episodeID int64, st manager.EpisodeState) {
 				<span class="text-foreground/80">downloading in another Stagehand process</span>
 			case manager.QueueHeld:
 				<span class="line-clamp-2 text-state-failed sm:text-right" title={ q.Reason }>failed: { q.Reason }</span>
-			default:
-				<span class="text-foreground/80 tabular-nums">{ "#" + strconv.Itoa(st.QueuePosition) } in the queue</span>
 		}
 	}
 }

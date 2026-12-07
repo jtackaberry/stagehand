@@ -99,26 +99,66 @@ func (m *Manager) SkipCandidate(ctx context.Context, episodeID int64) (*tv.Candi
 	return chosen, nil
 }
 
-// CancelDownload stops wanting what's queued for an episode. A wanted episode is set to
+// CancelDownload stops wanting what's queued for an episode, as CancelDownloads does.
+func (m *Manager) CancelDownload(ctx context.Context, episodeID int64) error {
+	return m.CancelDownloads(ctx, []int64{episodeID})
+}
+
+// CancelDownloads stops wanting what's queued for the episodes. A wanted episode is set to
 // ignore. One that isn't wanted was queued only to replace its file with a chosen candidate,
 // so that choice is withdrawn and the episode keeps the file it has. Either way a download in
-// progress stops, keeping its partial in case the episode is wanted again.
-func (m *Manager) CancelDownload(ctx context.Context, episodeID int64) error {
+// progress stops, keeping its partial in case the episode is wanted again. An episode that's
+// neither fails with ErrInvalid, as it isn't queued, and then nothing changes. The change is
+// announced once, however many episodes.
+func (m *Manager) CancelDownloads(ctx context.Context, episodeIDs []int64) error {
 	st, err := m.store()
 	if err != nil {
 		return err
 	}
-	ep, err := st.Episode(ctx, episodeID)
-	if err != nil {
-		return err
+	var wanted, replacing []int64
+	pins := map[int64][]int64{}
+	for _, id := range episodeIDs {
+		ep, err := st.Episode(ctx, id)
+		if err != nil {
+			return err
+		}
+		if ep.Status.Wanted() {
+			wanted = append(wanted, id)
+			continue
+		}
+		cands, err := st.ListCandidates(ctx, id)
+		if err != nil {
+			return err
+		}
+		for _, c := range cands {
+			if c.Pinned {
+				pins[id] = append(pins[id], c.ID)
+			}
+		}
+		if len(pins[id]) == 0 {
+			return invalidf("%s isn't queued", ep.Code())
+		}
+		replacing = append(replacing, id)
 	}
-	if ep.Status.Wanted() {
-		return m.SetEpisodeStatus(ctx, []int64{episodeID}, tv.StatusIgnore)
+	if len(wanted) > 0 {
+		if err := st.SetEpisodeStatus(ctx, wanted, tv.StatusIgnore); err != nil {
+			return err
+		}
+		log.Info("stopped wanting episodes", "episodes", len(wanted))
 	}
-	if err := m.Unchoose(ctx, episodeID); err != nil {
-		return err
+	for _, id := range replacing {
+		for _, c := range pins[id] {
+			if err := st.PinCandidate(ctx, c, false); err != nil {
+				return err
+			}
+		}
+		log.Info("replacement cancelled", "episode_id", id)
 	}
-	log.Info("replacement cancelled", "episode_id", episodeID, "code", ep.Code())
+	if d := m.existingDownloader(); d != nil {
+		d.Recheck(episodeIDs)
+	}
+	m.queue.release(replacing...)
+	m.publishEpisodes(ctx, episodeIDs)
 	return nil
 }
 

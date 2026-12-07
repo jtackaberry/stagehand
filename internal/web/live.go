@@ -33,6 +33,9 @@ const (
 	keepaliveInterval = 30 * time.Second
 	// progressInterval is how often progress regions are re-rendered while downloads run.
 	progressInterval = time.Second
+	// externalEvery is how many progress intervals pass between looks for changes another
+	// process (the CLI) made to the database, which this process has no other way to hear of.
+	externalEvery = 2
 	// subscriberBuffer is how many events a stream can fall behind by before it starts
 	// dropping them. A stream that drops re-renders everything, so this only needs to cover
 	// an ordinary burst.
@@ -99,6 +102,8 @@ type view struct {
 	// loaded says queue has been read (or was handed over by the progress feed).
 	loaded   bool
 	queueErr error
+	// banners holds which series have a banner, once read.
+	banners map[int64]bool
 }
 
 func newView(m *manager.Manager, query url.Values) *view {
@@ -112,6 +117,21 @@ func (v *view) Queue(ctx context.Context) ([]manager.QueueEntry, error) {
 		v.loaded = true
 	}
 	return v.queue, v.queueErr
+}
+
+// Banners returns which series have a banner, reading it on first use. Rows of a series
+// without one leave the image out, which would only fetch a 404. A failed read counts as
+// every series having one, since a missing banner costs no more than a 404.
+func (v *view) Banners(ctx context.Context) map[int64]bool {
+	if v.banners == nil {
+		b, err := v.m.SeriesWithBanner(ctx)
+		if err != nil {
+			log.Debug("couldn't read which series have banners", "error", err)
+			return nil
+		}
+		v.banners = b
+	}
+	return v.banners
 }
 
 // handleEvents streams a page's live updates until the browser goes away or the server shuts
@@ -318,7 +338,8 @@ func sseData(html []byte) []byte {
 
 // progressFeed reads the queue once a progress interval for every stream showing progress, so
 // a dozen open tabs cost one read a second, not a dozen. It only runs while some stream is
-// subscribed.
+// subscribed, which every page's is (global progress is on all of them), so it also looks for
+// changes made by other processes, which reach the streams as ordinary events.
 type progressFeed struct {
 	m *manager.Manager
 
@@ -360,11 +381,17 @@ func (f *progressFeed) run(ctx context.Context) {
 	defer log.Debug("progress feed stopped")
 	t := time.NewTicker(progressInterval)
 	defer t.Stop()
-	for {
+	// A reading to compare the next one with, so what changed before anyone was watching
+	// isn't announced: each stream rendered everything when it connected.
+	f.m.NoticeExternalChanges(ctx)
+	for n := 1; ; n++ {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		}
+		if n%externalEvery == 0 {
+			f.m.NoticeExternalChanges(ctx)
 		}
 		q, err := f.m.Queue(ctx)
 		if err != nil {

@@ -257,3 +257,13 @@
 [data-slot="toast-close"] {
   margin-block: -0.25rem;
 }
+
+/* On a touch screen a long press on a queue row selects it, so it mustn't also start selecting
+   text or, on iOS, open the callout for the row's text. */
+@media (pointer: coarse) {
+  #queue-list > li {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+}

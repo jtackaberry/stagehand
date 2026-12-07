@@ -17,7 +17,6 @@ import (
 	"github.com/a-h/templ"
 
 	"go.urandom.ca/stagehand/assets"
-	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/notify"
@@ -51,6 +50,12 @@ func (w *Web) Shutdown() {
 func (w *Web) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", w.handleDownloads)
 	mux.HandleFunc("POST /check", w.handleCheck)
+	mux.HandleFunc("GET /queue", w.handleQueue)
+	mux.HandleFunc("POST /queue/cancel", w.action("Couldn't ignore", w.handleCancel))
+	mux.HandleFunc("POST /queue/retry", w.action("Couldn't retry", w.handleRetry))
+	mux.HandleFunc("POST /queue/move", w.action("Couldn't move in the queue", w.handleMove))
+	mux.HandleFunc("POST /queue/resume", w.handleResume)
+	mux.HandleFunc("POST /episodes/delete", w.action("Couldn't delete", w.handleDelete))
 	mux.HandleFunc("GET /library", w.page(page{Title: "Library", Section: sectionLibrary}))
 	mux.HandleFunc("GET /library/add", w.page(page{Title: "Add series", Section: sectionLibrary}))
 	mux.HandleFunc("GET /series/{id}", w.handleSeries)
@@ -168,13 +173,7 @@ func (w *Web) handleTestToast(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		log.Info("test toast not sent", "error", err)
-		// The page asked with no swap, but htmx still applies the partial in an error
-		// response, so the error shows as a toast in the tab that asked.
-		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-		rw.WriteHeader(http.StatusConflict)
-		t := events.Toast{Title: "Couldn't send a test toast", Description: err.Error(), Type: events.ToastError}
-		partial("#toast-sink", "beforeend").Render(templ.WithChildren(r.Context(), toastMarker(t)), rw)
+		actionError(rw, "Couldn't send a test toast", err)
 		return
 	}
 	log.Debug("test toast sent")

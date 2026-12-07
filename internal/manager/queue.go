@@ -35,8 +35,12 @@ type queue struct {
 	// held are episodes not to start again until released, with why.
 	held map[int64]string
 	// halted, when set, stops new downloads starting: a retriever was unusable, and every
-	// download would fail the same way.
-	halted error
+	// download would fail the same way. haltedAt is when it was set.
+	halted   error
+	haltedAt time.Time
+	// haltHeld are the episodes held because their download found the retriever unusable,
+	// which lifting the halt releases: their failure wasn't theirs.
+	haltHeld map[int64]bool
 	// batch is what downloads produced since the processor was last idle.
 	batch []*download.Result
 
@@ -68,7 +72,7 @@ type DownloadProgress struct {
 
 func newQueue() *queue {
 	return &queue{wake: make(chan struct{}, 1), live: map[int64]*liveDownload{}, started: map[int64]bool{},
-		held: map[int64]string{}}
+		held: map[int64]string{}, haltHeld: map[int64]bool{}}
 }
 
 // register records a download of the episode running in this process, returning the function
@@ -96,18 +100,65 @@ func (q *queue) report(episodeID int64, c *tv.Candidate, p retrieve.Progress) {
 }
 
 // release lets the processor start these episodes again, or every held episode when none are
-// named, and lifts a halt along with the latter.
-func (q *queue) release(episodeIDs ...int64) {
+// named, and lifts a halt along with the latter. It reports whether a halt was lifted.
+func (q *queue) release(episodeIDs ...int64) bool {
 	q.mu.Lock()
+	lifted := false
 	if len(episodeIDs) == 0 {
 		clear(q.held)
-		q.halted = nil
+		lifted = q.unhalt()
 	}
 	for _, id := range episodeIDs {
 		delete(q.held, id)
 	}
 	q.mu.Unlock()
 	poke(q.wake)
+	return lifted
+}
+
+// unhalt lifts a halt and releases the episodes it held, reporting whether there was one.
+// Call it with the queue locked.
+func (q *queue) unhalt() bool {
+	had := q.halted != nil
+	q.halted, q.haltedAt = nil, time.Time{}
+	for id := range q.haltHeld {
+		delete(q.held, id)
+	}
+	clear(q.haltHeld)
+	return had
+}
+
+// Halt says why the queue processor has stopped starting downloads, when it has.
+type Halt struct {
+	Reason string    `json:"reason"`
+	Since  time.Time `json:"since"`
+}
+
+// QueueHalt returns why downloads aren't being started, or nil when they are. A retriever
+// found unusable (Easynews unreachable, or refusing the credentials) halts the queue, since
+// every download would fail the same way, until the next check, a retry or ResumeQueue.
+func (m *Manager) QueueHalt() *Halt {
+	q := m.queue
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.halted == nil {
+		return nil
+	}
+	return &Halt{Reason: q.halted.Error(), Since: q.haltedAt}
+}
+
+// ResumeQueue lifts a halt, so the queue processor tries starting downloads again at once. If
+// the retriever is still unusable, the next download halts it again.
+func (m *Manager) ResumeQueue() {
+	q := m.queue
+	q.mu.Lock()
+	lifted := q.unhalt()
+	q.mu.Unlock()
+	poke(q.wake)
+	if lifted {
+		log.Info("download queue resumed")
+		m.publishQueue()
+	}
 }
 
 // serveOptions shape one run of the queue processor.
@@ -155,7 +206,8 @@ func (m *Manager) serve(ctx context.Context, opts serveOptions) ([]*download.Res
 	}
 	q.serving, q.limit, q.count, q.progress = true, opts.limit, 0, opts.progress
 	clear(q.held)
-	q.halted, q.batch = nil, nil
+	q.unhalt()
+	q.batch = nil
 	q.mu.Unlock()
 
 	var all []*download.Result
@@ -314,9 +366,11 @@ func (m *Manager) startQueued(it store.QueueItem) {
 		case errors.Is(err, tv.ErrRetrieverUnusable):
 			if q.halted == nil {
 				log.Info("not starting more downloads: a retriever is unusable", "error", err)
+				q.haltedAt = time.Now()
 			}
 			q.halted = err
 			q.held[it.EpisodeID] = err.Error()
+			q.haltHeld[it.EpisodeID] = true
 		case errors.Is(err, context.Canceled) && !errors.Is(err, task.ErrCancelled):
 			// The manager is stopping, which pauses the download for next time.
 		case err != nil:
@@ -407,36 +461,49 @@ func (m *Manager) Queue(ctx context.Context) ([]QueueEntry, error) {
 	return out, nil
 }
 
-// MoveInQueue puts an episode at index in the queue (zero being first), moving everything from
-// there down by one. If that brings it into the first retrievers.parallel, it starts
-// downloading, and whatever it displaced is paused to resume later. A held episode moved is
-// released, since moving it says it's wanted now.
+// MoveInQueue puts episodes at index in the queue (zero being first), keeping their order
+// relative to each other, and moves everything from there down. If that brings any into the
+// first retrievers.parallel, they start downloading, and whatever they displaced is paused to
+// resume later. A held episode moved is released, since moving it says it's wanted now. It's
+// one change to the queue, announced once, however many episodes move.
 //
-// The episodes ahead of it keep their places, and so does every episode moved before. Those
-// after it that were never moved stay in air-date order, so an episode newly queued goes after
-// everything arranged by hand.
-func (m *Manager) MoveInQueue(ctx context.Context, episodeID int64, index int) error {
+// The episodes ahead of them keep their places, and so does every episode moved before. Those
+// after them that were never moved stay in air-date order, so an episode newly queued goes
+// after everything arranged by hand.
+func (m *Manager) MoveInQueue(ctx context.Context, episodeIDs []int64, index int) error {
 	st, err := m.store()
 	if err != nil {
 		return err
+	}
+	if len(episodeIDs) == 0 {
+		return invalidf("no episodes to move")
 	}
 	cfg := m.config(ctx)
 	items, err := st.Queue(ctx, cfg.Retrievers.MaxAttempts, time.Now().Add(-download.StaleAfter))
 	if err != nil {
 		return err
 	}
-	from := slices.IndexFunc(items, func(it store.QueueItem) bool { return it.EpisodeID == episodeID })
-	if from < 0 {
-		return invalidf("episode %d isn't in the download queue", episodeID)
+	var moved, rest []store.QueueItem
+	var from []int
+	for i, it := range items {
+		if slices.Contains(episodeIDs, it.EpisodeID) {
+			moved = append(moved, it)
+			from = append(from, i)
+		} else {
+			rest = append(rest, it)
+		}
 	}
-	moved := items[from]
-	items = slices.Delete(items, from, from+1)
-	index = min(max(index, 0), len(items))
-	items = slices.Insert(items, index, moved)
+	for _, id := range episodeIDs {
+		if !slices.ContainsFunc(moved, func(it store.QueueItem) bool { return it.EpisodeID == id }) {
+			return invalidf("episode %d isn't in the download queue", id)
+		}
+	}
+	index = min(max(index, 0), len(rest))
+	items = slices.Insert(rest, index, moved...)
 
-	// Everything down to the moved episode is positioned, and so is anything positioned
+	// Everything down to the last moved episode is positioned, and so is anything positioned
 	// before, wherever it now is.
-	last := index
+	last := index + len(moved) - 1
 	for i, it := range items {
 		if it.Position > 0 && i > last {
 			last = i
@@ -449,8 +516,12 @@ func (m *Manager) MoveInQueue(ctx context.Context, episodeID int64, index int) e
 	if err := st.SetQueuePositions(ctx, ids); err != nil {
 		return err
 	}
-	log.Info("moved in the download queue", "series", moved.Series, "code", moved.Code, "from", from, "to", index)
-	m.queue.release(episodeID)
+	if len(moved) == 1 {
+		log.Info("moved in the download queue", "series", moved[0].Series, "code", moved[0].Code, "from", from[0], "to", index)
+	} else {
+		log.Info("moved episodes in the download queue", "episodes", len(moved), "to", index)
+	}
+	m.queue.release(episodeIDs...)
 	m.publishQueue()
 	return nil
 }
@@ -466,6 +537,9 @@ func (m *Manager) Retry(ctx context.Context, episodeIDs []int64) (int64, error) 
 	if err != nil {
 		return n, err
 	}
+	// Retrying asks for downloads to start, which a halted queue wouldn't do until the next
+	// check, so it lifts the halt too.
+	m.ResumeQueue()
 	m.queue.release(episodeIDs...)
 	m.publishEpisodes(ctx, episodeIDs)
 	return n, nil
@@ -478,4 +552,14 @@ func (m *Manager) History(ctx context.Context, since time.Time) ([]store.Retriev
 		return nil, err
 	}
 	return st.Retrievals(ctx, since)
+}
+
+// SeriesWithBanner returns the ids of the series that have a banner cached, so a page can
+// leave out the banners it would only get a 404 for.
+func (m *Manager) SeriesWithBanner(ctx context.Context) (map[int64]bool, error) {
+	st, err := m.store()
+	if err != nil {
+		return nil, err
+	}
+	return st.SeriesWithImage(ctx, store.ImageBanner)
 }

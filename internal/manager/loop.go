@@ -153,8 +153,9 @@ func (m *Manager) Run(ctx context.Context) error {
 				}
 				// What the check found is the queue processor's to download, and episodes it
 				// held back after failing get another go, now there may be more to try.
-				if checked {
-					m.queue.release()
+				if checked && m.queue.release() {
+					log.Info("download queue resumed after a check")
+					m.publishQueue()
 				}
 				running = nil
 			default:

@@ -115,15 +115,7 @@ func (m *Manager) NotifyRetrieved(ctx context.Context, results []*download.Resul
 	for i, it := range ev.Items {
 		dirs[i] = it.Dir
 	}
-	for _, n := range notifiers {
-		if u, ok := n.(notify.LibraryUpdater); ok {
-			nctx, cancel := context.WithTimeout(ctx, notifyTimeout)
-			if err := u.UpdateLibrary(nctx, dirs); err != nil {
-				log.Info("library update failed", "notifier", n.Name(), "error", err)
-			}
-			cancel()
-		}
-	}
+	updateLibraries(ctx, notifiers, dirs)
 	for _, n := range notifiers {
 		nctx, cancel := context.WithTimeout(ctx, notifyTimeout)
 		if err := n.Notify(nctx, ev); err != nil {
@@ -133,6 +125,24 @@ func (m *Manager) NotifyRetrieved(ctx context.Context, results []*download.Resul
 		}
 		cancel()
 	}
+}
+
+// updateLibraries asks the notifiers that keep a media library (Kodi) to rescan the series
+// directories. Failures are logged, and returned for a caller that wants to say so.
+func updateLibraries(ctx context.Context, notifiers []notify.Notifier, dirs []string) error {
+	var errs []error
+	for _, n := range notifiers {
+		if u, ok := n.(notify.LibraryUpdater); ok {
+			nctx, cancel := context.WithTimeout(ctx, notifyTimeout)
+			if err := u.UpdateLibrary(nctx, dirs); err != nil {
+				log.Info("library update failed", "notifier", n.Name(), "error", err)
+				// The notifiers' errors name themselves already ("kodi: ...").
+				errs = append(errs, err)
+			}
+			cancel()
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // retrievedEvent groups what a drain retrieved by series, in the order the series first

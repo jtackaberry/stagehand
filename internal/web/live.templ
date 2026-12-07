@@ -54,9 +54,10 @@ templ globalProgress(s progressSummary) {
 		hidden?={ s.Active == 0 }
 		title={ plural(s.Active, "download", "downloads") + " running" }
 		aria-label={ progressLabel(s) }
-		class="flex h-full items-center gap-2 md:rounded-md md:bg-scrim/60 md:px-3 md:py-1.5 md:text-xs md:text-foreground md:hover:bg-scrim/40"
+		class="flex h-full min-w-0 items-center gap-2 md:rounded-md md:bg-scrim/60 md:px-3 md:py-1.5 md:text-xs md:text-foreground md:hover:bg-scrim/40"
 	>
-		<span class="block h-full w-full overflow-hidden bg-muted md:h-1.5 md:w-20 md:shrink-0 md:rounded-full">
+		// The bar takes what's left when the text is showing, and all of it when it isn't.
+		<span class="block h-full w-full min-w-0 overflow-hidden bg-muted md:h-1.5 md:rounded-full md:@[11rem]:w-20 md:@[11rem]:shrink-0">
 			if s.Percent() >= 0 {
 				<span
 					class="block h-full bg-state-active transition-[width] duration-700 ease-linear"
@@ -67,10 +68,12 @@ templ globalProgress(s progressSummary) {
 				<span class="block h-full w-full animate-pulse bg-state-active/60"></span>
 			}
 		</span>
+		// The text shows only where the container has room for it beside the bar (11rem), so
+		// a crowded top bar keeps the bar and drops these. The rate goes first.
 		if s.Percent() >= 0 {
-			<span class="hidden tabular-nums md:inline">{ strconv.Itoa(s.Percent()) }%</span>
+			<span class="hidden tabular-nums md:@[7rem]:inline">{ strconv.Itoa(s.Percent()) }%</span>
 		}
-		<span class="hidden whitespace-nowrap tabular-nums md:inline">{ formatRate(s.Rate) }</span>
+		<span class="hidden whitespace-nowrap tabular-nums md:@[11rem]:inline">{ formatRate(s.Rate) }</span>
 	</a>
 }
 
