@@ -48,7 +48,17 @@ document.addEventListener('alpine:init', () => {
           if (target instanceof HTMLElement && target.id === 'live') fn(target, ev);
         });
       };
-      onLive('htmx:sse:after:connection', () => this.connected());
+      /**
+       * The stream's connection as hx-sse reports it. It's one object for the stream's whole
+       * life, though its abort controller is replaced at each reconnection.
+       *
+       * @type {{abortController?: {abort: () => void}}|null}
+       */
+      let connection = null;
+      onLive('htmx:sse:after:connection', (_, ev) => {
+        connection = /** @type {CustomEvent<{connection?: typeof connection}>} */ (ev).detail.connection ?? null;
+        this.connected();
+      });
       onLive('htmx:sse:error', () => this.dropped());
       // Fired before each reconnection attempt as well as before the first connection, and
       // only attempts after the first mean the stream was lost.
@@ -64,6 +74,20 @@ document.addEventListener('alpine:init', () => {
         const detail = /** @type {CustomEvent<{reason?: string}>} */ (ev).detail;
         if (detail.reason !== 'removed' && detail.reason !== 'cleanup' && live.isConnected) this.retry(live);
       });
+      // Aborting the request, rather than cancelling its reader as hx-sse does, is what makes
+      // Firefox close the connection. A cancelled stream stays open there until the server's
+      // next write fails (up to a keepalive away), and a new request for the same URL waits
+      // behind it, so coming back to a tab showed "Reconnecting" for as long. On leaving the
+      // page, Firefox fails the read that's waiting with "Error in input stream", which hx-sse
+      // reports as an error. An abort is the one ending it takes for normal, and it reconnects
+      // by itself if the page turns out to be staying.
+      const abortStream = () => connection?.abortController?.abort();
+      // hx-sse's own handler cancels the reader first. It has to, because cancelling the
+      // reader of a stream that's already been aborted is a rejected promise nobody handles.
+      document.addEventListener('visibilitychange', () => {
+        window.setTimeout(() => document.hidden && abortStream(), 0);
+      });
+      window.addEventListener('beforeunload', abortStream);
       // A first connection that failed (the server restarting as the page loaded, say) is
       // an ordinary request error, which hx-sse never sees, so it doesn't retry it.
       onLive('htmx:error', (live) => {
