@@ -38,12 +38,7 @@ templ timeAgo(now, t time.Time) {
 // episodeID names the progress cell, which live progress updates aim at.
 templ episodeStatus(episodeID int64, st manager.EpisodeState, now time.Time) {
 	<div class="flex min-w-0 flex-col items-start gap-1 text-xs sm:items-end">
-		<span class={ "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium", stateTone(st) }>
-			if st.State == manager.StateSearching {
-				@icon.LoaderCircle(icon.Props{Size: 12, Class: "animate-spin", Attributes: templ.Attributes{"aria-hidden": "true"}})
-			}
-			{ st.Label }
-		</span>
+		@stateBadge(st)
 		switch st.State {
 			case manager.StateDownloading:
 				@progressCellBox(episodeID, st.Queue)
@@ -68,6 +63,16 @@ templ episodeStatus(episodeID int64, st manager.EpisodeState, now time.Time) {
 			<span class="text-foreground/80">series paused</span>
 		}
 	</div>
+}
+
+// stateBadge is an episode's state as a coloured label, with a spinner while it's searched for.
+templ stateBadge(st manager.EpisodeState) {
+	<span class={ "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium", stateTone(st) }>
+		if st.State == manager.StateSearching {
+			@icon.LoaderCircle(icon.Props{Size: 12, Class: "animate-spin", Attributes: templ.Attributes{"aria-hidden": "true"}})
+		}
+		{ st.Label }
+	</span>
 }
 
 // queuedDetail says why a queued episode isn't moving, when it isn't. Its place in the queue
@@ -222,7 +227,12 @@ func familyOf(st manager.EpisodeState) stateFamily {
 
 // stateTone colours a state's badge: its family's colour as text on a faint tint of itself.
 func stateTone(st manager.EpisodeState) string {
-	switch familyOf(st) {
+	return familyTone(familyOf(st))
+}
+
+// familyTone is a family's badge colouring.
+func familyTone(f stateFamily) string {
+	switch f {
 	case familyActive:
 		return "bg-state-active/15 text-state-active"
 	case familyFailed:

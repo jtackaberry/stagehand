@@ -58,6 +58,8 @@ templ layout(p page) {
 			// Live updates append toasts here, and the toaster shows them.
 			<div id="toast-sink" hidden></div>
 			@toast.Toaster(toast.ToasterProps{Timeout: 6000})
+			// The versions dialog comes first, so a confirmation opened from inside it stacks above.
+			@versionsDialog()
 			@confirmDialog()
 		</body>
 	</html>

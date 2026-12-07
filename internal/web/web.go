@@ -56,6 +56,12 @@ func (w *Web) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /queue/move", w.action("Couldn't move in the queue", w.handleMove))
 	mux.HandleFunc("POST /queue/resume", w.handleResume)
 	mux.HandleFunc("POST /episodes/delete", w.action("Couldn't delete", w.handleDelete))
+	mux.HandleFunc("GET /episodes/{id}/versions", w.handleVersions)
+	mux.HandleFunc("POST /episodes/{id}/versions/skip", w.handleSkipVersion)
+	mux.HandleFunc("POST /episodes/{id}/versions/unchoose", w.handleUnchooseVersion)
+	mux.HandleFunc("POST /episodes/{id}/versions/search", w.handleSearchVersions)
+	mux.HandleFunc("GET /versions/closed", w.handleVersionsClosed)
+	mux.HandleFunc("POST /candidates/{id}/use", w.handleUseVersion)
 	mux.HandleFunc("GET /library", w.page(page{Title: "Library", Section: sectionLibrary}))
 	mux.HandleFunc("GET /library/add", w.page(page{Title: "Add series", Section: sectionLibrary}))
 	mux.HandleFunc("GET /series/{id}", w.handleSeries)
@@ -132,13 +138,23 @@ func liveURL(ctx context.Context) string {
 
 // liveURLFor is the live update stream's URL for the page at path with query q.
 func liveURLFor(ctx context.Context, path string, q url.Values) string {
+	return liveURLWith(ctx, path, q, 0)
+}
+
+// liveURLWith is liveURLFor for a page with the versions dialog open for episodeID, or closed
+// when that's zero. The dialog's episode is never taken from q, so a page's own URL can't
+// leave it open.
+func liveURLWith(ctx context.Context, path string, q url.Values, episodeID int64) string {
 	params := url.Values{}
 	for k, v := range q {
-		if k != "page" {
+		if k != "page" && k != versionsParam {
 			params[k] = v
 		}
 	}
 	params.Set("page", path)
+	if episodeID > 0 {
+		params.Set(versionsParam, strconv.FormatInt(episodeID, 10))
+	}
 	return string(href(ctx, "/events?"+params.Encode()))
 }
 

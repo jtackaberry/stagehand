@@ -538,6 +538,16 @@ func (s *Store) MarkRetrieved(ctx context.Context, candidateID int64, owner, fil
 			tempPath, owner, tempPath, owner); err != nil {
 			return fmt.Errorf("unpinning candidates overtaken by candidate %d: %w", candidateID, err)
 		}
+		// A candidate that held one of these episodes' files has been replaced by this one,
+		// whether it was still marked retrieved or the user had rejected it to make way for the
+		// replacement. Either way its file is gone now, and "rejected by you" was only about
+		// intent while the replacement was pending.
+		if _, err := tx.ExecContext(ctx, `UPDATE episode_candidates SET disposition = 'superseded', reason = NULL
+			WHERE retrieved_at IS NOT NULL AND disposition IN ('retrieved', 'excluded') AND NOT (`+inOwnedClaim+`)
+				AND episode_id IN (SELECT episode_id FROM episode_candidates WHERE `+inOwnedClaim+`)`,
+			tempPath, owner, tempPath, owner); err != nil {
+			return fmt.Errorf("superseding candidates replaced by candidate %d: %w", candidateID, err)
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE episode_candidates SET disposition = 'retrieved', reason = NULL,
 				temp_path = NULL, dest_path = NULL, claim_owner = NULL, heartbeat_at = NULL, retrieved_at = ?
 			WHERE `+inOwnedClaim, formatTime(time.Now()), tempPath, owner); err != nil {

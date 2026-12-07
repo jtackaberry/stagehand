@@ -1,0 +1,79 @@
+package web
+
+import (
+	"net/url"
+	"testing"
+
+	"go.urandom.ca/stagehand/internal/manager"
+	"go.urandom.ca/stagehand/internal/tv"
+)
+
+// What becomes of a version decides its label, whichever of several things it is at once, so
+// the order the rules apply in is what's pinned here.
+func TestVersionStatus(t *testing.T) {
+	v := func(mod func(*manager.Version)) manager.Version {
+		x := manager.Version{Candidate: &tv.Candidate{Available: true, Disposition: tv.DispositionPending}}
+		mod(&x)
+		return x
+	}
+	cases := []struct {
+		name   string
+		v      manager.Version
+		label  string
+		usable bool
+	}{
+		{"plain", v(func(*manager.Version) {}), "Available", true},
+		{"downloading", v(func(x *manager.Version) { x.Disposition = tv.DispositionActive; x.Current = true }), "Downloading", true},
+		{"current", v(func(x *manager.Version) { x.Current = true }), "Current", true},
+		{"file you have", v(func(x *manager.Version) { x.Disposition = tv.DispositionRetrieved; x.HaveFile = true }), "Downloaded", true},
+		// Its file stays until the replacement arrives, so it isn't "rejected" in the sense
+		// that matters to someone looking at what they have.
+		{"file being replaced", v(func(x *manager.Version) { x.Disposition = tv.DispositionExcluded; x.HaveFile = true }), "Downloaded", true},
+		{"rejected by you", v(func(x *manager.Version) { x.Disposition = tv.DispositionExcluded }), "Rejected by you", false},
+		{"rejected by verification", v(func(x *manager.Version) { x.Disposition = tv.DispositionRejected }), "Rejected by verification", false},
+		{"replaced", v(func(x *manager.Version) { x.Disposition = tv.DispositionSuperseded }), "Replaced", false},
+		{"downloaded before", v(func(x *manager.Version) { x.Disposition = tv.DispositionRetrieved }), "Downloaded before", false},
+		{"out of attempts", v(func(x *manager.Version) { x.Disposition = tv.DispositionFailed; x.Exhausted = true; x.Attempts = 3 }), "Failed", false},
+		{"failed, will retry", v(func(x *manager.Version) { x.Disposition = tv.DispositionFailed; x.Attempts = 1 }), "Failed", true},
+		{"disqualified", v(func(x *manager.Version) { x.Disqualified = true }), "Disqualified", false},
+		{"unavailable", v(func(x *manager.Version) { x.Available = false }), "Unavailable", false},
+		// Unavailable and disqualified at once reads as disqualified, as the store counts it.
+		{"both", v(func(x *manager.Version) { x.Available = false; x.Disqualified = true }), "Disqualified", false},
+		// A version that's current wins over its own failure, which is shown as its detail.
+		{"current but failed", v(func(x *manager.Version) { x.Disposition = tv.DispositionFailed; x.Current = true; x.Attempts = 1 }), "Current", true},
+	}
+	for _, c := range cases {
+		got := statusOf(c.v)
+		if got.Label != c.label || got.Usable != c.usable {
+			t.Errorf("%s: %q (usable %v), want %q (usable %v)", c.name, got.Label, got.Usable, c.label, c.usable)
+		}
+	}
+	if d := statusOf(v(func(x *manager.Version) {
+		x.Disposition = tv.DispositionFailed
+		x.Current = true
+		x.Attempts = 2
+		x.Reason = "timed out"
+	})).Detail; d != "failed 2 times: timed out" {
+		t.Errorf("failure detail %q, want how often and why", d)
+	}
+}
+
+// The dialog's episode comes from the stream's query, and a page's own stream URL never
+// carries one, whatever its query says, or a dialog couldn't be closed.
+func TestVersionsStreamURL(t *testing.T) {
+	if id, ok := versionsEpisode(url.Values{"versions": {"42"}}); !ok || id != 42 {
+		t.Errorf("versionsEpisode = %d, %v, want 42", id, ok)
+	}
+	for _, bad := range []string{"", "0", "-3", "x"} {
+		if _, ok := versionsEpisode(url.Values{"versions": {bad}}); ok {
+			t.Errorf("versionsEpisode accepted %q", bad)
+		}
+	}
+	q := url.Values{"completed": {"2w"}, "versions": {"7"}, "page": {"/other"}}
+	if got, want := liveURLWith(withBase(t.Context(), "/sh"), "/", q, 0), "/sh/events?completed=2w&page=%2F"; got != want {
+		t.Errorf("closed stream %q, want %q", got, want)
+	}
+	if got, want := liveURLWith(withBase(t.Context(), ""), "/", q, 9), "/events?completed=2w&page=%2F&versions=9"; got != want {
+		t.Errorf("open stream %q, want %q", got, want)
+	}
+}

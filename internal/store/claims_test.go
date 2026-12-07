@@ -558,6 +558,14 @@ func testChooseCandidate(t *testing.T, name string, new backendFunc) {
 	if inQueue() {
 		t.Error("still queued after the chosen candidate was retrieved")
 	}
+	// The file the replacement replaced is no longer anyone's, however its candidate was marked
+	// while the replacement was pending.
+	if c := byKey(t, st, ep, "first"); c.Disposition != tv.DispositionSuperseded || c.Reason != "" {
+		t.Errorf("replaced candidate is %s (%q), want superseded", c.Disposition, c.Reason)
+	}
+	if c := byKey(t, st, ep, "second"); c.Disposition != tv.DispositionRetrieved {
+		t.Errorf("replacement is %s, want retrieved", c.Disposition)
+	}
 
 	// A pin overtaken by another candidate's retrieval goes, or the episode would queue again.
 	// Here first is chosen, and second is downloaded anyway, as asking for a particular

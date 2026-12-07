@@ -9,19 +9,102 @@ import (
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
+// replacedByChoice is the reason recorded for a candidate that choosing another displaced.
+const replacedByChoice = "replaced by user's choice"
+
 // ChooseCandidate makes a candidate the one downloaded for its episode, and returns it.
 //
 // Whatever became of it before (failed, rejected, excluded, even retrieved) it's given a fresh
 // start, since choosing it overrules that. The episode is queued whatever its status, so
 // choosing a candidate for an episode already had replaces its file once the download has
-// verified, and for one ignored downloads it. A download of a different candidate stops, in
-// this process at once and in another at its next heartbeat, and its partial is discarded. The
-// episode keeps its place in the queue, so the chosen file takes the same slot.
+// verified. An ignored episode is wanted again, since choosing a version of it says it's
+// wanted: that's how a deleted file is downloaded again. A download of a different candidate
+// stops, in this process at once and in another at its next heartbeat, and its partial is
+// discarded. The episode keeps its place in the queue, so the chosen file takes the same slot.
+//
+// The candidate the choice displaces is recorded as rejected by the user (excluded), so it
+// isn't taken again behind their back. That's the one the episode would have downloaded
+// without the choice: the one downloading, else the next in line, else, for an episode had
+// with nothing queued, the one whose file it has, which stays on disk until its replacement
+// has verified.
 func (m *Manager) ChooseCandidate(ctx context.Context, candidateID int64) (*tv.Candidate, error) {
 	st, err := m.store()
 	if err != nil {
 		return nil, err
 	}
+	cand, err := st.Candidate(ctx, candidateID)
+	if err != nil {
+		return nil, err
+	}
+	ep, err := st.Episode(ctx, cand.EpisodeID)
+	if err != nil {
+		return nil, err
+	}
+	cands, err := st.ListCandidates(ctx, ep.ID)
+	if err != nil {
+		return nil, err
+	}
+	displaced := displacedBy(ep, cands, candidateID, m.config(ctx).Retrievers.MaxAttempts)
+	return m.choose(ctx, st, ep, candidateID, displaced, replacedByChoice)
+}
+
+// displacedBy returns the candidate an episode would have downloaded had chosenID not been
+// chosen, or nil when that's the chosen one or there's none. cands are in selection order.
+func displacedBy(ep *tv.Episode, cands []*tv.Candidate, chosenID int64, maxAttempts int) *tv.Candidate {
+	var target *tv.Candidate
+	for _, c := range cands {
+		if c.Disposition == tv.DispositionActive {
+			target = c
+			break
+		}
+	}
+	switch {
+	case target != nil:
+	case ep.Status.Wanted():
+		for _, c := range cands {
+			if c.Selectable(maxAttempts) {
+				target = c
+				break
+			}
+		}
+	case ep.Status == tv.StatusHave:
+		// Only a pinned candidate queues a had episode. Without one it has nothing in line,
+		// and what the choice replaces is the file.
+		for _, c := range cands {
+			if c.Pinned && c.Selectable(maxAttempts) {
+				target = c
+				break
+			}
+		}
+		if target == nil {
+			target = fileHolder(ep, cands)
+		}
+	}
+	if target == nil || target.ID == chosenID {
+		return nil
+	}
+	return target
+}
+
+// fileHolder returns the candidate whose file the episode has: the one retrieved last. It's
+// nil when the episode has no file.
+func fileHolder(ep *tv.Episode, cands []*tv.Candidate) *tv.Candidate {
+	if ep.Filename == "" {
+		return nil
+	}
+	var holder *tv.Candidate
+	for _, c := range cands {
+		if !c.RetrievedAt.IsZero() && (holder == nil || c.RetrievedAt.After(holder.RetrievedAt)) {
+			holder = c
+		}
+	}
+	return holder
+}
+
+// choose makes the choice, then excludes the candidate it displaced for reason. The displaced
+// one can only be excluded once a download of it has let go, so that's waited for, briefly.
+func (m *Manager) choose(ctx context.Context, st store.Store, ep *tv.Episode, candidateID int64,
+	displaced *tv.Candidate, reason string) (*tv.Candidate, error) {
 	c, err := st.ChooseCandidate(ctx, candidateID)
 	if errors.Is(err, store.ErrNotChoosable) {
 		return nil, invalidError{err}
@@ -30,7 +113,33 @@ func (m *Manager) ChooseCandidate(ctx context.Context, candidateID int64) (*tv.C
 		return nil, err
 	}
 	log.Info("candidate chosen", "episode_id", c.EpisodeID, "candidate_id", c.ID, "file", c.Filename)
+	if ep.Status == tv.StatusIgnore {
+		if err := st.SetEpisodeStatus(ctx, []int64{ep.ID}, tv.StatusNeed); err != nil {
+			return c, err
+		}
+		log.Info("episode wanted again by choosing a candidate", "episode_id", ep.ID)
+	}
 	m.recheck(c.EpisodeID)
+	if displaced != nil {
+		// A download of the displaced one stops once it notices, which in this process is at
+		// once.
+		if displaced.Disposition == tv.DispositionActive {
+			m.waitForDownloads(ctx, []int64{ep.ID})
+		}
+		err := st.SetCandidateDisposition(ctx, displaced.ID, tv.DispositionExcluded, reason)
+		switch {
+		case errors.Is(err, store.ErrCandidateActive):
+			// Still downloading in another process, which stops at its next heartbeat. The
+			// choice is what matters, and that's made.
+			log.Info("not excluding a candidate another process is still downloading", "candidate_id", displaced.ID)
+		case err != nil:
+			m.publishEpisodes(ctx, []int64{c.EpisodeID})
+			return c, err
+		default:
+			log.Info("candidate displaced", "episode_id", ep.ID, "candidate_id", displaced.ID, "file", displaced.Filename,
+				"reason", reason)
+		}
+	}
 	m.publishEpisodes(ctx, []int64{c.EpisodeID})
 	return c, nil
 }
@@ -43,6 +152,10 @@ func (m *Manager) ChooseCandidate(ctx context.Context, candidateID int64) (*tv.C
 // what was skipped.
 func (m *Manager) SkipCandidate(ctx context.Context, episodeID int64) (*tv.Candidate, error) {
 	st, err := m.store()
+	if err != nil {
+		return nil, err
+	}
+	ep, err := st.Episode(ctx, episodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -75,28 +188,11 @@ func (m *Manager) SkipCandidate(ctx context.Context, episodeID int64) (*tv.Candi
 	if next == nil {
 		return nil, invalidf("episode %d has no other candidate to try; search for more", episodeID)
 	}
-	chosen, err := m.ChooseCandidate(ctx, next.ID)
-	if err != nil {
-		return nil, err
+	chosen, err := m.choose(ctx, st, ep, next.ID, current, "skipped by user")
+	if err == nil {
+		log.Info("candidate skipped", "episode_id", episodeID, "candidate_id", current.ID, "file", current.Filename)
 	}
-	// A download of the skipped one stops once it notices, which in this process is at once,
-	// and can only be excluded after it has let go.
-	if current.Disposition == tv.DispositionActive {
-		m.waitForDownloads(ctx, []int64{episodeID})
-	}
-	err = st.SetCandidateDisposition(ctx, current.ID, tv.DispositionExcluded, "skipped by user")
-	if errors.Is(err, store.ErrCandidateActive) {
-		// Still downloading in another process, which stops at its next heartbeat. The choice
-		// of the next one is what matters, and that's made.
-		log.Info("not excluding a candidate another process is still downloading", "candidate_id", current.ID)
-		return chosen, nil
-	}
-	if err != nil {
-		return chosen, err
-	}
-	log.Info("candidate skipped", "episode_id", episodeID, "candidate_id", current.ID, "file", current.Filename)
-	m.publishEpisodes(ctx, []int64{episodeID})
-	return chosen, nil
+	return chosen, err
 }
 
 // CancelDownload stops wanting what's queued for an episode, as CancelDownloads does.

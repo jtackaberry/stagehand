@@ -106,16 +106,13 @@ templ checkButton(busy bool) {
 	}
 }
 
-// rowClasses lay a row out as a card on phones, stacked, and on wider screens as one line: what
-// the episode is on the left, and its state or details at the end.
-const rowClasses = "relative isolate overflow-hidden grid grid-cols-[minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto]"
-
 // rowShell is the card of a row with controls either side of its content, which goes in
 // rowGrid: the selection controls ahead of it on queue rows, and the actions after it. A
 // selected row takes the accent colour.
 const rowShell = "relative isolate flex items-start gap-2 overflow-hidden rounded-lg border border-border bg-card px-3 py-2.5 data-selected:border-primary/40 data-selected:bg-accent"
 
-// rowGrid lays out a row's content as rowClasses does, inside rowShell.
+// rowGrid lays out a row's content inside rowShell: a card on phones, stacked, and from sm up
+// one line, with what the episode is on the left and its state or details at the end.
 // From sm up the two columns are centred on each other, so a lone state chip sits level with
 // the action buttons beside it rather than at the row's top.
 const rowGrid = "grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] items-start gap-x-3 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
@@ -281,8 +278,8 @@ templ queueRowItem(r queueRow, shared manager.SharedFacts) {
 				@episodeStatus(r.Facts.Episode.ID, r.State, shared.Now)
 			</div>
 		</div>
-		// Room is left here for Versions, which opens the versions dialog.
 		<div class="flex shrink-0 items-center gap-1 self-center">
+			@versionsOpener(r.Facts.Episode.ID, "Versions of "+name, "Versions", icon.Layers)
 			if r.Failed() {
 				@rowAction(rowActionProps{
 					Label: "Retry " + name,
@@ -496,13 +493,21 @@ templ unfoundSection(rows []unfoundRow, now time.Time) {
 			@sectionHeading("Not found yet", len(rows))
 			<ul class="unfound-rows is-collapsed mt-3 flex flex-col gap-2" :class="{ 'is-collapsed': !all }">
 				for _, r := range rows {
-					<li id={ "u-" + strconv.FormatInt(r.Facts.Episode.ID, 10) } class={ rowClasses, stateEdge(r.State) }>
+					<li id={ "u-" + strconv.FormatInt(r.Facts.Episode.ID, 10) } class={ rowShell, stateEdge(r.State) }>
 						@rowBanner(r.Facts.Episode.SeriesID, r.Banner)
-						@episodeHeading(r.Facts.Series, r.Code, r.Facts.Episode.Name) {
-							<div class="text-xs text-muted-foreground">aired { airDate(r.Facts.Episode.Airdate) }</div>
-						}
-						<div class={ rowEnd }>
-							@episodeStatus(r.Facts.Episode.ID, r.State, now)
+						<div class={ rowGrid }>
+							@episodeHeading(r.Facts.Series, r.Code, r.Facts.Episode.Name) {
+								<div class="text-xs text-muted-foreground">aired { airDate(r.Facts.Episode.Airdate) }</div>
+							}
+							<div class={ rowEnd }>
+								@episodeStatus(r.Facts.Episode.ID, r.State, now)
+							</div>
+						</div>
+						// Versions is for an episode that has some. With none, there's nothing to choose.
+						<div class="flex w-8 shrink-0 items-center justify-end self-center">
+							if r.State.Candidates.Total > 0 {
+								@versionsOpener(r.Facts.Episode.ID, "Versions of "+r.Facts.Series+" "+r.Code, "Versions", icon.Layers)
+							}
 						</div>
 					</li>
 				}
@@ -551,8 +556,9 @@ templ completedSection(rows []completedRow, rg completedRange, now time.Time) {
 }
 
 // completedRowItem is one episode in the completed list. With its file there it shows the
-// size and when it arrived, and offers Delete. With the file deleted it says so, and offers to
-// download it again, which opens the versions dialog to choose what to download (step 7).
+// size and when it arrived, and offers Replace, which opens the versions dialog to choose
+// another version, and Delete. With the file deleted it says so, and offers to download it
+// again, through the same dialog.
 templ completedRowItem(r completedRow, now time.Time) {
 	{{ name := r.Series + " " + r.Code }}
 	<li id={ "c-" + strconv.FormatInt(r.EpisodeID, 10) } class={ rowShell }>
@@ -575,23 +581,12 @@ templ completedRowItem(r completedRow, now time.Time) {
 				</div>
 			}
 		</div>
-		// Room is left here for Replace, which opens the versions dialog.
-		<div class="flex w-8 shrink-0 items-center justify-end gap-1 self-center">
+		// Wide enough for two buttons, so the rows' buttons line up whichever they have.
+		<div class="flex w-17 shrink-0 items-center justify-end gap-1 self-center">
 			if r.Deleted() {
-				// A placeholder until the versions dialog exists to open.
-				@button.Button(button.Props{
-					Variant:  button.VariantGhost,
-					Size:     button.SizeIconSm,
-					Disabled: true,
-					Class:    "text-foreground/80",
-					Attributes: templ.Attributes{
-						"aria-label": "Download " + name + " again",
-						"title":      "Download again",
-					},
-				}) {
-					@icon.RotateCcw(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
-				}
+				@versionsOpener(r.EpisodeID, "Download "+name+" again", "Download again", icon.RotateCcw)
 			} else {
+				@versionsOpener(r.EpisodeID, "Replace "+name+" with another version", "Replace", icon.Replace)
 				@rowAction(rowActionProps{
 					Label:        "Delete " + name,
 					Tip:          "Delete",

@@ -18,7 +18,7 @@ import (
 
 const candidateColumns = `id, episode_id, searcher, dedup_key, filename, size, posted_at, retriever, payload,
 	score, score_detail, disqualified, disposition, reason, attempts, pinned, temp_path, available,
-	first_seen, last_seen, dest_path, claim_owner, heartbeat_at`
+	first_seen, last_seen, dest_path, claim_owner, heartbeat_at, retrieved_at`
 
 // selectionOrder is the order candidates are chosen in. The id breaks ties so the choice is
 // the same every time.
@@ -267,11 +267,11 @@ type scanner interface {
 
 func scanCandidate(row scanner) (*tv.Candidate, error) {
 	var c tv.Candidate
-	var posted, detail, reason, tempPath, destPath, owner, heartbeat sql.NullString
+	var posted, detail, reason, tempPath, destPath, owner, heartbeat, retrieved sql.NullString
 	var payload, disposition, firstSeen, lastSeen string
 	err := row.Scan(&c.ID, &c.EpisodeID, &c.Searcher, &c.DedupKey, &c.Filename, &c.Size, &posted, &c.Retriever,
 		&payload, &c.Score, &detail, &c.Disqualified, &disposition, &reason, &c.Attempts, &c.Pinned, &tempPath,
-		&c.Available, &firstSeen, &lastSeen, &destPath, &owner, &heartbeat)
+		&c.Available, &firstSeen, &lastSeen, &destPath, &owner, &heartbeat, &retrieved)
 	if err != nil {
 		return nil, err
 	}
@@ -284,6 +284,11 @@ func scanCandidate(row scanner) (*tv.Candidate, error) {
 	if heartbeat.Valid {
 		if c.HeartbeatAt, err = parseTime(heartbeat.String); err != nil {
 			return nil, fmt.Errorf("candidate %d: heartbeat_at: %w", c.ID, err)
+		}
+	}
+	if retrieved.Valid {
+		if c.RetrievedAt, err = parseTime(retrieved.String); err != nil {
+			return nil, fmt.Errorf("candidate %d: retrieved_at: %w", c.ID, err)
 		}
 	}
 	if posted.Valid {

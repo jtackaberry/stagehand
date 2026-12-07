@@ -97,6 +97,9 @@ type Candidate struct {
 	// it, and when that process last said it still was. A zero HeartbeatAt is a paused claim.
 	ClaimOwner  string    `json:"claim_owner,omitempty"`
 	HeartbeatAt time.Time `json:"heartbeat_at,omitzero"`
+	// RetrievedAt is when the candidate was last retrieved, zero if it never was. Of an
+	// episode's candidates, the latest holds the file the episode has now.
+	RetrievedAt time.Time `json:"retrieved_at,omitzero"`
 }
 
 // TempPath is where a candidate downloads to: a dotfile in the episode's own destination

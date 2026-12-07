@@ -1,0 +1,336 @@
+package web
+
+import (
+	"context"
+	"strconv"
+
+	"go.urandom.ca/stagehand/internal/manager"
+	"go.urandom.ca/stagehand/internal/web/components/button"
+	"go.urandom.ca/stagehand/internal/web/components/dialog"
+	"go.urandom.ca/stagehand/internal/web/components/icon"
+)
+
+// versionsDialog is the one versions dialog every page has, empty until a button asks for an
+// episode's. A centred dialog on desktop and a sheet along the bottom edge on phones, up to
+// 85% of the screen's height. Its body is the region the page's live stream fills, and
+// scrolls inside itself so the header and the footer's buttons stay in view.
+//
+// It's declared before the confirm dialog, so one opened from inside it (confirming a
+// choice) is opened later and stacks above it.
+templ versionsDialog() {
+	@dialog.Dialog(dialog.Props{ID: versionsDialogID}) {
+		@dialog.Content(dialog.ContentProps{
+			Class: "flex max-h-[85svh] flex-col gap-0 sm:max-w-4xl max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none",
+			// Closing the dialog asks this for the page's own stream back.
+			Attributes: templ.Attributes{"data-closed-url": string(href(ctx, "/versions/closed"))},
+		}) {
+			<div id="versions-body" class="flex min-h-0 flex-1 flex-col gap-3"></div>
+		}
+	}
+}
+
+// versionsOpener is the icon button that opens the dialog for an episode. The request fetches
+// the dialog's content, and the script that watches for it opens the dialog once it's there,
+// so a failure opens nothing and is a toast.
+templ versionsOpener(episodeID int64, label, tip string, ic func(...icon.Props) templ.Component) {
+	@button.Button(button.Props{
+		Variant: button.VariantGhost,
+		Size:    button.SizeIconSm,
+		Class:   "text-foreground/80 hover:text-foreground",
+		Attributes: templ.Attributes{
+			"aria-label":        label,
+			"aria-haspopup":     "dialog",
+			"title":             tip,
+			"hx-get":            string(href(ctx, "/episodes/"+strconv.FormatInt(episodeID, 10)+"/versions")),
+			"hx-swap":           "none",
+			"hx-disable":        "this",
+			"data-versions-open": "",
+		},
+	}) {
+		@busyIcon(ic)
+	}
+}
+
+// versionsGone stands in for the dialog's content when its episode no longer exists.
+templ versionsGone() {
+	<h2 class="text-base font-medium" data-templ-dialog-title>Versions</h2>
+	<p class="text-sm text-muted-foreground">That episode isn't there any more.</p>
+}
+
+// versionsContent is the dialog's whole content: the episode, its versions and what can be
+// done about them. Every push re-renders it, and the morph keeps the client state in it (which
+// rows are open, whether the rest are shown) because the rows carry stable ids and their
+// x-data is constant.
+templ versionsContent(v versionsView) {
+	// The dialog's name, for assistive technology. The visible heading is the episode's own.
+	<h2 class="sr-only" data-templ-dialog-title>{ "Versions of " + v.Series + " " + v.Code }</h2>
+	@versionsHeader(v)
+	if len(v.Rows) == 0 {
+		@emptyVersions(v)
+	} else {
+		@versionsList(v)
+	}
+	<div
+		id="versions-footer"
+		class="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3 max-sm:pb-[env(safe-area-inset-bottom)]"
+	>
+		@versionsFooter(v)
+	</div>
+}
+
+// versionsHeader is the episode: its code, series and title, and its state.
+templ versionsHeader(v versionsView) {
+	// The right padding keeps the heading clear of the dialog's close button.
+	<div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 pr-9">
+		@episodeHeading(v.Series, v.Code, v.Title) {
+			<div class="text-xs text-foreground/80">
+				if v.LastSearched.IsZero() {
+					{ "Not searched for yet" }
+				} else {
+					{ "Last searched " }
+					@timeAgo(v.Now, v.LastSearched)
+				}
+				if !v.State.NextCheck.IsZero() {
+					{ " · next check " }
+					@timeAgo(v.Now, v.State.NextCheck)
+				}
+			</div>
+		}
+		@stateBadge(v.State)
+	</div>
+}
+
+templ emptyVersions(v versionsView) {
+	@emptyState() {
+		No versions found yet.
+		if v.LastSearched.IsZero() {
+			{ " It hasn't been searched for yet." }
+		} else {
+			{ " Last searched " }
+			@timeAgo(v.Now, v.LastSearched)
+		}
+	}
+}
+
+// versionsColumns lays a row's cells out as a table from lg up (the dialog is wide enough by
+// then): name, size, resolution, audio, state and the action. Below that a row is a card.
+const versionsColumns = "lg:grid-cols-[minmax(0,1fr)_4.5rem_3.5rem_6rem_minmax(0,14rem)_5.5rem]"
+
+// versionsList is the rows, with the heading of their columns and the toggle for the rows
+// that can't be had. Which of them show is one Alpine flag, kept by the morphs, and the
+// stylesheet does the hiding: a row that turns usable between pushes appears without anything
+// on the client noticing.
+templ versionsList(v versionsView) {
+	<div id="versions-list" x-data="{ all: false }" class="flex min-h-0 flex-col gap-2 overflow-y-auto">
+		<div class={ "hidden gap-x-3 px-3 text-xs text-muted-foreground lg:grid", versionsColumns } aria-hidden="true">
+			<span>Name</span>
+			<span class="text-right">Size</span>
+			<span>Quality</span>
+			<span>Audio</span>
+			<span>State</span>
+			<span></span>
+		</div>
+		<ul id="versions-rows" class="versions-list is-collapsed flex flex-col gap-2" :class="{ 'is-collapsed': !all }" aria-label="Versions">
+			for _, r := range v.Rows {
+				@versionItem(v, r)
+			}
+		</ul>
+		if v.Hidden > 0 {
+			<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+				if v.Hidden == len(v.Rows) {
+					<p class="text-sm text-muted-foreground">None of these can be downloaded right now.</p>
+				}
+				<button
+					type="button"
+					class="text-sm text-primary underline-offset-4 hover:underline"
+					x-on:click="all = !all"
+					aria-controls="versions-rows"
+					aria-expanded="false"
+					x-bind:aria-expanded="all"
+				>
+					<span x-show="!all">{ "Show " + strconv.Itoa(v.Hidden) + " more" }</span>
+					<span x-show="all" x-cloak>Show fewer</span>
+				</button>
+			</div>
+		}
+	</div>
+}
+
+// versionEdge is the stripe down a row's left edge for the versions that matter at a glance:
+// the one being downloaded, and the one that's next.
+func versionEdge(r versionRow) string {
+	switch r.Status.Label {
+	case "Downloading":
+		return "shadow-[inset_3px_0_0_var(--state-active)]"
+	case "Current":
+		return "shadow-[inset_3px_0_0_var(--primary)]"
+	}
+	return ""
+}
+
+templ versionItem(v versionsView, r versionRow) {
+	{{ id := strconv.FormatInt(r.ID, 10) }}
+	<li
+		id={ "v-" + id }
+		x-data="{ open: false }"
+		data-unusable?={ !r.Status.Usable }
+		class={ "rounded-lg border border-border bg-background/40 px-3 py-2.5", versionEdge(r) }
+	>
+		<div class={ "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1.5 lg:items-center", versionsColumns }>
+			<div class="col-span-2 min-w-0 lg:col-span-1">
+				// Long enough names wrap anywhere, since a release name has no spaces to wrap at.
+				<div class="text-sm font-medium [overflow-wrap:anywhere]">{ r.Name }</div>
+				<button
+					type="button"
+					class="mt-0.5 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+					x-on:click="open = !open"
+					aria-controls={ "v-why-" + id }
+					aria-expanded="false"
+					x-bind:aria-expanded="open"
+				>
+					@icon.ChevronRight(icon.Props{Size: 12, Class: "transition-transform", Attributes: templ.Attributes{"aria-hidden": "true", ":class": "open && 'rotate-90'"}})
+					Why it ranks here
+				</button>
+			</div>
+			// The size, quality and audio are one line on a card, and cells of the row's grid
+			// from lg up, which is what display: contents does.
+			<div class="col-span-2 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-foreground/80 lg:contents">
+				<span class="tabular-nums lg:text-right">{ r.Size }</span>
+				<span>{ r.Detail.Resolution }</span>
+				<span class="min-w-0 [overflow-wrap:anywhere]">{ r.Detail.Audio }</span>
+			</div>
+			<div class="flex min-w-0 flex-col items-start gap-1 text-xs">
+				<span class={ "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", r.Status.Tone }>{ r.Status.Label }</span>
+				if r.Status.Detail != "" {
+					<span class="line-clamp-2 text-foreground/80 [overflow-wrap:anywhere]" title={ r.Status.Detail }>{ r.Status.Detail }</span>
+				}
+				if r.Download {
+					@versionProgress(v, r)
+				}
+			</div>
+			<div class="flex justify-end">
+				if r.Version.Choosable {
+					@useButton(r)
+				}
+			</div>
+		</div>
+		<dl
+			id={ "v-why-" + id }
+			x-show="open"
+			x-cloak
+			class="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 border-t border-border pt-2 text-xs"
+		>
+			for _, p := range r.Detail.Parts {
+				<dt class="text-muted-foreground">{ p.Label }</dt>
+				<dd class="[overflow-wrap:anywhere]">{ p.Value }</dd>
+			}
+		</dl>
+	</li>
+}
+
+// versionProgress is the progress of a download of this version, which the progress feed
+// updates about once a second. A download in another process reports none, so the dialog says
+// where it is instead.
+templ versionProgress(v versionsView, r versionRow) {
+	if q := v.Queue; q != nil && q.CandidateID == r.ID && (q.State == manager.QueueDownloading || q.State == manager.QueuePausing) {
+		<div id={ versionProgressID(r.ID) } class="w-full">
+			@progressCell(q)
+		</div>
+	} else {
+		<span class="text-foreground/80">in another Stagehand process</span>
+	}
+}
+
+// useButton chooses the version. Where choosing costs something, it asks first, through the
+// shared confirm dialog, which is declared after this one and so shows above it.
+templ useButton(r versionRow) {
+	@button.Button(button.Props{
+		Variant:    button.VariantSecondary,
+		Size:       button.SizeSm,
+		Class:      bulkBusy,
+		Attributes: useAttrs(ctx, r),
+	}) {
+		@busyIcon(icon.Check)
+		Use this
+	}
+}
+
+func useAttrs(ctx context.Context, r versionRow) templ.Attributes {
+	a := templ.Attributes{
+		"aria-label": "Use " + r.Name,
+		"hx-post":    string(href(ctx, "/candidates/"+strconv.FormatInt(r.ID, 10)+"/use")),
+		"hx-swap":    "none",
+		"hx-disable": "this",
+	}
+	if r.Confirm.Question != "" {
+		a["hx-confirm"] = r.Confirm.Question
+		a["data-confirm-text"] = r.Confirm.Text
+		a["data-confirm-label"] = r.Confirm.Label
+	}
+	return a
+}
+
+// versionsFooter is the dialog's actions on the episode as a whole. Search again is busy for
+// as long as a search for the episode runs, in every tab, and a push of the dialog or the
+// answer to the click can both be what shows it.
+templ versionsFooter(v versionsView) {
+	{{ base := "/episodes/" + strconv.FormatInt(v.ID, 10) + "/versions" }}
+	if v.Pinned {
+		@button.Button(button.Props{
+			Variant: button.VariantOutline,
+			Class:   bulkBusy,
+			Attributes: templ.Attributes{
+				"hx-post":    string(href(ctx, base+"/unchoose")),
+				"hx-swap":    "none",
+				"hx-disable": "this",
+				"title":      "Stop insisting on the version you chose, and take the best one by score again",
+			},
+		}) {
+			@busyIcon(icon.Undo2)
+			Back to automatic
+		}
+	}
+	if v.HasCurrent() {
+		@button.Button(button.Props{
+			Variant:  button.VariantOutline,
+			Disabled: !v.CanSkip,
+			Class:    bulkBusy,
+			Attributes: templ.Attributes{
+				"hx-post":    string(href(ctx, base+"/skip")),
+				"hx-swap":    "none",
+				"hx-disable": "this",
+				"title":      skipTitle(v),
+			},
+		}) {
+			@busyIcon(icon.SkipForward)
+			Try another
+		}
+	}
+	@button.Button(button.Props{
+		ID:       "versions-search",
+		Variant:  button.VariantSecondary,
+		Disabled: v.Searching,
+		Class:    bulkBusy,
+		Attributes: templ.Attributes{
+			"hx-post":   string(href(ctx, base+"/search")),
+			"hx-swap":   "none",
+			"aria-busy": strconv.FormatBool(v.Searching),
+			"title":     "Search for this episode again, whenever it was last searched",
+		},
+	}) {
+		if v.Searching {
+			@icon.LoaderCircle(icon.Props{Class: "animate-spin", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			Searching
+		} else {
+			@busyIcon(icon.Search)
+			Search again
+		}
+	}
+}
+
+func skipTitle(v versionsView) string {
+	if !v.CanSkip {
+		return "There's no other version to try. Search again to find more."
+	}
+	return "Reject the current version and take the next best"
+}

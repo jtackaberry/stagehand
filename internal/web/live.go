@@ -85,10 +85,11 @@ var globalRegions = []region{
 // pageRegions are the regions each page shows besides the global ones, by the page's path.
 var pageRegions = map[string][]region{}
 
-// regionsFor returns the regions of the page at path. An unknown page gets the global ones,
-// which every page has.
-func regionsFor(path string) []region {
-	return append(slices.Clone(globalRegions), pageRegions[path]...)
+// regionsFor returns the regions of the page at path, whose stream was asked for with query.
+// An unknown page gets the global ones, which every page has. Any page gets the versions
+// dialog's too when its stream says the dialog is open.
+func regionsFor(path string, query url.Values) []region {
+	return slices.Concat(globalRegions, pageRegions[path], versionsRegions(query))
 }
 
 // view is what regions render from. Each push reads what it needs once, however many regions
@@ -146,7 +147,7 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	page := query.Get("page")
 	query.Del("page")
-	s := &stream{w: w, rw: rw, fl: fl, ctx: withBase(r.Context(), w.base), regions: regionsFor(page),
+	s := &stream{w: w, rw: rw, fl: fl, ctx: withBase(r.Context(), w.base), regions: regionsFor(page, query),
 		last: map[string]string{}}
 	fresh := func() *view { return newView(w.manager, query) }
 

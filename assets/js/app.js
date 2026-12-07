@@ -3,6 +3,7 @@ import { Utils } from './utils.js';
 // These register listeners and components of their own when imported.
 import './actions.js';
 import './downloads.js';
+import './versions.js';
 
 /**
  * How long the stream may be down before the marker shows. hx-sse drops and reopens the

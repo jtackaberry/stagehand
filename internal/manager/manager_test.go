@@ -1041,9 +1041,114 @@ func TestChooseCandidateInFlight(t *testing.T) {
 	if hits != 0 {
 		t.Errorf("the second episode was started in between (%d requests)", hits)
 	}
-	if a := e.candidateByKey(e.eps[0], "a"); a.Disposition != tv.DispositionPending || a.Attempts != 0 || a.TempPath != "" {
-		t.Errorf("swapped-out candidate: %s, %d attempts, temp %q, want pending and its partial gone",
-			a.Disposition, a.Attempts, a.TempPath)
+	// The swapped-out one is rejected by the user, so it isn't taken again, and its partial is gone.
+	if a := e.candidateByKey(e.eps[0], "a"); a.Disposition != tv.DispositionExcluded || a.Reason != replacedByChoice ||
+		a.Attempts != 0 || a.TempPath != "" {
+		t.Errorf("swapped-out candidate: %s (%q), %d attempts, temp %q, want excluded, its partial gone",
+			a.Disposition, a.Reason, a.Attempts, a.TempPath)
+	}
+}
+
+// Choosing a candidate for an episode that's only waiting marks the one that was next in line
+// as rejected by the user, and leaves the others alone.
+func TestChooseCandidateExcludesQueued(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	hd := fixture(t, "hd-eng-fre.mkv")
+	e.offer("a", hd, e.eps[0])
+	e.offerMore("b", 1, hd, e.eps[0])
+	e.offerMore("c", 0, hd, e.eps[0])
+	b := e.candidateByKey(e.eps[0], "b")
+	if _, err := e.m.ChooseCandidate(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if a := e.candidateByKey(e.eps[0], "a"); a.Disposition != tv.DispositionExcluded || a.Reason != replacedByChoice {
+		t.Errorf("the candidate that was next: %s (%q), want excluded by the choice", a.Disposition, a.Reason)
+	}
+	if c := e.candidateByKey(e.eps[0], "c"); c.Disposition != tv.DispositionPending {
+		t.Errorf("a candidate that wasn't next: %s, want it left pending", c.Disposition)
+	}
+	if en := e.entry(e.eps[0]); en.CandidateID != b.ID {
+		t.Errorf("queued candidate %d, want the chosen %d", en.CandidateID, b.ID)
+	}
+	// Choosing the candidate that's next anyway displaces nothing.
+	if _, err := e.m.ChooseCandidate(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if c := e.candidateByKey(e.eps[0], "c"); c.Disposition != tv.DispositionPending {
+		t.Errorf("choosing the chosen again displaced %s", c.DedupKey)
+	}
+}
+
+// Choosing a version of an ignored episode, which is how a deleted file is downloaded again,
+// wants it again.
+func TestChooseCandidateWantsIgnored(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	e.offer("a", fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	if err := e.m.SetEpisodeStatus(ctx, e.eps[:1], tv.StatusIgnore); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.ChooseCandidate(ctx, e.candidateByKey(e.eps[0], "a").ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.status(e.eps[0]); got != tv.StatusNeed {
+		t.Errorf("status %s, want need", got)
+	}
+	if en := e.entry(e.eps[0]); en.State != QueueWaiting {
+		t.Errorf("queue entry %+v, want it waiting", en)
+	}
+}
+
+// Versions says which version is current, which holds the file, and which can be chosen.
+func TestVersions(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	hd := fixture(t, "hd-eng-fre.mkv")
+	e.offer("a", hd, e.eps[0])
+	e.offerMore("b", 1, hd, e.eps[0])
+	byKey := func(v *EpisodeVersions) map[string]Version {
+		out := map[string]Version{}
+		for _, x := range v.Versions {
+			out[x.DedupKey] = x
+		}
+		return out
+	}
+
+	// a scores higher than b, so it's the one that would be taken.
+	v, err := e.m.Versions(ctx, e.eps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := byKey(v)
+	if !got["a"].Current || got["a"].Choosable || got["b"].Current || !got["b"].Choosable || !v.CanSkip || v.Pinned {
+		t.Errorf("waiting: a %+v, b %+v, can skip %v, pinned %v, want a current and b choosable",
+			got["a"], got["b"], v.CanSkip, v.Pinned)
+	}
+
+	b := e.candidateByKey(e.eps[0], "b")
+	if _, err := e.m.ChooseCandidate(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = e.m.Versions(ctx, e.eps[0])
+	got = byKey(v)
+	if !got["b"].Current || !v.Pinned || v.Versions[0].DedupKey != "b" || !got["a"].Choosable || v.CanSkip {
+		t.Errorf("chosen: b %+v, pinned %v, can skip %v, want b current and first, and a rejected with nothing to skip to",
+			got["b"], v.Pinned, v.CanSkip)
+	}
+
+	if _, err := e.m.Drain(ctx, DrainOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = e.m.Versions(ctx, e.eps[0])
+	got = byKey(v)
+	for _, x := range v.Versions {
+		if x.Current {
+			t.Errorf("%s is current for an episode with nothing queued", x.DedupKey)
+		}
+	}
+	if !got["b"].HaveFile || got["b"].Choosable || got["a"].HaveFile || !got["a"].Choosable {
+		t.Errorf("downloaded: b %+v, a %+v, want b the file, a choosable", got["b"], got["a"])
 	}
 }
 
@@ -1068,6 +1173,10 @@ func TestChooseCandidateReplaces(t *testing.T) {
 	if e.status(e.eps[0]) != tv.StatusHave {
 		t.Error("choosing a replacement changed the episode's status")
 	}
+	// The file stays until its replacement verifies, but it's no longer the version wanted.
+	if first := e.candidateByKey(e.eps[0], "first"); first.Disposition != tv.DispositionExcluded || first.Reason != replacedByChoice {
+		t.Errorf("replaced candidate %s (%q), want excluded by the choice", first.Disposition, first.Reason)
+	}
 	if _, err := e.m.Drain(ctx, DrainOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -1084,6 +1193,11 @@ func TestChooseCandidateReplaces(t *testing.T) {
 	}
 	if q, _ := e.m.Queue(ctx); len(q) != 0 {
 		t.Errorf("queue %+v after replacing, want it empty", q)
+	}
+	// Once the replacement has verified, the version it replaced is done with, not still
+	// rejected by the user.
+	if first := e.candidateByKey(e.eps[0], "first"); first.Disposition != tv.DispositionSuperseded {
+		t.Errorf("replaced candidate %s, want superseded", first.Disposition)
 	}
 }
 
