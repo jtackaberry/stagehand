@@ -239,8 +239,10 @@ func (d *Downloader) Episode(ctx context.Context, req Request) (*Result, error) 
 			if err != nil {
 				return res, err
 			}
+			// The abandoned paths are whatever the database recorded, which isn't always
+			// where this library is.
 			for _, p := range claim.Abandoned {
-				removeQuietly(p)
+				d.removePartial(ctx, p)
 			}
 		}
 		err := d.run(ctx, j, claim, res)
@@ -494,7 +496,7 @@ func (d *Downloader) releaser(ctx context.Context, c *tv.Candidate, attempt *Att
 		}
 		attempt.Outcome, attempt.Reason = r.Disposition, r.Reason
 		if !r.KeepTemp {
-			removeQuietly(c.TempPath)
+			d.removePartial(ctx, c.TempPath)
 		}
 		return nil
 	}
@@ -795,7 +797,7 @@ func (d *Downloader) removeUnreferenced(ctx context.Context, j *job, files []str
 		}
 		if !used {
 			log.Info("deleting the file this download replaced", "file", f)
-			removeQuietly(filepath.Join(j.seriesDir, f))
+			d.removeRecorded(j, f)
 		}
 	}
 }
@@ -859,18 +861,10 @@ func (d *Downloader) cleanStrays(ctx context.Context, dir string, maxAttempts in
 			continue
 		}
 		log.Info("deleting a stray partial download", "path", path)
-		removeQuietly(path)
+		d.removePartial(ctx, path)
 		if err := d.opts.Store.ForgetTempPath(ctx, path); err != nil {
 			log.Debug("forgetting a stray partial", "path", path, "error", err)
 		}
 	}
 }
 
-func removeQuietly(path string) {
-	if path == "" {
-		return
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Info("couldn't delete a file", "path", path, "error", err)
-	}
-}

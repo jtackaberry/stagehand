@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"go.urandom.ca/stagehand/internal/download"
 	"go.urandom.ca/stagehand/internal/events"
@@ -67,7 +66,7 @@ func (m *Manager) PlanDeleteFiles(ctx context.Context, episodeIDs []int64) ([]Fi
 			return nil, err
 		}
 		dir := download.SeriesDir(cfg, s)
-		path, missing, err := libraryFile(cfg.Misc.TVDir, dir, ep.Filename)
+		path, missing, err := download.LibraryFile(dir, ep.Filename, download.SeriesRoots(cfg, s)...)
 		if err != nil {
 			log.Info("refusing to delete a file", "series", s.Name, "code", ep.Code(), "file", ep.Filename, "error", err)
 			return nil, invalidf("not deleting %s: %v", filepath.Join(dir, ep.Filename), err)
@@ -174,6 +173,7 @@ func (m *Manager) DeleteFiles(ctx context.Context, episodeIDs []int64) ([]FileDe
 // such as a replacement that was paused for another download, and forgets them. Nothing will
 // resume them now the episodes aren't wanted.
 func (m *Manager) discardPartials(ctx context.Context, st store.Store, episodeIDs []int64) {
+	roots := download.LibraryRoots(ctx, m.config(ctx), st)
 	for _, id := range episodeIDs {
 		cands, err := st.ListCandidates(ctx, id)
 		if err != nil {
@@ -184,13 +184,11 @@ func (m *Manager) discardPartials(ctx context.Context, st store.Store, episodeID
 			if c.TempPath == "" || c.Disposition == tv.DispositionActive {
 				continue
 			}
-			// Only ever our own partials, as RemoveSeries is careful to be.
-			if _, ok := tv.ParseTempName(filepath.Base(c.TempPath)); !ok {
-				log.Info("not deleting a recorded partial that isn't named like one", "path", c.TempPath)
-				continue
-			}
-			if err := os.Remove(c.TempPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				log.Info("couldn't delete a partial download", "path", c.TempPath, "error", err)
+			// Only ever our own partials, in the library, as RemovePartial insists.
+			if err := download.RemovePartial(c.TempPath, roots...); err != nil {
+				if !errors.Is(err, download.ErrNotOurPartial) {
+					log.Info("couldn't delete a partial download", "path", c.TempPath, "error", err)
+				}
 				continue
 			}
 			if err := st.ForgetTempPath(ctx, c.TempPath); err != nil {
@@ -229,68 +227,4 @@ func (m *Manager) updateLibrariesFor(deleted []FileDeletion) {
 			}})
 		}
 	})
-}
-
-// libraryFile resolves an episode's recorded file to the path it's at, refusing anything that
-// isn't a regular file inside tvdir: a filename that climbs out of its series directory, a
-// series directory outside the library, a symlink anywhere along the way that leads out of
-// it, or a directory. A file that's gone (or whose directory is) comes back missing.
-func libraryFile(tvdir, seriesDir, filename string) (path string, missing bool, err error) {
-	if tvdir == "" {
-		return "", false, errors.New("misc.tvdir isn't set")
-	}
-	lexical := filepath.Join(seriesDir, filename)
-	if !within(seriesDir, lexical) {
-		return "", false, errors.New("the recorded filename leads out of its series directory")
-	}
-	root, err := filepath.Abs(tvdir)
-	if err != nil {
-		return "", false, err
-	}
-	if !within(root, lexical) {
-		return "", false, errors.New("it isn't inside misc.tvdir")
-	}
-	// The library itself may sit behind a symlink, which is fine. What matters is that the
-	// file, every link followed, is still inside wherever that leads.
-	if r, err := filepath.EvalSymlinks(root); err == nil {
-		root = r
-	} else if errors.Is(err, fs.ErrNotExist) {
-		return lexical, true, nil
-	} else {
-		return "", false, err
-	}
-	dir, err := filepath.EvalSymlinks(filepath.Dir(lexical))
-	if errors.Is(err, fs.ErrNotExist) {
-		return lexical, true, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	path = filepath.Join(dir, filepath.Base(lexical))
-	if !within(root, path) {
-		return "", false, fmt.Errorf("it resolves to %s, outside misc.tvdir", path)
-	}
-	fi, err := os.Lstat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return path, true, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	// Stagehand only ever writes regular files, so anything else (a directory, a symlink, a
-	// device) was put there by someone else and isn't ours to delete.
-	if !fi.Mode().IsRegular() {
-		return "", false, fmt.Errorf("%s isn't a regular file", path)
-	}
-	return path, false, nil
-}
-
-// within reports whether path is strictly inside dir, both cleaned and absolute or both
-// relative to the same place.
-func within(dir, path string) bool {
-	rel, err := filepath.Rel(dir, path)
-	if err != nil {
-		return false
-	}
-	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -195,16 +193,16 @@ func (m *Manager) RemoveSeries(ctx context.Context, seriesID int64) (*tv.Series,
 			log.Info("a download of the removed series hasn't stopped yet", "task", h.ID())
 		}
 	}
+	// The series is gone from the store, so its own directory is named explicitly: a series
+	// outside the library keeps its partials beside its files.
+	cfg := m.config(ctx)
+	roots := append(download.LibraryRoots(ctx, cfg, st), download.SeriesDir(cfg, s))
 	for _, p := range temps {
-		// Only ever our own partials. The store recorded these, but a file in the library
-		// is too valuable to trust a path to have been recorded correctly.
-		if _, ok := tv.ParseTempName(filepath.Base(p)); !ok {
-			log.Info("not deleting a recorded partial that isn't named like one", "path", p)
-			continue
-		}
-		if err := os.Remove(p); err == nil {
+		// The store recorded these, but a file in the library is too valuable to trust a path to
+		// have been recorded correctly, so only a partial that's ours and in the library goes.
+		if err := download.RemovePartial(p, roots...); err == nil {
 			log.Info("deleted a partial download of the removed series", "path", p)
-		} else if !errors.Is(err, os.ErrNotExist) {
+		} else if !errors.Is(err, download.ErrNotOurPartial) {
 			log.Info("couldn't delete a partial download", "path", p, "error", err)
 		}
 	}

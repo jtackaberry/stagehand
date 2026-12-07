@@ -201,7 +201,7 @@ func (d *Downloader) recoverFile(ctx context.Context, j *job, claim *store.Claim
 		log.Info("a recovered download fails verification, deleting it", "path", dest, "error", err)
 		rerr := release(store.Release{Disposition: tv.DispositionRejected, Reason: err.Error()})
 		if rerr == nil {
-			removeQuietly(dest)
+			d.removeLibraryFile(j, dest)
 		}
 		return errors.Join(err, rerr)
 	}
