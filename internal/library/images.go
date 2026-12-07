@@ -12,6 +12,7 @@ import (
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/provider"
 	"go.urandom.ca/stagehand/internal/store"
+	"go.urandom.ca/stagehand/internal/task"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
@@ -48,6 +49,45 @@ func (l *Library) updateImages(ctx context.Context, seriesID int64) {
 		} else {
 			log.Debug("no banner for the series", "series", s.Name)
 		}
+	}
+}
+
+// fillMissingArtwork gives another try to every series that has no cached banner, or no cached
+// poster it could have, except those just refreshed, which tried already. Artwork is otherwise
+// fetched only when a series is added or refreshed, and the daily sync refreshes only what the
+// providers say changed, so a series whose first fetch failed (a provider down, no banner yet
+// in the wanted language) would go without until something else refreshed it. Trying again once
+// a day per series is plenty for artwork. A series with a cached copy of both makes no requests.
+func (l *Library) fillMissingArtwork(ctx context.Context, em task.Emitter, all []*tv.Series, skip map[int64]bool) {
+	if l.opts.Images == nil {
+		return
+	}
+	banners, err := l.store.SeriesWithImage(ctx, store.ImageBanner)
+	if err != nil {
+		log.Debug("not looking for missing artwork", "error", err)
+		return
+	}
+	posters, err := l.store.SeriesWithImage(ctx, store.ImagePoster)
+	if err != nil {
+		log.Debug("not looking for missing artwork", "error", err)
+		return
+	}
+	var missing []*tv.Series
+	for _, s := range all {
+		// A series that names no poster has none to fetch, so that alone isn't worth a visit.
+		if !skip[s.ID] && (!banners[s.ID] || (!posters[s.ID] && s.Poster != "")) {
+			missing = append(missing, s)
+		}
+	}
+	for i, s := range missing {
+		if ctx.Err() != nil {
+			return
+		}
+		em.Progress(int64(i), int64(len(missing)), "looking for artwork for "+s.Name)
+		l.updateImages(ctx, s.ID)
+	}
+	if len(missing) > 0 {
+		log.Debug("looked for missing artwork", "series", len(missing))
 	}
 }
 

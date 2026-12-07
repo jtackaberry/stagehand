@@ -188,6 +188,12 @@ func (l *Library) sync(ctx context.Context, em task.Emitter) (SyncResult, error)
 		}
 		res.Providers = append(res.Providers, ps.result)
 	}
+	// Last, so a long wait on artwork can't hold the watermarks back.
+	justRefreshed := map[int64]bool{}
+	for id, o := range outcomes {
+		justRefreshed[id] = o.err == nil
+	}
+	l.fillMissingArtwork(ctx, em, all, justRefreshed)
 	log.Info("metadata sync finished", "flagged", len(queue), "refreshed", refreshed)
 	return res, nil
 }

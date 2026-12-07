@@ -45,6 +45,7 @@ type Store interface {
 	ListSeries(ctx context.Context) ([]*tv.Series, error)
 	PromoteEpisodes(ctx context.Context, episodeIDs []int64) (int, error)
 	SeriesImageURLs(ctx context.Context, seriesID int64) (map[store.ImageKind]string, error)
+	SeriesWithImage(ctx context.Context, kind store.ImageKind) (map[int64]bool, error)
 	SetSeriesImage(ctx context.Context, seriesID int64, img store.SeriesImage) error
 	ProviderState(ctx context.Context, provider string) (store.ProviderState, error)
 	RecordSyncAttempt(ctx context.Context, provider string, at time.Time) error
