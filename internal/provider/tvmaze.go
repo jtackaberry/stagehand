@@ -211,9 +211,22 @@ func (t *TVmaze) Search(ctx context.Context, query string) ([]SeriesSummary, err
 			Year:     yearOf("", hit.Show.Premiered),
 			Overview: plainText(hit.Show.Summary),
 			Poster:   posterOf(hit.Show.Image),
+			Refs:     hit.Show.refs(),
 		})
 	}
 	return summaries, nil
+}
+
+// refs is the cross-references the show carries.
+func (s *tvmazeShow) refs() map[tv.RefKind]string {
+	refs := map[tv.RefKind]string{}
+	if s.Externals.TheTVDB > 0 {
+		refs[tv.RefKindTheTVDB] = strconv.FormatInt(s.Externals.TheTVDB, 10)
+	}
+	if s.Externals.IMDB != "" {
+		refs[tv.RefKindIMDB] = s.Externals.IMDB
+	}
+	return refs
 }
 
 // Series fetches a series and its episodes in one request.
@@ -271,11 +284,8 @@ func (t *TVmaze) Series(ctx context.Context, id, ordering string) (*Series, erro
 	if t := strings.ToLower(strings.TrimSpace(show.Type)); t != "" && t != "scripted" && !slices.Contains(series.Genres, t) {
 		series.Genres = append(series.Genres, t)
 	}
-	if show.Externals.TheTVDB > 0 {
-		series.Refs[tv.RefKindTheTVDB] = strconv.FormatInt(show.Externals.TheTVDB, 10)
-	}
-	if show.Externals.IMDB != "" {
-		series.Refs[tv.RefKindIMDB] = show.Externals.IMDB
+	for kind, id := range show.refs() {
+		series.Refs[kind] = id
 	}
 
 	for _, episode := range show.Embedded.Episodes {

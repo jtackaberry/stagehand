@@ -105,6 +105,10 @@ type view struct {
 	queueErr error
 	// banners holds which series have a banner, once read.
 	banners map[int64]bool
+	// library is the subscribed series with their counts, once read.
+	library []manager.LibraryEntry
+	// adds are the adds the UI has started, which the add series page follows.
+	adds *addTracker
 }
 
 func newView(m *manager.Manager, query url.Values) *view {
@@ -149,7 +153,11 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 	query.Del("page")
 	s := &stream{w: w, rw: rw, fl: fl, ctx: withBase(r.Context(), w.base), regions: regionsFor(page, query),
 		last: map[string]string{}}
-	fresh := func() *view { return newView(w.manager, query) }
+	fresh := func() *view {
+		v := newView(w.manager, query)
+		v.adds = w.adds
+		return v
+	}
 
 	topics := []events.Topic{events.TopicToast}
 	wantProgress := false

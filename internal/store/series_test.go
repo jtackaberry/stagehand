@@ -377,3 +377,33 @@ func testSeriesImages(t *testing.T, name string, new backendFunc) {
 		t.Errorf("images outlived their series: %v", urls)
 	}
 }
+
+// Counts come back for every series in one read, and count what the CLI's wanted filter does.
+func testSeriesEpisodeCounts(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+
+	first, err := st.AddSeries(ctx, subscription(), refresh("First",
+		epSpec{"1", 1, 1, tv.StatusHave}, epSpec{"2", 1, 2, tv.StatusHave}, epSpec{"3", 1, 3, tv.StatusNeed},
+		epSpec{"4", 1, 4, tv.StatusNeedForced}, epSpec{"5", 1, 5, tv.StatusIgnore}, epSpec{"6", 1, 6, tv.StatusNone}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := refresh("Second", epSpec{"1", 1, 1, tv.StatusNeed})
+	other.Sources[0].ID = "200"
+	sub := subscription()
+	sub.Path = "Second"
+	second, err := st.AddSeries(ctx, sub, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := st.SeriesEpisodeCounts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int64]store.EpisodeCounts{first: {Have: 2, Wanted: 2}, second: {Have: 0, Wanted: 1}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("counts %v, want %v", got, want)
+	}
+}

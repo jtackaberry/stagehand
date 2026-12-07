@@ -365,6 +365,30 @@ func (s *Store) ListSeries(ctx context.Context) ([]*tv.Series, error) {
 	return s.querySeries(ctx, `ORDER BY name COLLATE NOCASE, id`)
 }
 
+// SeriesEpisodeCounts implements store.Store.
+func (s *Store) SeriesEpisodeCounts(ctx context.Context) (map[int64]store.EpisodeCounts, error) {
+	rows, err := s.reader.QueryContext(ctx, `SELECT series_id,
+			COALESCE(SUM(status = ?), 0), COALESCE(SUM(status IN (?, ?)), 0)
+		FROM episodes GROUP BY series_id`, int(tv.StatusHave), int(tv.StatusNeed), int(tv.StatusNeedForced))
+	if err != nil {
+		return nil, fmt.Errorf("counting episodes: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64]store.EpisodeCounts{}
+	for rows.Next() {
+		var id int64
+		var c store.EpisodeCounts
+		if err := rows.Scan(&id, &c.Have, &c.Wanted); err != nil {
+			return nil, fmt.Errorf("counting episodes: %w", err)
+		}
+		out[id] = c
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("counting episodes: %w", err)
+	}
+	return out, nil
+}
+
 // querySeries reads series rows and their provider ids. Two queries rather than a join,
 // because a join would repeat every series column once per provider.
 func (s *Store) querySeries(ctx context.Context, where string, args ...any) ([]*tv.Series, error) {

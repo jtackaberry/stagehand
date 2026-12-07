@@ -1,0 +1,420 @@
+package web
+
+import (
+	"context"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"go.urandom.ca/stagehand/internal/library"
+	"go.urandom.ca/stagehand/internal/manager"
+	"go.urandom.ca/stagehand/internal/tv"
+	"go.urandom.ca/stagehand/internal/web/components/button"
+	"go.urandom.ca/stagehand/internal/web/components/icon"
+)
+
+// inputClass is a text field or a select. It's the page's own, since no input component is
+// installed.
+const inputClass = "w-full rounded-md border border-input bg-card px-3 py-1.5 text-sm text-foreground placeholder:text-muted-foreground aria-invalid:border-destructive"
+
+// addPage is the Add series page. The search and its results, then the chosen series' details
+// beside them on wide screens and below them on phones. The status comes last, under the
+// form's button, where the eye is when it starts.
+templ addPage(p page, content map[string]templ.Component) {
+	@layout(p) {
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<h1 class="text-2xl font-semibold tracking-tight">{ p.Title }</h1>
+			<a href={ href(ctx, "/library") } class={ button.Variants(button.Props{Variant: button.VariantGhost}) }>
+				@icon.ArrowLeft(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
+				Library
+			</a>
+		</div>
+		<div
+			class="mt-6 grid gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-start"
+			x-data="addSeries"
+			x-on:htmx:after:swap.document="revealDetail($event)"
+		>
+			<section aria-label="Find a series">
+				// Searching asks the providers, which isn't free, so it takes the button or Enter and
+				// never happens while typing. The form is what's busy while it runs.
+				<form
+					id="add-search"
+					role="search"
+					class="group/search flex gap-2"
+					hx-post={ string(href(ctx, "/library/add/search")) }
+					hx-swap="none"
+				>
+					<label class="min-w-0 flex-1">
+						<span class="sr-only">Series name</span>
+						<input
+							type="search"
+							name="q"
+							placeholder="Search for a series"
+							autocomplete="off"
+							x-ref="query"
+							class={ inputClass }
+						/>
+					</label>
+					@button.Button(button.Props{
+						Type:    button.TypeSubmit,
+						Variant: button.VariantSecondary,
+						Class:   "group-[.htmx-request]/search:pointer-events-none group-[.htmx-request]/search:opacity-70",
+					}) {
+						@icon.LoaderCircle(icon.Props{Class: "hidden animate-spin group-[.htmx-request]/search:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+						@icon.Search(icon.Props{Class: "group-[.htmx-request]/search:hidden", Attributes: templ.Attributes{"aria-hidden": "true"}})
+						Search
+					}
+				</form>
+				<div id="add-results" class="mt-4" aria-live="polite">
+					@addResultsHint("Search for a series by name, then choose it from the results.")
+				</div>
+			</section>
+			<section aria-label="Series details">
+				<div id="add-detail" class="scroll-mt-24"></div>
+				<div id="add-status" role="status" aria-live="polite">
+					@content["add-status"]
+				</div>
+			</section>
+		</div>
+	}
+}
+
+templ addResultsHint(text string) {
+	<p class="text-sm text-muted-foreground">{ text }</p>
+}
+
+// previewURL is where a result's details come from.
+func previewURL(ctx context.Context, provider, id string) string {
+	return string(href(ctx, "/library/add/preview?"+url.Values{"provider": {provider}, "id": {id}}.Encode()))
+}
+
+// bannerURL is where a series' banner comes from, through this server and never the provider.
+func bannerURL(ctx context.Context, provider, id string) string {
+	return string(href(ctx, "/library/add/banner?"+url.Values{"provider": {provider}, "id": {id}}.Encode()))
+}
+
+// failureText says why a provider couldn't be searched, briefly: the error can be long.
+func failureText(f manager.ProviderFailure) string {
+	msg := f.Err.Error()
+	if len(msg) > 160 {
+		msg = msg[:160] + "..."
+	}
+	return providerLabel(f.Provider) + " couldn't be searched: " + msg
+}
+
+// addResults is what a search found: a line for each provider that couldn't be asked, then the
+// series. Ones already subscribed to say so and link to their page, and can't be chosen.
+templ addResults(query string, found *manager.ProviderSearch) {
+	for _, f := range found.Failures {
+		<p role="alert" class="mb-2 text-sm text-state-failed">{ failureText(f) }</p>
+	}
+	if len(found.Hits) == 0 {
+		if len(found.Failures) == 0 {
+			@addResultsHint("No series found for " + strconv.Quote(query) + ".")
+		}
+	} else {
+		// Which result is chosen is the list's own state, on a constant x-data. The keys in the
+		// handlers are constants of each row.
+		<ul class="flex flex-col gap-2" aria-label="Search results" x-data="{ picked: '' }">
+			for _, h := range found.Hits {
+				@addResultItem(h)
+			}
+		</ul>
+	}
+}
+
+templ addResultItem(h manager.ProviderHit) {
+	{{ p := h.Primary() }}
+	{{ key := addKey(p.Provider, p.ID) }}
+	<li>
+		if h.Subscribed != nil {
+			<div class="flex items-center gap-3 rounded-lg border border-dashed border-border px-3 py-2.5 text-foreground/80">
+				<span class="min-w-0 flex-1">
+					<span class="block truncate">{ p.Name }</span>
+					@addResultYear(p.Year)
+				</span>
+				@providerPills(h.Members)
+				<a href={ seriesHref(ctx, h.Subscribed.ID) } class="shrink-0 text-sm text-primary underline-offset-4 hover:underline">
+					Already added
+					<span class="sr-only">: open { h.Subscribed.Name }</span>
+				</a>
+			</div>
+		} else {
+			// A series more than one provider has is added through the first one, which is the
+			// preferred provider's when it has it. The row names the others as badges.
+			<button
+				type="button"
+				hx-get={ previewURL(ctx, p.Provider, p.ID) }
+				hx-swap="none"
+				hx-disable="this"
+				data-add-preview
+				x-on:click={ "picked = " + strconv.Quote(key) }
+				:aria-current={ "picked === " + strconv.Quote(key) + " ? 'true' : 'false'" }
+				:class={ "picked === " + strconv.Quote(key) + " && 'border-primary/40 bg-accent'" }
+				class="group/button flex w-full cursor-pointer items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5 text-left outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring"
+			>
+				<span class="min-w-0 flex-1">
+					<span class="block truncate font-medium">{ p.Name }</span>
+					@addResultYear(p.Year)
+				</span>
+				@providerPills(h.Members)
+				@icon.LoaderCircle(icon.Props{Size: 16, Class: "hidden animate-spin group-[.htmx-request]/button:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			</button>
+		}
+	</li>
+}
+
+templ addResultYear(year string) {
+	if year != "" {
+		<span class="text-xs text-foreground/80">{ year }</span>
+	}
+}
+
+// providerPills are the providers that have the series, one small badge each.
+templ providerPills(members []manager.HitMember) {
+	<span class="flex shrink-0 flex-wrap justify-end gap-1">
+		for _, m := range members {
+			<span class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{ providerLabel(m.Provider) }</span>
+		}
+	</span>
+}
+
+// previewMeta is the line under a series' name: when it started, how it's doing, and its genres.
+func previewMeta(p *manager.SeriesPreview) string {
+	var parts []string
+	if p.Started != "" {
+		parts = append(parts, "Started "+airDate(p.Started))
+	}
+	if p.Status != tv.SeriesStatusUnknown {
+		parts = append(parts, strings.ToUpper(p.Status.String()[:1])+p.Status.String()[1:])
+	}
+	if len(p.Genres) > 0 {
+		parts = append(parts, strings.Join(p.Genres, ", "))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// addDetail is a series looked over: its banner, what it's about, and the form to add it. The
+// banner comes through this server, and is hidden if there's none.
+templ addDetail(p *manager.SeriesPreview, form addForm) {
+	<div class="overflow-hidden rounded-lg border border-border bg-card">
+		<img
+			x-data
+			x-on:error="$el.hidden = true"
+			src={ bannerURL(ctx, p.Provider, p.ID) }
+			alt=""
+			class="block aspect-[758/140] w-full bg-muted object-cover"
+		/>
+		<div class="p-4">
+			<h2 class="text-lg font-medium">{ p.Name }</h2>
+			if meta := previewMeta(p); meta != "" {
+				<p class="mt-1 text-xs text-foreground/80">{ meta }</p>
+			}
+			if p.Overview != "" {
+				<p class="mt-3 line-clamp-6 text-sm text-foreground/90">{ p.Overview }</p>
+			}
+			if p.Subscribed != nil {
+				<p class="mt-4 text-sm">
+					You've added this one already.
+					<a href={ seriesHref(ctx, p.Subscribed.ID) } class="text-primary underline-offset-4 hover:underline">Open it</a>
+				</p>
+			} else {
+				@addFormFields(form)
+			}
+		</div>
+	</div>
+}
+
+// fieldError says what's wrong with a field, right under it. The field points at it with
+// aria-describedby.
+templ fieldError(f addForm, field string) {
+	if msg := f.Errors[field]; msg != "" {
+		<p id={ "add-error-" + field } role="alert" class="mt-1 text-xs text-destructive">{ msg }</p>
+	}
+}
+
+func invalid(f addForm, field string) string {
+	if f.Errors[field] != "" {
+		return "true"
+	}
+	return "false"
+}
+
+func describedBy(f addForm, field string) string {
+	if f.Errors[field] != "" {
+		return "add-error-" + field
+	}
+	return ""
+}
+
+// audioHint says what the audio field takes, and what leaving it empty means.
+func audioHint(f addForm) string {
+	hint := "Most preferred first, comma-separated, such as en,original. Empty uses your default"
+	if f.DefaultAudio != "" {
+		hint += " (" + f.DefaultAudio + ")"
+	}
+	return hint + "."
+}
+
+// identifierAuto says what automatic means for this series.
+func identifierAuto(f addForm) string {
+	if f.Auto == string(tv.IdentifierDate) {
+		return "Automatic (air dates, since it's a talk show or news)"
+	}
+	return "Automatic (episode numbers)"
+}
+
+// addFormFields is the options for subscribing and the button that does it. The whole form is
+// what a 422 replaces, so it comes back with what was typed and a message beside each field
+// that was refused. The button is its own region: it's busy for as long as the add runs, which
+// the page's stream says.
+templ addFormFields(f addForm) {
+	<form
+		id="add-form"
+		class="group/add mt-4 flex flex-col gap-4"
+		hx-post={ string(href(ctx, "/library/add")) }
+		hx-swap="none"
+	>
+		<input type="hidden" name="provider" value={ f.Provider }/>
+		<input type="hidden" name="id" value={ f.ID }/>
+		<input type="hidden" name="auto" value={ f.Auto }/>
+		<input type="hidden" name="default_audio" value={ f.DefaultAudio }/>
+		<fieldset class="flex flex-col gap-2">
+			<legend class="mb-1 text-sm font-medium">Episodes that have aired already</legend>
+			@catalogueOption(f, string(library.CatalogueNone), "Only new episodes", "What aired before now is ignored. What airs from now on is wanted.")
+			@catalogueOption(f, string(library.CatalogueAired), "The whole back catalogue", "Wants every episode aired so far, apart from specials.")
+			@fieldError(f, "catalogue")
+		</fieldset>
+		<div class="grid gap-4 sm:grid-cols-2">
+			<div>
+				<label for="add-quality" class="mb-1 block text-sm font-medium">Quality</label>
+				<select
+					id="add-quality"
+					name="quality"
+					class={ inputClass }
+					aria-invalid={ invalid(f, "quality") }
+					if describedBy(f, "quality") != "" {
+						aria-describedby={ describedBy(f, "quality") }
+					}
+				>
+					for _, q := range []tv.Quality{tv.QualityUHD, tv.QualityHD, tv.QualitySD, tv.QualityAny} {
+						<option value={ string(q) } selected?={ strings.EqualFold(f.Quality, string(q)) }>{ string(q) }</option>
+					}
+				</select>
+				@fieldError(f, "quality")
+			</div>
+			<div>
+				<label for="add-identifier" class="mb-1 block text-sm font-medium">Releases name episodes by</label>
+				<select
+					id="add-identifier"
+					name="identifier"
+					class={ inputClass }
+					aria-invalid={ invalid(f, "identifier") }
+					if describedBy(f, "identifier") != "" {
+						aria-describedby={ describedBy(f, "identifier") }
+					}
+				>
+					<option value="" selected?={ f.Identifier == "" }>{ identifierAuto(f) }</option>
+					<option value={ string(tv.IdentifierEpcode) } selected?={ f.Identifier == string(tv.IdentifierEpcode) }>Episode numbers</option>
+					<option value={ string(tv.IdentifierDate) } selected?={ f.Identifier == string(tv.IdentifierDate) }>Air dates</option>
+				</select>
+				@fieldError(f, "identifier")
+			</div>
+		</div>
+		<div>
+			<label for="add-audio" class="mb-1 block text-sm font-medium">Audio languages</label>
+			<input
+				id="add-audio"
+				type="text"
+				name="audio"
+				value={ f.Audio }
+				placeholder={ f.DefaultAudio }
+				autocomplete="off"
+				class={ inputClass }
+				aria-invalid={ invalid(f, "audio") }
+				aria-describedby={ "add-audio-hint " + describedBy(f, "audio") }
+			/>
+			<p id="add-audio-hint" class="mt-1 text-xs text-foreground/80">{ audioHint(f) }</p>
+			@fieldError(f, "audio")
+		</div>
+		<div id={ addSubmitID(addKey(f.Provider, f.ID)) }>
+			@addSubmitButton(false)
+		</div>
+	</form>
+}
+
+templ catalogueOption(f addForm, value, label, hint string) {
+	<label class="flex cursor-pointer items-start gap-3 rounded-lg border border-border px-3 py-2 has-checked:border-primary/40 has-checked:bg-accent/60 has-focus-visible:ring-2 has-focus-visible:ring-ring">
+		<input
+			type="radio"
+			name="catalogue"
+			value={ value }
+			checked?={ f.Catalogue == value || (f.Catalogue == "" && value == string(library.CatalogueNone)) }
+			class="mt-1 accent-primary"
+		/>
+		<span>
+			<span class="block text-sm font-medium">{ label }</span>
+			<span class="block text-xs text-foreground/80">{ hint }</span>
+		</span>
+	</label>
+}
+
+// addSubmitButton is the button that adds the series, busy while the add runs. It's busy
+// during its own request too, through the form's request class, which covers the moment before
+// the add's status arrives.
+templ addSubmitButton(busy bool) {
+	@button.Button(button.Props{
+		Type:     button.TypeSubmit,
+		Variant:  button.VariantSecondary,
+		Disabled: busy,
+		Class:    "group-[.htmx-request]/add:pointer-events-none group-[.htmx-request]/add:opacity-70",
+		Attributes: templ.Attributes{
+			"aria-busy": strconv.FormatBool(busy),
+		},
+	}) {
+		if busy {
+			@icon.LoaderCircle(icon.Props{Class: "animate-spin", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			Adding series
+		} else {
+			@icon.LoaderCircle(icon.Props{Class: "hidden animate-spin group-[.htmx-request]/add:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			@icon.Plus(icon.Props{Class: "group-[.htmx-request]/add:hidden", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			Add series
+		}
+	}
+}
+
+// addStatusIdle is the status when no add is being followed.
+templ addStatusIdle() {
+}
+
+templ addStatusRunning(message string) {
+	<p class="mt-4 flex items-center gap-2 text-sm text-state-active">
+		@icon.LoaderCircle(icon.Props{Size: 16, Class: "animate-spin", Attributes: templ.Attributes{"aria-hidden": "true"}})
+		{ message }...
+	</p>
+}
+
+templ addStatusFailed(err error) {
+	<div role="alert" class="mt-4 flex items-start gap-2 rounded-lg border border-state-failed/40 bg-state-failed/10 px-3 py-2 text-sm">
+		@icon.TriangleAlert(icon.Props{Size: 16, Class: "mt-0.5 shrink-0 text-state-failed", Attributes: templ.Attributes{"aria-hidden": "true"}})
+		<p class="min-w-0">
+			<span class="font-medium">Couldn't add the series.</span>
+			{ " " + err.Error() }
+		</p>
+	</div>
+}
+
+// addStatusDone has the page move on to the series it added. The address is in a data
+// attribute that x-init reads, so the expression never changes, and arriving here from a push
+// is what runs it.
+templ addStatusDone(seriesID int64) {
+	<p
+		class="mt-4 flex items-center gap-2 text-sm text-state-done"
+		x-data
+		x-init="window.location.assign($el.dataset.href)"
+		data-href={ string(seriesHref(ctx, seriesID)) }
+	>
+		@icon.Check(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-hidden": "true"}})
+		Added. Opening the series...
+	</p>
+}

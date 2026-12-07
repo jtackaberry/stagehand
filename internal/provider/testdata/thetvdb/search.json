@@ -12,12 +12,35 @@
         "Taht Oyunları",
         "权力的游戏",
         "قيم اوف ثرونز",
-        "الثرونز"
+        "الثرونز",
+        "صراع العروش"
       ],
       "overview": "Seven noble families fight for control of the mythical land of Westeros. Friction between the houses leads to full-scale war. All while a very ancient evil awakens in the farthest north. Amidst the war, a neglected military order of misfits, the Night's Watch, is all that stands between the realms of men and the icy horrors beyond.",
       "first_air_time": "2011-04-17",
       "year": "2011",
-      "image_url": "https://artworks.thetvdb.com/banners/posters/121361-4.jpg"
+      "image_url": "https://artworks.thetvdb.com/banners/posters/121361-4.jpg",
+      "remote_ids": [
+        {
+          "id": "10.5240/C1B5-3BA1-8991-A571-8472-W",
+          "type": 13,
+          "sourceName": "EIDR"
+        },
+        {
+          "id": "tt0944947",
+          "type": 2,
+          "sourceName": "IMDB"
+        },
+        {
+          "id": "1399",
+          "type": 12,
+          "sourceName": "TheMovieDB.com"
+        },
+        {
+          "id": "82",
+          "type": 19,
+          "sourceName": "TV Maze"
+        }
+      ]
     },
     {
       "tvdb_id": "293887",

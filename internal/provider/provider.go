@@ -99,6 +99,10 @@ type SeriesSummary struct {
 	Year     string   `json:"year,omitempty"`
 	Overview string   `json:"overview,omitempty"`
 	Poster   string   `json:"poster,omitempty"`
+	// Refs holds the cross-references the search response itself carries (the other
+	// provider's id for the series, its IMDb id), which is enough to tell that two providers'
+	// results are one series without fetching either.
+	Refs map[tv.RefKind]string `json:"refs,omitempty"`
 }
 
 // Series is a full series record.

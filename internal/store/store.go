@@ -191,6 +191,10 @@ type Store interface {
 	Series(ctx context.Context, seriesID int64) (*tv.Series, error)
 	SeriesByProviderID(ctx context.Context, provider, providerID string) (*tv.Series, error)
 	ListSeries(ctx context.Context) ([]*tv.Series, error)
+	// SeriesEpisodeCounts counts, for every series that has episodes, the ones had and the ones
+	// wanted, in one read however many series there are. Series with neither are present with
+	// zeros, so a missing series means it has no episodes at all.
+	SeriesEpisodeCounts(ctx context.Context) (map[int64]EpisodeCounts, error)
 
 	Episode(ctx context.Context, episodeID int64) (*tv.Episode, error)
 	ListEpisodes(ctx context.Context, f EpisodeFilter) ([]*tv.Episode, error)
@@ -524,6 +528,14 @@ type EpisodeFilter struct {
 	// Conflicted keeps only episodes reconciliation flagged.
 	Conflicted bool
 	Orphaned   *bool
+}
+
+// EpisodeCounts is how many of a series' episodes are had and how many are wanted, which is
+// what a list of series shows beside each. Wanted is the status "need" or "forced", as the
+// Wanted filter counts it, so orphaned episodes count like any other.
+type EpisodeCounts struct {
+	Have   int
+	Wanted int
 }
 
 // ImageKind is the sort of image a series has.

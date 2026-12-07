@@ -1,0 +1,157 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/a-h/templ"
+
+	"go.urandom.ca/stagehand/internal/events"
+	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/manager"
+	"go.urandom.ca/stagehand/internal/tv"
+)
+
+// The Library page: every subscribed series in a table. Filtering and sorting happen in the
+// browser (library.js) over the rows rendered here, so the server only ever renders them in
+// name order, and the page can sort them any way without a request.
+
+func init() {
+	// Series events carry a library event with them, so listening for library is enough. A
+	// download finishing, an episode's status changing and a refresh all publish one.
+	pageRegions["/library"] = []region{
+		{id: "library-list", topics: []events.Topic{events.TopicLibrary, events.TopicSeries}, render: renderLibraryRows},
+		{id: "library-empty", topics: []events.Topic{events.TopicLibrary, events.TopicSeries}, render: renderLibraryEmpty},
+	}
+}
+
+// libraryRow is a series as a row of the table.
+type libraryRow struct {
+	ID   int64
+	Name string
+	// Status is what the series' status column says: paused outranks what the provider says.
+	Status       string
+	StatusFamily stateFamily
+	Quality      string
+	// QualityRank orders qualities by how much they ask for, which is what sorting by quality
+	// means.
+	QualityRank  int
+	Have, Wanted int
+	Banner       bool
+}
+
+// seriesStatusLabel is how the table names a series' status. A paused series is paused
+// whatever the provider says of it, since that's what decides whether anything happens.
+func seriesStatusLabel(s *tv.Series) (string, stateFamily) {
+	if s.Paused {
+		return "Paused", familyNotFound
+	}
+	switch s.Status {
+	case tv.SeriesStatusRunning:
+		return "Airing", familyDone
+	case tv.SeriesStatusEnded:
+		return "Ended", familyInert
+	case tv.SeriesStatusSuspended:
+		return "Suspended", familyInert
+	}
+	return "Unknown", familyInert
+}
+
+// qualityRank orders the qualities from the least demanding to the most.
+func qualityRank(q tv.Quality) int {
+	switch q {
+	case tv.QualityUHD:
+		return 3
+	case tv.QualityHD:
+		return 2
+	case tv.QualitySD:
+		return 1
+	}
+	return 0
+}
+
+// DOMID is the row's element id, which morphing matches rows by.
+func (r libraryRow) DOMID() string { return "s-" + strconv.FormatInt(r.ID, 10) }
+
+func libraryRows(entries []manager.LibraryEntry) []libraryRow {
+	rows := make([]libraryRow, len(entries))
+	for i, e := range entries {
+		status, family := seriesStatusLabel(e.Series)
+		rows[i] = libraryRow{ID: e.Series.ID, Name: e.Series.Name, Status: status, StatusFamily: family,
+			Quality: string(e.Series.Quality), QualityRank: qualityRank(e.Series.Quality),
+			Have: e.Have, Wanted: e.Wanted, Banner: e.Banner}
+	}
+	return rows
+}
+
+func renderLibraryRows(ctx context.Context, v *view) (templ.Component, error) {
+	entries, err := v.Library(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return libraryRowsList(libraryRows(entries)), nil
+}
+
+func renderLibraryEmpty(ctx context.Context, v *view) (templ.Component, error) {
+	entries, err := v.Library(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return libraryEmpty(len(entries) == 0), nil
+}
+
+// Library returns the series list, reading it on first use.
+func (v *view) Library(ctx context.Context) ([]manager.LibraryEntry, error) {
+	if v.library == nil {
+		l, err := v.m.LibraryEntries(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if l == nil {
+			l = []manager.LibraryEntry{}
+		}
+		v.library = l
+	}
+	return v.library, nil
+}
+
+func (w *Web) handleLibrary(rw http.ResponseWriter, r *http.Request) {
+	v := newView(w.manager, r.URL.Query())
+	content := map[string]templ.Component{}
+	for _, rg := range pageRegions["/library"] {
+		c, err := rg.render(r.Context(), v)
+		if err != nil {
+			log.Info("couldn't render the library page", "region", rg.id, "error", err)
+			c = regionError()
+		}
+		content[rg.id] = c
+	}
+	w.render(rw, r, http.StatusOK, libraryPage(page{Title: "Library", Section: sectionLibrary}, content))
+}
+
+// sortKeys are the sorts the table offers, as ?sort= names them: the column, a dash and the
+// direction. They're listed here for the phone's select, and library.js knows the same ones.
+var sortChoices = []struct{ Key, Label string }{
+	{"name-asc", "Name (A to Z)"},
+	{"name-desc", "Name (Z to A)"},
+	{"status-asc", "Status (A to Z)"},
+	{"status-desc", "Status (Z to A)"},
+	{"quality-desc", "Quality (highest first)"},
+	{"quality-asc", "Quality (lowest first)"},
+	{"have-desc", "Have (most first)"},
+	{"have-asc", "Have (fewest first)"},
+	{"need-desc", "Wanted (most first)"},
+	{"need-asc", "Wanted (fewest first)"},
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+// seriesHref is a series' page.
+func seriesHref(ctx context.Context, id int64) templ.SafeURL {
+	return href(ctx, "/series/"+strconv.FormatInt(id, 10))
+}
+
+// lower is a name as the filter compares it.
+func lower(s string) string { return strings.ToLower(s) }

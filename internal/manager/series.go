@@ -11,6 +11,7 @@ import (
 
 	"go.urandom.ca/stagehand/internal/config/loader"
 	"go.urandom.ca/stagehand/internal/download"
+	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/library"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/store"
@@ -36,7 +37,8 @@ func invalidf(format string, args ...any) error {
 
 // AddSeries subscribes to a series, as library.Add does, and once it's added asks for a check
 // of it, so a back catalogue it wants is searched for now rather than at the next scheduled
-// check. The future's value is the new series' id.
+// check. The future's value is the new series' id. Every open web page is told with a toast
+// when it's added: the page that asked may be long gone, and others want to know.
 func (m *Manager) AddSeries(ctx context.Context, req library.AddRequest) (*task.Future[int64], error) {
 	lib, err := m.Library(ctx)
 	if err != nil {
@@ -45,9 +47,19 @@ func (m *Manager) AddSeries(ctx context.Context, req library.AddRequest) (*task.
 	f := lib.Add(req)
 	go func() {
 		// Operations always finish, if only by the manager stopping, so this doesn't leak.
-		if id, err := f.Value(context.Background()); err == nil {
-			m.Check(CheckRequest{SeriesIDs: []int64{id}})
+		id, err := f.Value(context.Background())
+		if err != nil {
+			return
 		}
+		m.Check(CheckRequest{SeriesIDs: []int64{id}})
+		name := req.Provider + ":" + req.ID
+		if st, err := m.store(); err == nil {
+			if s, err := st.Series(context.Background(), id); err == nil {
+				name = s.Name
+			}
+		}
+		m.events.Publish(events.Event{Topic: events.TopicToast, Toast: &events.Toast{
+			Type: events.ToastSuccess, Title: "Added " + name}})
 	}()
 	return f, nil
 }

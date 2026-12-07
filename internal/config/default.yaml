@@ -138,6 +138,9 @@ notifiers:
     # Kodi's view of misc.tvdir, for path remapping when Kodi runs elsewhere.
     tvdir: ""
   web:
+    # Whether finished downloads are announced as a toast in every open web page, once per
+    # batch. It doesn't govern the toasts that answer what someone just did in the browser
+    # (such as "Added <series>"): those always show.
     enabled: true
   webhook:
     url: ""

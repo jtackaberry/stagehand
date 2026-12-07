@@ -29,6 +29,8 @@ type Web struct {
 	// trailing slash, or "" at the root.
 	base     string
 	progress *progressFeed
+	// adds follows the series the UI is adding.
+	adds *addTracker
 	// done is closed when the server shuts down, which ends the live update streams.
 	done     chan struct{}
 	shutdown sync.Once
@@ -36,7 +38,7 @@ type Web struct {
 
 // New returns the UI for m, served under base (such as "/stagehand", or "" for the root).
 func New(m *manager.Manager, base string) *Web {
-	return &Web{manager: m, base: base, progress: newProgressFeed(m), done: make(chan struct{})}
+	return &Web{manager: m, base: base, progress: newProgressFeed(m), adds: newAddTracker(), done: make(chan struct{})}
 }
 
 // Shutdown ends the live update streams. A graceful HTTP shutdown waits for every response
@@ -62,8 +64,12 @@ func (w *Web) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /episodes/{id}/versions/search", w.handleSearchVersions)
 	mux.HandleFunc("GET /versions/closed", w.handleVersionsClosed)
 	mux.HandleFunc("POST /candidates/{id}/use", w.handleUseVersion)
-	mux.HandleFunc("GET /library", w.page(page{Title: "Library", Section: sectionLibrary}))
-	mux.HandleFunc("GET /library/add", w.page(page{Title: "Add series", Section: sectionLibrary}))
+	mux.HandleFunc("GET /library", w.handleLibrary)
+	mux.HandleFunc("GET /library/add", w.handleAddPage)
+	mux.HandleFunc("POST /library/add/search", w.handleAddSearch)
+	mux.HandleFunc("GET /library/add/preview", w.handleAddPreview)
+	mux.HandleFunc("GET /library/add/banner", w.handleAddBanner)
+	mux.HandleFunc("POST /library/add", w.handleAdd)
 	mux.HandleFunc("GET /series/{id}", w.handleSeries)
 	mux.HandleFunc("GET /upcoming", w.page(page{Title: "Upcoming", Section: sectionUpcoming}))
 	mux.HandleFunc("GET /settings", w.handleSettings)

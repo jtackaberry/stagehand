@@ -110,6 +110,10 @@ func TestTheTVDBAgainstCapturedResponses(t *testing.T) {
 		if first.Year == "" {
 			t.Error("year is empty, so neither the year field nor the start date reached it")
 		}
+		// What lets a result be matched with another provider's, without fetching either.
+		if first.Refs[tv.RefKindIMDB] != "tt0944947" || first.Refs[tv.RefKindTVmaze] != "82" {
+			t.Errorf("refs = %v, want the IMDb id and TVmaze's id from remote_ids", first.Refs)
+		}
 	})
 
 	t.Run("series", func(t *testing.T) {
@@ -274,6 +278,9 @@ func TestTVmazeAgainstCapturedResponses(t *testing.T) {
 		// Summaries arrive as HTML, and every consumer of this field wants text.
 		if strings.Contains(results[0].Overview, "<") {
 			t.Errorf("overview still contains markup: %q", results[0].Overview)
+		}
+		if results[0].Refs[tv.RefKindTheTVDB] != "121361" || results[0].Refs[tv.RefKindIMDB] != "tt0944947" {
+			t.Errorf("refs = %v, want TheTVDB's id and the IMDb id from externals", results[0].Refs)
 		}
 	})
 

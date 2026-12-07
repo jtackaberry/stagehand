@@ -1,0 +1,164 @@
+package web
+
+import (
+	"go.urandom.ca/stagehand/internal/web/components/button"
+	"go.urandom.ca/stagehand/internal/web/components/icon"
+)
+
+// libraryCols is the table's columns from sm up: the name takes what's left, and the rest are
+// fixed, so the header and every row line up without sharing a grid. On phones a row is a
+// card, and the columns are gone.
+const libraryCols = "sm:grid sm:grid-cols-[minmax(0,1fr)_6rem_4.5rem_4rem_5rem] sm:items-center sm:gap-x-3"
+
+// libraryRowClass is a row's card. Its name is a link stretched over the whole row, so the
+// row is one target, and it rings when that link is focused.
+const libraryRowClass = "relative isolate flex flex-wrap items-center gap-x-3 gap-y-1 overflow-hidden rounded-lg border border-border bg-card px-3 py-2.5 transition-colors hover:bg-accent/40 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring"
+
+// libraryColumn is a column of the table, as the header and the sort name it.
+type libraryColumn struct {
+	Key   string
+	Label string
+	// Right aligns the column's numbers.
+	Right bool
+}
+
+var libraryColumns = []libraryColumn{
+	{"name", "Name", false},
+	{"status", "Status", false},
+	{"quality", "Quality", false},
+	{"have", "Have", true},
+	{"need", "Wanted", true},
+}
+
+// addSeriesLink is the link that starts adding a series, in the page's header and in its
+// empty state.
+templ addSeriesLink() {
+	<a href={ href(ctx, "/library/add") } class={ button.Variants(button.Props{Variant: button.VariantSecondary}) }>
+		@icon.Plus(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
+		Add series
+	</a>
+}
+
+// libraryPage is the Library page. The filter and the column headings are the page's own and
+// nothing swaps them: the Alpine component around them holds the sort and the filter, and
+// paints both onto the rows, which every push replaces. The rows are in the region, rendered
+// in name order, and each carries what the component sorts by as data attributes.
+templ libraryPage(p page, content map[string]templ.Component) {
+	@layout(p) {
+		<div class="flex flex-wrap items-center justify-between gap-3">
+			<h1 class="text-2xl font-semibold tracking-tight">{ p.Title }</h1>
+			@addSeriesLink()
+		</div>
+		<section class="mt-6" x-data="librarySort" x-on:htmx:after:swap.document="apply()">
+			<div x-cloak x-show="total > 0" class="flex flex-wrap items-center gap-2">
+				<label class="min-w-48 flex-1 sm:max-w-xs sm:flex-none">
+					<span class="sr-only">Filter series by name</span>
+					<input
+						type="search"
+						name="filter"
+						x-model="filter"
+						placeholder="Filter by name"
+						autocomplete="off"
+						class="w-full rounded-md border border-input bg-card px-3 py-1.5 text-sm text-foreground placeholder:text-muted-foreground"
+					/>
+				</label>
+				// Phones have no column headings to click, so this does the same.
+				<label class="flex items-center gap-2 text-sm sm:hidden">
+					<span class="sr-only">Sort by</span>
+					<select name="sort" x-model="sort" class="rounded-md border border-input bg-card px-2 py-1.5 text-sm text-foreground">
+						for _, c := range sortChoices {
+							<option value={ c.Key }>{ c.Label }</option>
+						}
+					</select>
+				</label>
+			</div>
+			<div role="table" aria-label="Series" x-cloak x-show="shown > 0" class="mt-3">
+				<div role="rowgroup" class="hidden sm:block">
+					// The heading row has the rows' padding and border, so their columns meet.
+					<div role="row" class={ "border border-transparent px-3 pb-1.5 text-xs text-muted-foreground", libraryCols }>
+						for _, c := range libraryColumns {
+							<div role="columnheader" aria-sort="none" :aria-sort={ "ariaSort('" + c.Key + "')" } class={ templ.KV("sm:flex sm:justify-end", c.Right) }>
+								<button
+									type="button"
+									x-on:click={ "toggle('" + c.Key + "')" }
+									class={ "inline-flex items-center gap-1 rounded-sm px-0.5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" }
+								>
+									{ c.Label }
+									<span x-show={ "column === '" + c.Key + "' && direction === 'asc'" } x-cloak>
+										@icon.ArrowUp(icon.Props{Size: 12, Attributes: templ.Attributes{"aria-hidden": "true"}})
+									</span>
+									<span x-show={ "column === '" + c.Key + "' && direction === 'desc'" } x-cloak>
+										@icon.ArrowDown(icon.Props{Size: 12, Attributes: templ.Attributes{"aria-hidden": "true"}})
+									</span>
+								</button>
+							</div>
+						}
+					</div>
+				</div>
+				<div id="library-list" role="rowgroup" class="flex flex-col gap-2">
+					@content["library-list"]
+				</div>
+			</div>
+			<p x-cloak x-show="total > 0 && shown === 0" class="mt-4 text-sm text-muted-foreground">
+				No series match <span class="text-foreground" x-text="filter.trim()"></span>.
+			</p>
+			<div id="library-empty">
+				@content["library-empty"]
+			</div>
+		</section>
+	}
+}
+
+// libraryRowsList is the rows, in name order.
+templ libraryRowsList(rows []libraryRow) {
+	for i, r := range rows {
+		@libraryRowItem(r, i)
+	}
+}
+
+// libraryRowItem is one series. The data attributes are what the page sorts and filters by,
+// and index is the server's order, which settles ties the same way every time.
+templ libraryRowItem(r libraryRow, index int) {
+	<div
+		id={ r.DOMID() }
+		role="row"
+		data-index={ itoa(index) }
+		data-name={ lower(r.Name) }
+		data-status={ lower(r.Status) }
+		data-quality={ itoa(r.QualityRank) }
+		data-have={ itoa(r.Have) }
+		data-need={ itoa(r.Wanted) }
+		class={ libraryRowClass, libraryCols }
+	>
+		@rowBanner(r.ID, r.Banner)
+		<div role="cell" class="min-w-0 basis-full sm:basis-auto">
+			<a
+				href={ seriesHref(ctx, r.ID) }
+				class="block truncate font-medium outline-none after:absolute after:inset-0 after:content-['']"
+			>{ r.Name }</a>
+		</div>
+		<div role="cell">
+			<span class={ "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", familyTone(r.StatusFamily) }>{ r.Status }</span>
+		</div>
+		<div role="cell" class="text-sm text-foreground/80">{ r.Quality }</div>
+		// The counts name themselves on phones, where there's no heading above them.
+		<div role="cell" class="text-sm text-foreground/90 tabular-nums sm:text-right">
+			{ itoa(r.Have) }<span class="text-foreground/80 sm:hidden">{ " have" }</span>
+		</div>
+		<div role="cell" class="text-sm text-foreground/90 tabular-nums sm:text-right">
+			{ itoa(r.Wanted) }<span class="text-foreground/80 sm:hidden">{ " wanted" }</span>
+		</div>
+	</div>
+}
+
+// libraryEmpty is what the page says when there are no series, and nothing when there are.
+templ libraryEmpty(empty bool) {
+	if empty {
+		@emptyState() {
+			No series yet.
+		}
+		<div class="mt-3">
+			@addSeriesLink()
+		</div>
+	}
+}

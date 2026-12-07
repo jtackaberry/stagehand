@@ -213,7 +213,8 @@ notifiers:
 
   web:
     # Show a toast in every open web UI page when episodes arrive. It's on unless you turn it
-    # off here, whatever enabled above lists.
+    # off here, whatever enabled above lists. It doesn't govern the toasts that answer what
+    # someone just did in the browser (such as "Added <series>"): those always show.
     enabled: true
 
   webhook:

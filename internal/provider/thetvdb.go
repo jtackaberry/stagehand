@@ -76,6 +76,8 @@ type tvdbSearchResult struct {
 	FirstAirTime string   `json:"first_air_time"`
 	Year         string   `json:"year"`
 	ImageURL     string   `json:"image_url"`
+	// RemoteIDs are in the same form as an extended record's.
+	RemoteIDs []tvdbRemoteID `json:"remote_ids"`
 }
 
 // tvdbSeriesExtended is the extended series record.
@@ -370,6 +372,7 @@ func (t *TheTVDB) Search(ctx context.Context, query string) ([]SeriesSummary, er
 			Year:     yearOf(result.Year, result.FirstAirTime),
 			Overview: result.Overview,
 			Poster:   result.ImageURL,
+			Refs:     remoteRefs(result.RemoteIDs),
 		})
 	}
 	return summaries, nil
@@ -433,10 +436,8 @@ func (t *TheTVDB) Series(ctx context.Context, id, ordering string) (*Series, err
 			series.Genres = append(series.Genres, name)
 		}
 	}
-	for _, remote := range record.RemoteIDs {
-		if kind, ok := refKind(remote.SourceName); ok && remote.ID != "" {
-			series.Refs[kind] = remote.ID
-		}
+	for kind, id := range remoteRefs(record.RemoteIDs) {
+		series.Refs[kind] = id
 	}
 
 	if t.wantsTranslation(record) {
@@ -668,6 +669,17 @@ func normalizeAirtime(value string) string {
 }
 
 // refKind maps a remote id's source name onto a reference kind.
+// remoteRefs keeps the cross-references we know how to use out of a record's remote ids.
+func remoteRefs(remotes []tvdbRemoteID) map[tv.RefKind]string {
+	refs := map[tv.RefKind]string{}
+	for _, remote := range remotes {
+		if kind, ok := refKind(remote.SourceName); ok && remote.ID != "" {
+			refs[kind] = remote.ID
+		}
+	}
+	return refs
+}
+
 func refKind(sourceName string) (tv.RefKind, bool) {
 	// Reduced to letters and digits before matching, and matched by prefix, because the names
 	// carry punctuation and spacing that varies: "TV Maze", "TheMovieDB.com".

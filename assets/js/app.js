@@ -4,6 +4,8 @@ import { Utils } from './utils.js';
 import './actions.js';
 import './downloads.js';
 import './versions.js';
+import './library.js';
+import './add.js';
 
 /**
  * How long the stream may be down before the marker shows. hx-sse drops and reopens the
