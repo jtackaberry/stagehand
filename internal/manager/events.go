@@ -99,6 +99,7 @@ func (m *Manager) NoticeExternalChanges(ctx context.Context) bool {
 	}
 	w := &m.external
 	w.mu.Lock()
+	log.Trace("database data version", "data_version", v, "last", w.version)
 	changed := w.read && v != w.version
 	w.version, w.read = v, true
 	w.mu.Unlock()
