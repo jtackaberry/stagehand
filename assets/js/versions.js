@@ -20,8 +20,40 @@ const dialogID = 'versions-dialog';
 function onSwap(ev) {
   const ctx = /** @type {CustomEvent<{ctx: HtmxRequestContext}>} */ (ev).detail.ctx;
   const source = ctx.sourceElement;
-  if (!source.hasAttribute('data-versions-open')) return;
+  if (!source.hasAttribute('data-versions-open') && !source.hasAttribute('data-opens-versions')) return;
   window.templ.dialog.open(dialogID, source);
+}
+
+/**
+ * Opens an episode's versions dialog when its status is clicked: a pointer shortcut for the
+ * row's versions button, which stays the keyboard and screen-reader route. The element around
+ * a status that opens it carries the dialog's URL in data-opens-versions.
+ *
+ * It listens on the document, so it hears a click after the page's own handlers have: one
+ * they've handled (the click ending a long press, a tap that selects) is marked so, and one a
+ * drag suppressed never gets here. A click on a control within the status is the control's,
+ * and one that ends selecting text isn't a click on the status.
+ *
+ * Where the row has a versions button, clicking it is what this does, so focus comes back to
+ * it when the dialog closes. Otherwise (Not found yet on Downloads, with no versions) the
+ * request is made from the status itself.
+ *
+ * @param {MouseEvent} ev
+ */
+function onStatusClick(ev) {
+  const t = ev.target;
+  if (ev.defaultPrevented || ev.button !== 0 || !(t instanceof Element)) return;
+  const status = /** @type {HTMLElement|null} */ (t.closest('[data-opens-versions]'));
+  if (!status || t.closest('button, a, input, label, select')) return;
+  if (window.getSelection()?.toString()) return;
+  ev.preventDefault();
+  const url = status.dataset.opensVersions ?? '';
+  const opener = /** @type {HTMLElement|null} */ (status.closest('li')?.querySelector(`[data-versions-open][hx-get="${CSS.escape(url)}"]`) ?? null);
+  if (opener) {
+    opener.click();
+    return;
+  }
+  void htmx.ajax('GET', url, { source: status, swap: 'none' });
 }
 
 /**
@@ -39,4 +71,5 @@ function onOpenChange(ev) {
 }
 
 document.addEventListener('htmx:after:swap', onSwap);
+document.addEventListener('click', onStatusClick);
 document.addEventListener('dialog-open-change', onOpenChange);

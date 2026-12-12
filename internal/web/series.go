@@ -245,8 +245,8 @@ func (r seriesRow) Downloading() bool {
 // HasVersions says the episode has versions worth looking at from its row.
 func (r seriesRow) HasVersions() bool {
 	switch r.State.State {
-	case manager.StateNoUsable, manager.StateQueued, manager.StateDownloading, manager.StateFailed,
-		manager.StateDownloaded, manager.StateReplacing:
+	case manager.StateNoUsable, manager.StateQueued, manager.StateDownloading, manager.StateElsewhere,
+		manager.StateFailed, manager.StateDownloaded, manager.StateReplacing:
 		return true
 	}
 	return false

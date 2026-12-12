@@ -136,6 +136,11 @@ type versionRow struct {
 	Download bool
 }
 
+// Elsewhere says another Stagehand process is downloading the episode.
+func (v versionsView) Elsewhere() bool {
+	return v.Queue != nil && v.Queue.State == manager.QueueElsewhere
+}
+
 // Usable is how many versions are listed by default: those that can be had.
 func (v versionsView) Usable() int {
 	return len(v.Rows) - v.Possible - v.Hidden

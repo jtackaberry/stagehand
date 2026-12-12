@@ -65,6 +65,15 @@ templ versionsContent(v versionsView) {
 	// The dialog's name, for assistive technology. The visible heading is the episode's own.
 	<h2 class="sr-only" data-templ-dialog-title>{ "Versions of " + v.Series + " " + v.Code }</h2>
 	@versionsHeader(v)
+	if v.Elsewhere() {
+		// Choosing still works: the choice is made at once, and the other process stops its
+		// download when it next checks in, which is every 15 seconds. Only that process can
+		// let its download go, so the one it was downloading isn't marked rejected.
+		<p class="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-foreground/80">
+			Another Stagehand process is downloading this. Choosing another version stops it there within
+			about 15 seconds.
+		</p>
+	}
 	if len(v.Rows) == 0 {
 		@emptyVersions(v)
 	} else {

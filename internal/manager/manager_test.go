@@ -1331,3 +1331,25 @@ func TestSwitchOrderingValidates(t *testing.T) {
 		t.Errorf("ordering as a plain setting = %v, want ErrInvalid", err)
 	}
 }
+
+// Try another works while another process is downloading the episode: the choice is made at
+// once, and the download it displaces is left for its own process to stop (at its next
+// heartbeat, when it sees another candidate chosen), since only that process may release it.
+func TestSkipWhileDownloadingElsewhere(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	hd := fixture(t, "hd-eng-fre.mkv")
+	e.offer("a", hd, e.eps[0])
+	e.offerMore("b", 1, hd, e.eps[0])
+	if _, err := e.st.ClaimCandidate(ctx, e.eps[0], store.ClaimOptions{Owner: "other-process", Dir: t.TempDir(),
+		MaxAttempts: 3}); err != nil {
+		t.Fatal(err)
+	}
+	chosen, err := e.m.SkipCandidate(ctx, e.eps[0])
+	if err != nil || chosen.DedupKey != "b" || !e.candidateByKey(e.eps[0], "b").Pinned {
+		t.Fatalf("SkipCandidate = %+v, %v, want b chosen", chosen, err)
+	}
+	if a := e.candidateByKey(e.eps[0], "a"); a.Disposition != tv.DispositionActive {
+		t.Errorf("the other process's download is %s, want it left active for that process to stop", a.Disposition)
+	}
+}

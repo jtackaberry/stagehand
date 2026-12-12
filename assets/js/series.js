@@ -493,15 +493,15 @@ document.addEventListener('alpine:init', () => {
 
     /**
      * Opens or closes the details when the row itself is clicked. Its controls do their own
-     * thing, a click already handled (a tap in selection mode) is left alone, and so is a
-     * click that ends selecting text.
+     * thing, and so does a status that opens the versions dialog. A click already handled (a
+     * tap in selection mode) is left alone, and so is a click that ends selecting text.
      *
      * @param {MouseEvent} ev
      */
     toggle(ev) {
       const t = ev.target;
       if (ev.defaultPrevented || !(t instanceof Element)) return;
-      if (t.closest('button, a, input, label, select, .row-detail')) return;
+      if (t.closest('button, a, input, label, select, .row-detail, [data-opens-versions]')) return;
       if (window.getSelection()?.toString()) return;
       this.expanded = !this.expanded;
     },

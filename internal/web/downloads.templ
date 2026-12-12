@@ -274,7 +274,7 @@ templ queueRowItem(r queueRow, shared manager.SharedFacts) {
 					<div class="truncate text-xs text-muted-foreground" title={ r.State.Queue.Filename }>{ r.State.Queue.Filename }</div>
 				}
 			}
-			<div class={ rowEnd }>
+			<div class={ rowEnd, templ.KV(statusOpenerClass, opensVersions(r.State)) } { statusOpener(ctx, r.Facts.Episode.ID, r.State)... }>
 				@episodeStatus(r.Facts.Episode.ID, r.State, shared.Now)
 			</div>
 		</div>
@@ -499,15 +499,14 @@ templ unfoundSection(rows []unfoundRow, now time.Time) {
 							@episodeHeading(r.Facts.Series, r.Code, r.Facts.Episode.Name) {
 								<div class="text-xs text-muted-foreground">aired { airDate(r.Facts.Episode.Airdate) }</div>
 							}
-							<div class={ rowEnd }>
+							<div class={ rowEnd, templ.KV(statusOpenerClass, opensVersions(r.State)) } { statusOpener(ctx, r.Facts.Episode.ID, r.State)... }>
 								@episodeStatus(r.Facts.Episode.ID, r.State, now)
 							</div>
 						</div>
-						// Versions is for an episode that has some. With none, there's nothing to choose.
+						// Versions is there with no versions too: its dialog's Search again is this
+						// row's only action, and the status's click needs a keyboard route.
 						<div class="flex w-8 shrink-0 items-center justify-end self-center">
-							if r.State.Candidates.Total > 0 {
-								@versionsOpener(r.Facts.Episode.ID, "Versions of "+r.Facts.Series+" "+r.Code, "Versions", icon.Layers)
-							}
+							@versionsOpener(r.Facts.Episode.ID, "Versions of "+r.Facts.Series+" "+r.Code, "Versions", icon.Layers)
 						</div>
 					</li>
 				}

@@ -639,10 +639,12 @@ templ seriesRowItem(sv seriesView, r seriesRow) {
 				// shows its progress bar alone, which says it's downloading plainly enough, so
 				// its badge is left to screen readers.
 				<div
-					class={ "status-compact min-w-0 sm:[&_.status-detail]:sr-only", templ.KV("[&_.status-badge]:sr-only", r.State.State == manager.StateDownloading) }
+					class={ "status-compact min-w-0 sm:[&_.status-detail]:sr-only", templ.KV("[&_.status-badge]:sr-only", r.State.State == manager.StateDownloading),
+						templ.KV(statusOpenerClass, opensVersions(r.State)) }
 					if tip := statusTip(r.State, sv.Now); tip != "" {
 						title={ tip }
 					}
+					{ statusOpener(ctx, e.ID, r.State)... }
 				>
 					@episodeStatus(e.ID, r.State, sv.Now)
 				</div>

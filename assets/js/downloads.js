@@ -247,6 +247,8 @@ document.addEventListener('alpine:init', () => {
       if (!row || t.closest('button, a, input, .drag-handle')) return;
       const id = row.dataset.id ?? '';
       this.set([id], !this.selected.includes(id));
+      // Handled, so a tap on the row's status selects it without opening its versions too.
+      ev.preventDefault();
     },
 
     /**
