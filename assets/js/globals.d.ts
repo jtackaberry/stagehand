@@ -28,6 +28,22 @@ declare global {
       morphIgnore: string[];
     };
     ajax(verb: string, path: string, options?: HtmxAjaxOptions): Promise<void>;
+    /** Adds hooks to htmx's internals, named for the events they run on (with _ for :). */
+    registerExtension(name: string, extension: HtmxExtension): void;
+  }
+
+  /** One part of a swap: what it goes into, and how. */
+  interface HtmxSwapTask {
+    swapSpec: { style: string };
+    target: Element | string | null;
+  }
+
+  /** The extension hooks our scripts use. */
+  interface HtmxExtension {
+    /** Before a swap's tasks run, each a target and how it's swapped. */
+    htmx_before_swap?: (elt: Element, detail: { tasks: HtmxSwapTask[] }) => void;
+    /** After a swap is done, every morph in it included. */
+    htmx_after_swap?: (elt: Element, detail: object) => void;
   }
 
   /** The detail of htmx 4's htmx:confirm event. */
@@ -75,6 +91,11 @@ declare global {
   interface Templ {
     dialog: {
       open(target: string | Element, trigger?: Element | null): void;
+      close(target: string | Element): void;
+      isOpen(target: string | Element): boolean;
+    };
+    drawer: {
+      open(target: string | Element): void;
       close(target: string | Element): void;
       isOpen(target: string | Element): boolean;
     };

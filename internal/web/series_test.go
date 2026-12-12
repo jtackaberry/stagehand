@@ -119,7 +119,7 @@ func TestSettingsSummary(t *testing.T) {
 		want     string
 	}{
 		{"own audio", tv.Subscription{Quality: tv.QualityHD, Audio: []string{"en", "Original"}}, []string{"jpn"}, "HD · English, original"},
-		{"default audio, paused", tv.Subscription{Quality: tv.QualityUHD, Paused: true}, []string{"original"}, "UHD · original · Paused"},
+		{"default audio, paused", tv.Subscription{Quality: tv.QualityUHD, Paused: true}, []string{"original"}, "UHD · original"},
 		{"no preference", tv.Subscription{Quality: tv.QualityHD}, nil, "HD · any audio"},
 	} {
 		s := newSettingsView(seriesView{

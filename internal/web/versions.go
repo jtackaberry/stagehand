@@ -30,6 +30,9 @@ import (
 // versionsDialogID is the dialog's popup element.
 const versionsDialogID = "versions-dialog"
 
+// versionsDrawerID is the popup of the drawer the dialog's body goes in on phones.
+const versionsDrawerID = "versions-drawer"
+
 // versionsParam is the live stream's query parameter naming the episode whose dialog is open.
 // While it's there, the stream renders the dialog's regions on top of the page's own.
 const versionsParam = "versions"

@@ -1,6 +1,7 @@
 // What every action on every page shares: confirmations through the one confirm dialog, and
 // failures shown as error toasts. Both listen on the document, so they cover buttons that
-// arrive in later pushes without anything being wired up per button.
+// arrive in later pushes without anything being wired up per button. And the fields actions
+// are made from, which show what the server last pushed unless they're in use.
 import { Utils } from './utils.js';
 
 /** The confirm dialog's popup, rendered once in the layout. */
@@ -194,6 +195,74 @@ function showWaitingToast() {
   }
   if (title) window.templ.toast.add({ type: 'success', title, timeout: 6000 });
 }
+
+/**
+ * The fields in what the swap under way morphs, to be set to their markup once it's done.
+ *
+ * @type {Set<HTMLSelectElement|HTMLInputElement>}
+ */
+const morphedFields = new Set();
+
+/**
+ * Whether a field's shown value may be the server's to set from its markup. A select is, but
+ * only once the server marks one of its options selected, which leaves out selects whose value
+ * is the page's own (the library's sort, bound with x-model). A checkbox is when it's a
+ * setting, since most checkboxes are the page's selection, which the server never renders
+ * checked.
+ *
+ * @param {Node} node
+ * @returns {node is HTMLSelectElement|HTMLInputElement}
+ */
+function serverField(node) {
+  if (node instanceof HTMLSelectElement) return true;
+  return node instanceof HTMLInputElement && (node.type === 'checkbox' || node.type === 'radio')
+    && node.hasAttribute('data-setting');
+}
+
+/**
+ * Shows each field the swap morphed as its markup now says. A morph moves the selected and
+ * checked attributes, but once the user has changed a field the browser stops following them,
+ * so a change from another tab would otherwise reach the markup and not the screen. A field
+ * that's busy is left as it is: one being edited (focused or marked), one whose request is
+ * running (disabled), and one waiting on the confirm dialog, whose choice is still the user's.
+ * Setting the value fires no change event, so nothing is saved.
+ */
+function syncMorphedFields() {
+  const waiting = pending?.ctx.sourceElement ?? null;
+  for (const el of morphedFields) {
+    if (!el.isConnected || el === document.activeElement || el.disabled || el.hasAttribute('data-editing')) continue;
+    if (waiting && (el === waiting || waiting.contains(el))) continue;
+    if (el instanceof HTMLSelectElement) {
+      const chosen = Array.from(el.options).find((o) => o.defaultSelected);
+      if (chosen && !chosen.selected) chosen.selected = true;
+    } else if (el.checked !== el.defaultChecked) {
+      el.checked = el.defaultChecked;
+    }
+  }
+  morphedFields.clear();
+}
+
+// The fields are collected from each region a swap morphs, before it does. The morph's own
+// per-node hook wouldn't do: it only sees what it descends into, and it doesn't descend into a
+// part of the page whose markup hasn't changed. A field's attribute can be out of date even
+// then, since a field being edited is left out of morphs, its own save's included. Changing it
+// back from elsewhere then brings markup equal to the stale attribute, which the morph passes
+// over.
+htmx.registerExtension('stagehand-fields', {
+  htmx_before_swap: (_, detail) => {
+    for (const task of detail.tasks) {
+      const style = task.swapSpec.style;
+      if (style !== 'innerMorph' && style !== 'outerMorph') continue;
+      const target = typeof task.target === 'string' ? document.querySelector(task.target) : task.target;
+      if (!target) continue;
+      for (const el of target.querySelectorAll('select, input[data-setting]')) {
+        if (serverField(el)) morphedFields.add(el);
+      }
+      if (serverField(target)) morphedFields.add(target);
+    }
+  },
+  htmx_after_swap: syncMorphedFields,
+});
 
 document.addEventListener('htmx:confirm', onConfirm);
 document.addEventListener('htmx:after:request', onAfterRequest);

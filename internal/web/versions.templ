@@ -7,24 +7,47 @@ import (
 	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/web/components/button"
 	"go.urandom.ca/stagehand/internal/web/components/dialog"
+	"go.urandom.ca/stagehand/internal/web/components/drawer"
 	"go.urandom.ca/stagehand/internal/web/components/icon"
 )
 
-// versionsDialog is the one versions dialog every page has, empty until a button asks for an
-// episode's. A centred dialog on desktop and a sheet along the bottom edge on phones, up to
-// 85% of the screen's height. Its body is the region the page's live stream fills, and
-// scrolls inside itself so the header and the footer's buttons stay in view.
+// versionsDialog is the versions dialog every page has, empty until a button asks for an
+// episode's. It has two shells: a centred dialog on wider screens, and a drawer along the
+// bottom edge on phones, up to 85% of the screen's height, which a swipe down puts away. There
+// is one body, the region the page's live stream fills, and opening moves it into the shell
+// that suits the screen (see versions.js). Both are closed when it moves, and pushes find it
+// by id wherever it is. The body's list scrolls inside itself, so the header and the footer's
+// buttons stay in view.
 //
-// It's declared before the confirm dialog, so one opened from inside it (confirming a
-// choice) is opened later and stacks above it.
+// Both are declared before the confirm dialog, so one opened from inside them (confirming a
+// choice) is opened later and stacks above.
 templ versionsDialog() {
 	@dialog.Dialog(dialog.Props{ID: versionsDialogID}) {
 		@dialog.Content(dialog.ContentProps{
-			Class: "flex max-h-[85svh] flex-col gap-0 sm:max-w-4xl max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none",
+			Class: "flex max-h-[85svh] flex-col gap-0 sm:max-w-4xl",
 			// Closing the dialog asks this for the page's own stream back.
 			Attributes: templ.Attributes{"data-closed-url": string(href(ctx, "/versions/closed"))},
 		}) {
-			<div id="versions-body" class="flex min-h-0 flex-1 flex-col gap-3"></div>
+			<div data-versions-shell class="flex min-h-0 flex-1 flex-col">
+				<div id="versions-body" class="flex min-h-0 flex-1 flex-col gap-3"></div>
+			</div>
+		}
+	}
+	@drawer.Drawer(drawer.Props{ID: versionsDrawerID, ShowSwipeHandle: true}) {
+		@drawer.Content(drawer.ContentProps{
+			Class:      "data-[swipe-axis=y]:[--drawer-content-max-height:85svh]",
+			Attributes: templ.Attributes{"data-closed-url": string(href(ctx, "/versions/closed"))},
+		}) {
+			// Placed as the dialog's own close button is, so the header clears it the same way.
+			@button.Button(button.Props{
+				Variant:    button.VariantGhost,
+				Size:       button.SizeIconSm,
+				Class:      "absolute top-3 right-3 z-10 text-foreground/80 hover:text-foreground",
+				Attributes: mergeAttrs(drawer.CloseFor(versionsDrawerID), templ.Attributes{"aria-label": "Close"}),
+			}) {
+				@icon.X(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
+			}
+			<div data-versions-shell class="flex min-h-0 flex-1 flex-col px-4 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom))]"></div>
 		}
 	}
 }
@@ -53,7 +76,7 @@ templ versionsOpener(episodeID int64, label, tip string, ic func(...icon.Props) 
 
 // versionsGone stands in for the dialog's content when its episode no longer exists.
 templ versionsGone() {
-	<h2 class="text-base font-medium" data-templ-dialog-title>Versions</h2>
+	<h2 id="versions-title" class="text-base font-medium" data-templ-dialog-title data-slot="drawer-title">Versions</h2>
 	<p class="text-sm text-muted-foreground">That episode isn't there any more.</p>
 }
 
@@ -62,8 +85,10 @@ templ versionsGone() {
 // rows are open, whether the rest are shown) because the rows carry stable ids and their
 // x-data is constant.
 templ versionsContent(v versionsView) {
-	// The dialog's name, for assistive technology. The visible heading is the episode's own.
-	<h2 class="sr-only" data-templ-dialog-title>{ "Versions of " + v.Series + " " + v.Code }</h2>
+	// The dialog's name, for assistive technology. The visible heading is the episode's own. The
+	// shells name themselves by it when they open, by id, so it has a fixed one that a push
+	// replacing it keeps. The two attributes are how each shell finds it.
+	<h2 id="versions-title" class="sr-only" data-templ-dialog-title data-slot="drawer-title">{ "Versions of " + v.Series + " " + v.Code }</h2>
 	@versionsHeader(v)
 	if v.Elsewhere() {
 		// Choosing still works: the choice is made at once, and the other process stops its
@@ -81,7 +106,7 @@ templ versionsContent(v versionsView) {
 	}
 	<div
 		id="versions-footer"
-		class="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3 max-sm:pb-[env(safe-area-inset-bottom)]"
+		class="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3"
 	>
 		@versionsFooter(v)
 	</div>

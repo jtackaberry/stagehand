@@ -624,9 +624,10 @@ func (s settingsView) audioResolved() string {
 	return out + "."
 }
 
-// summary is the common settings in a line, as the header shows them: quality, the audio
-// preference as it's set (or inherited), and whether it's paused. The audio keeps "original"
-// as a word, since what it stands for is in the drawer.
+// summary is the common settings in a line, as the header shows them: quality and the audio
+// preference as it's set (or inherited). The audio keeps "original" as a word, since what it
+// stands for is in the drawer. Pausing isn't in it, since the status badge beside it already
+// says Paused.
 func (s settingsView) summary() string {
 	parts := []string{string(s.Series.Quality)}
 	audio := s.Series.Audio
@@ -645,9 +646,6 @@ func (s settingsView) summary() string {
 		parts = append(parts, "any audio")
 	} else {
 		parts = append(parts, strings.Join(names, ", "))
-	}
-	if s.Series.Paused {
-		parts = append(parts, "Paused")
 	}
 	return strings.Join(parts, " · ")
 }
