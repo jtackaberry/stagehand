@@ -35,9 +35,15 @@ templ timeAgo(now, t time.Time) {
 }
 
 // episodeStatus is an episode's state: a badge, and the details that state shows beneath it.
-// episodeID names the progress cell, which live progress updates aim at.
+// episodeID names the progress cell, which live progress updates aim at. From sm up it's
+// aligned to the end of the row.
+//
+// Inside a .status-compact column (a list with a narrow, fixed-width status column) it's
+// centred in the column instead, and the column can hide what's marked .status-detail, which
+// is everything but the badge (.status-badge) and the progress bar, showing it as a tooltip
+// (statusTip).
 templ episodeStatus(episodeID int64, st manager.EpisodeState, now time.Time) {
-	<div class="flex min-w-0 flex-col items-start gap-1 text-xs sm:items-end">
+	<div class="flex min-w-0 flex-col items-start gap-1 text-xs sm:items-end sm:in-[.status-compact]:items-center">
 		@stateBadge(st)
 		switch st.State {
 			case manager.StateDownloading:
@@ -47,27 +53,27 @@ templ episodeStatus(episodeID int64, st manager.EpisodeState, now time.Time) {
 			case manager.StateQueued:
 				@queuedDetail(st)
 			case manager.StateElsewhere:
-				<span class="text-foreground/80">in another Stagehand process</span>
+				<span class="status-detail text-foreground/80">in another Stagehand process</span>
 			case manager.StateFailed:
 				if st.Queue != nil && st.Queue.Reason != "" {
-					<span class="line-clamp-2 text-state-failed sm:text-right" title={ st.Queue.Reason }>{ st.Queue.Reason }</span>
+					<span class="status-detail line-clamp-2 text-state-failed sm:text-right" title={ st.Queue.Reason }>{ st.Queue.Reason }</span>
 				}
 				@checkTimes(st, now)
 			case manager.StateNoUsable:
-				<span class="text-foreground/80 sm:text-right">{ versionsPhrase(st) }</span>
+				<span class="status-detail text-foreground/80 sm:text-right">{ versionsPhrase(st) }</span>
 				@checkTimes(st, now)
 			case manager.StateNotSearched, manager.StateNotFound:
 				@checkTimes(st, now)
 		}
 		if st.Paused && st.State != manager.StateQueued {
-			<span class="text-foreground/80">series paused</span>
+			<span class="status-detail text-foreground/80">series paused</span>
 		}
 	</div>
 }
 
 // stateBadge is an episode's state as a coloured label, with a spinner while it's searched for.
 templ stateBadge(st manager.EpisodeState) {
-	<span class={ "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium", stateTone(st) }>
+	<span class={ "status-badge inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium", stateTone(st) }>
 		if st.State == manager.StateSearching {
 			@icon.LoaderCircle(icon.Props{Size: 12, Class: "animate-spin", Attributes: templ.Attributes{"aria-hidden": "true"}})
 		}
@@ -79,7 +85,7 @@ templ stateBadge(st manager.EpisodeState) {
 // goes unsaid: a list in queue order shows that already.
 templ queuedDetail(st manager.EpisodeState) {
 	if st.QueuePosition == 0 && st.Paused {
-		<span class="text-foreground/80">series paused</span>
+		<span class="status-detail text-foreground/80">series paused</span>
 	}
 }
 
@@ -90,9 +96,9 @@ templ replacingDetail(episodeID int64, st manager.EpisodeState) {
 			case manager.QueueDownloading, manager.QueuePausing:
 				@progressCellBox(episodeID, q)
 			case manager.QueueElsewhere:
-				<span class="text-foreground/80">downloading in another Stagehand process</span>
+				<span class="status-detail text-foreground/80">downloading in another Stagehand process</span>
 			case manager.QueueHeld:
-				<span class="line-clamp-2 text-state-failed sm:text-right" title={ q.Reason }>failed: { q.Reason }</span>
+				<span class="status-detail line-clamp-2 text-state-failed sm:text-right" title={ q.Reason }>failed: { q.Reason }</span>
 		}
 	}
 }
@@ -101,7 +107,7 @@ templ replacingDetail(episodeID int64, st manager.EpisodeState) {
 // out when unknown.
 templ checkTimes(st manager.EpisodeState, now time.Time) {
 	if !st.LastSearched.IsZero() || !st.NextCheck.IsZero() {
-		<span class="text-foreground/80 sm:text-right">
+		<span class="status-detail text-foreground/80 sm:text-right">
 			if !st.LastSearched.IsZero() {
 				{ "searched " }
 				@timeAgo(now, st.LastSearched)
@@ -119,7 +125,7 @@ templ checkTimes(st manager.EpisodeState, now time.Time) {
 
 // progressCellBox is the element live progress updates aim at, holding the cell.
 templ progressCellBox(episodeID int64, q *manager.QueueEntry) {
-	<div id={ progressCellID(episodeID) } class="w-full sm:w-64">
+	<div id={ progressCellID(episodeID) } class="w-full sm:w-64 sm:in-[.status-compact]:w-full">
 		@progressCell(q)
 	</div>
 }
@@ -154,8 +160,10 @@ templ progressCell(q *manager.QueueEntry) {
 				}
 			</div>
 			// Size done over total, the rate, and the time left, spread across the bar's width.
-			<div class="flex justify-between gap-2 text-foreground/80 tabular-nums">
-				<span>
+			// A compact status column hides the size, the widest of them, and shows it as the
+			// line's tooltip.
+			<div class="flex justify-between gap-2 text-foreground/80 tabular-nums" title={ progressSize(q.Progress) }>
+				<span class="status-detail">
 					if q.Progress.Total > 0 {
 						{ formatSize(q.Progress.Position) } / { formatSize(q.Progress.Total) }
 					} else {
@@ -173,6 +181,14 @@ templ progressCell(q *manager.QueueEntry) {
 			</div>
 		</div>
 	}
+}
+
+// progressSize is how much of a download is done, in words: "552.8 MB of 7.2 GB".
+func progressSize(p *manager.DownloadProgress) string {
+	if p.Total > 0 {
+		return formatSize(p.Position) + " of " + formatSize(p.Total)
+	}
+	return formatSize(p.Position)
 }
 
 func percentOf(p *manager.DownloadProgress) int {

@@ -21,7 +21,9 @@ type Topic string
 const (
 	// TopicQueue means the download queue's shape or states changed.
 	TopicQueue Topic = "queue"
-	// TopicSeries means one series' details or episodes changed. SeriesID says which.
+	// TopicSeries means one series' details or episodes changed. SeriesID says which, and is
+	// zero when it isn't known which (another process changed the database), which could
+	// mean any of them.
 	TopicSeries Topic = "series"
 	// TopicLibrary means the list of series is stale: one was added or removed, or changed.
 	TopicLibrary Topic = "library"

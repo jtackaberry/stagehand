@@ -117,8 +117,8 @@ type queueRow struct {
 	Facts manager.EpisodeFacts
 	State manager.EpisodeState
 	Code  string
-	// Banner says the series has a banner to show behind the row.
-	Banner bool
+	// Banner is the series' banner, to show behind the row.
+	Banner seriesBanner
 }
 
 // Failed says the row's download failed, so it's held until a retry or the next check. A
@@ -142,15 +142,9 @@ func renderQueue(ctx context.Context, v *view) (templ.Component, error) {
 	states := facts.States()
 	rows := make([]queueRow, len(states))
 	for i, f := range facts.Episodes {
-		rows[i] = queueRow{Facts: f, State: states[i], Code: displayCode(f), Banner: hasBanner(banners, f.Episode.SeriesID)}
+		rows[i] = queueRow{Facts: f, State: states[i], Code: displayCode(f), Banner: bannerFor(banners, f.Episode.SeriesID)}
 	}
 	return queueSection(rows, facts.SharedFacts, v.m.QueueHalt()), nil
-}
-
-// hasBanner says whether to show a series' banner. Without knowing (banners is nil), it's
-// shown, since the worst a missing one costs is a 404.
-func hasBanner(banners map[int64]bool, seriesID int64) bool {
-	return banners == nil || banners[seriesID]
 }
 
 // renderQueueProgress renders a progress cell for each download running in this process,
@@ -182,7 +176,7 @@ type unfoundRow struct {
 	Facts  manager.EpisodeFacts
 	State  manager.EpisodeState
 	Code   string
-	Banner bool
+	Banner seriesBanner
 }
 
 // unfoundShown is how many rows "Not found yet" shows before the rest wait behind a toggle.
@@ -197,7 +191,7 @@ func renderUnfound(ctx context.Context, v *view) (templ.Component, error) {
 	states := facts.States()
 	rows := make([]unfoundRow, len(states))
 	for i, f := range facts.Episodes {
-		rows[i] = unfoundRow{Facts: f, State: states[i], Code: displayCode(f), Banner: hasBanner(banners, f.Episode.SeriesID)}
+		rows[i] = unfoundRow{Facts: f, State: states[i], Code: displayCode(f), Banner: bannerFor(banners, f.Episode.SeriesID)}
 	}
 	return unfoundSection(rows, facts.Now), nil
 }
@@ -214,7 +208,7 @@ type completedRow struct {
 	Release    string
 	Size       int64
 	FinishedAt time.Time
-	Banner     bool
+	Banner     seriesBanner
 	// Filename is the episode's file now, relative to the series directory, empty if it was
 	// deleted.
 	Filename string
@@ -236,7 +230,7 @@ func renderCompleted(ctx context.Context, v *view) (templ.Component, error) {
 	rows := groupRetrievals(got)
 	banners := v.Banners(ctx)
 	for i := range rows {
-		rows[i].Banner = hasBanner(banners, rows[i].SeriesID)
+		rows[i].Banner = bannerFor(banners, rows[i].SeriesID)
 	}
 	return completedSection(rows, rg, now), nil
 }

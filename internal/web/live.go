@@ -48,6 +48,9 @@ type region struct {
 	id string
 	// topics are the events that make the region stale.
 	topics []events.Topic
+	// accepts, when set, narrows the events of those topics to the ones that concern the
+	// region, such as a series page's series events to its own series.
+	accepts func(events.Event) bool
 	// progress regions are re-rendered every progressInterval, and sent when they've changed.
 	progress bool
 	// render returns the region's content, which replaces the element's (morphed, so client
@@ -57,6 +60,19 @@ type region struct {
 	// such as a progress cell per download. Each is sent on its own, and only parts whose
 	// element is on the page apply.
 	parts func(ctx context.Context, v *view) ([]regionPart, error)
+	// unchanged, set for a region whose pushes are mostly the same as the last, makes a push
+	// prompted by an event leave out what the page already has: each part whose content is as
+	// last sent, or, with shape, the whole region while its shape is as it was last sent. It's
+	// only for regions nothing else swaps, since the page must still show what was last sent.
+	unchanged bool
+	// shape, with unchanged, says what a region's content is made of, such as which seasons a
+	// series page lists, as a string that changes when that does.
+	shape func(ctx context.Context, v *view) (string, error)
+}
+
+// concerns says whether an event makes the region stale.
+func (rg region) concerns(ev events.Event) bool {
+	return slices.Contains(rg.topics, ev.Topic) && (rg.accepts == nil || rg.accepts(ev))
 }
 
 // regionPart is one element of a region made of several.
@@ -85,11 +101,22 @@ var globalRegions = []region{
 // pageRegions are the regions each page shows besides the global ones, by the page's path.
 var pageRegions = map[string][]region{}
 
+// pagePatterns give the regions of pages whose paths carry a parameter, such as
+// /series/{id}: each says whether a path is its page, and if so what regions it has.
+var pagePatterns []func(path string) ([]region, bool)
+
 // regionsFor returns the regions of the page at path, whose stream was asked for with query.
 // An unknown page gets the global ones, which every page has. Any page gets the versions
 // dialog's too when its stream says the dialog is open.
 func regionsFor(path string, query url.Values) []region {
-	return slices.Concat(globalRegions, pageRegions[path], versionsRegions(query))
+	own, ok := pageRegions[path]
+	for _, match := range pagePatterns {
+		if ok {
+			break
+		}
+		own, ok = match(path)
+	}
+	return slices.Concat(globalRegions, own, versionsRegions(query))
 }
 
 // view is what regions render from. Each push reads what it needs once, however many regions
@@ -103,12 +130,17 @@ type view struct {
 	// loaded says queue has been read (or was handed over by the progress feed).
 	loaded   bool
 	queueErr error
-	// banners holds which series have a banner, once read.
-	banners map[int64]bool
+	// banners holds the hash of each series' banner, for those that have one, once read.
+	banners map[int64]string
 	// library is the subscribed series with their counts, once read.
 	library []manager.LibraryEntry
 	// adds are the adds the UI has started, which the add series page follows.
 	adds *addTracker
+	// series is what a series page shows of its series, once read (seriesRead), nil if the
+	// series is gone.
+	series     *manager.SeriesDetail
+	seriesErr  error
+	seriesRead bool
 }
 
 func newView(m *manager.Manager, query url.Values) *view {
@@ -124,10 +156,11 @@ func (v *view) Queue(ctx context.Context) ([]manager.QueueEntry, error) {
 	return v.queue, v.queueErr
 }
 
-// Banners returns which series have a banner, reading it on first use. Rows of a series
-// without one leave the image out, which would only fetch a 404. A failed read counts as
-// every series having one, since a missing banner costs no more than a 404.
-func (v *view) Banners(ctx context.Context) map[int64]bool {
+// Banners returns the hash of each series' banner, for the series that have one, reading them
+// on first use. Rows of a series without one leave the image out, which would only fetch a
+// 404. A failed read is nil, which bannerFor takes as every series having one, since a
+// missing banner costs no more than a 404.
+func (v *view) Banners(ctx context.Context) map[int64]string {
 	if v.banners == nil {
 		b, err := v.m.SeriesWithBanner(ctx)
 		if err != nil {
@@ -152,7 +185,7 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 	page := query.Get("page")
 	query.Del("page")
 	s := &stream{w: w, rw: rw, fl: fl, ctx: withBase(r.Context(), w.base), regions: regionsFor(page, query),
-		last: map[string]string{}}
+		last: map[string]string{}, shapes: map[string]string{}}
 	fresh := func() *view {
 		v := newView(w.manager, query)
 		v.adds = w.adds
@@ -214,7 +247,7 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			for _, rg := range s.regions {
-				if slices.Contains(rg.topics, ev.Topic) {
+				if rg.concerns(ev) {
 					stale[rg.id] = true
 				}
 			}
@@ -224,11 +257,12 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 		case <-coalesce:
 			coalesce = nil
 			var due []region
+			everything := false
 			if n := sub.Drops(); n != drops {
 				// Some events never arrived, so nothing can be trusted to be current.
 				log.Debug("live updates fell behind, re-rendering everything", "page", page, "drops", n-drops)
 				drops = n
-				due = s.regions
+				due, everything = s.regions, true
 			} else {
 				for _, rg := range s.regions {
 					if stale[rg.id] {
@@ -237,7 +271,7 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 				}
 			}
 			clear(stale)
-			if !s.push(due, fresh(), false) {
+			if !s.pushEvents(due, fresh(), everything) {
 				return
 			}
 		case q := <-ticks:
@@ -273,8 +307,33 @@ type stream struct {
 	ctx     context.Context
 	regions []region
 	// last is the content each region was last sent with, so progress ticks send only what
-	// changed.
-	last map[string]string
+	// changed, and shapes the shape of each region that has one, as last sent.
+	last   map[string]string
+	shapes map[string]string
+}
+
+// pushEvents pushes the regions events made stale. Regions that leave out what's unchanged
+// do, unless everything is to be sent again.
+func (s *stream) pushEvents(regions []region, v *view, everything bool) bool {
+	var whole, changed []region
+	for _, rg := range regions {
+		if !rg.unchanged || everything {
+			whole = append(whole, rg)
+			continue
+		}
+		if rg.shape != nil {
+			shape, err := rg.shape(s.ctx, v)
+			if err != nil {
+				log.Debug("not rendering a live region", "region", rg.id, "error", err)
+				continue
+			}
+			if shape == s.shapes[rg.id] {
+				continue
+			}
+		}
+		changed = append(changed, rg)
+	}
+	return s.push(whole, v, false) && s.push(changed, v, true)
 }
 
 // push renders the regions into one event and sends it. With onlyChanged, regions whose
@@ -299,6 +358,11 @@ func (s *stream) push(regions []region, v *view, onlyChanged bool) bool {
 				continue
 			}
 			s.last[p.id] = html.String()
+			if rg.shape != nil {
+				if shape, err := rg.shape(s.ctx, v); err == nil {
+					s.shapes[rg.id] = shape
+				}
+			}
 			inner := templ.WithChildren(s.ctx, templ.Raw(html.String()))
 			if err := partial("#"+p.id, "innerMorph").Render(inner, &buf); err != nil {
 				log.Error("rendering a live region failed", "region", p.id, "error", err)

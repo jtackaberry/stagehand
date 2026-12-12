@@ -12,6 +12,15 @@ const dialogID = 'confirm-dialog';
 const errorTitleHeader = 'X-Stagehand-Error-Title';
 
 /**
+ * The response header carrying a toast for the page an action sends the browser on to, such
+ * as removing a series, which lands on the library.
+ */
+const toastHeader = 'X-Stagehand-Toast';
+
+/** Where a toast waits in session storage while the browser goes to the next page. */
+const toastKey = 'stagehand-toast';
+
+/**
  * The request waiting on the confirm dialog, if any. Only one can be: the dialog is modal, so
  * nothing else can be clicked while it's open.
  *
@@ -28,8 +37,15 @@ function settle(go) {
   const p = pending;
   pending = null;
   if (!p) return;
-  if (go) p.issueRequest();
-  else p.dropRequest();
+  if (go) {
+    p.issueRequest();
+    return;
+  }
+  p.dropRequest();
+  // A form that asks on change (the series' provider) shows the choice that was refused
+  // until it's put back to what the server rendered.
+  const source = p.ctx.sourceElement;
+  if (source instanceof HTMLFormElement && source.hasAttribute('data-confirm-reset')) source.reset();
 }
 
 /**
@@ -101,7 +117,42 @@ function onRequestError(ev) {
   });
 }
 
+/**
+ * Keeps a response's toast for the next page, when the response sends the browser on to one.
+ * htmx follows HX-Redirect after this event, so the toast is stored before the page goes.
+ *
+ * @param {Event} ev
+ */
+function onAfterRequest(ev) {
+  const ctx = /** @type {CustomEvent<{ctx: HtmxRequestContext}>} */ (ev).detail.ctx;
+  const toast = ctx.response?.headers.get(toastHeader);
+  if (!toast) return;
+  try {
+    sessionStorage.setItem(toastKey, decodeURIComponent(toast.replace(/\+/g, ' ')));
+  } catch (err) {
+    console.warn('keeping a toast for the next page:', Utils.errorMessage(err));
+  }
+}
+
+/**
+ * Shows the toast the last page left for this one, if it left one.
+ */
+function showWaitingToast() {
+  let title = null;
+  try {
+    title = sessionStorage.getItem(toastKey);
+    sessionStorage.removeItem(toastKey);
+  } catch {
+    return;
+  }
+  if (title) window.templ.toast.add({ type: 'success', title, timeout: 6000 });
+}
+
 document.addEventListener('htmx:confirm', onConfirm);
+document.addEventListener('htmx:after:request', onAfterRequest);
+// The toaster is ready once the page has loaded, as the component scripts set it up then.
+if (document.readyState === 'complete') showWaitingToast();
+else window.addEventListener('load', showWaitingToast);
 document.addEventListener('htmx:response:error', onResponseError);
 document.addEventListener('htmx:error', onRequestError);
 

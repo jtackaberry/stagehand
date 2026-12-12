@@ -75,7 +75,9 @@ func (l *Library) fillMissingArtwork(ctx context.Context, em task.Emitter, all [
 	var missing []*tv.Series
 	for _, s := range all {
 		// A series that names no poster has none to fetch, so that alone isn't worth a visit.
-		if !skip[s.ID] && (!banners[s.ID] || (!posters[s.ID] && s.Poster != "")) {
+		_, banner := banners[s.ID]
+		_, poster := posters[s.ID]
+		if !skip[s.ID] && (!banner || (!poster && s.Poster != "")) {
 			missing = append(missing, s)
 		}
 	}

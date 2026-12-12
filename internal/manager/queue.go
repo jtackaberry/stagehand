@@ -554,9 +554,10 @@ func (m *Manager) History(ctx context.Context, since time.Time) ([]store.Retriev
 	return st.Retrievals(ctx, since)
 }
 
-// SeriesWithBanner returns the ids of the series that have a banner cached, so a page can
-// leave out the banners it would only get a 404 for.
-func (m *Manager) SeriesWithBanner(ctx context.Context) (map[int64]bool, error) {
+// SeriesWithBanner returns, for each series that has a banner cached, the banner's hash. A
+// page leaves out the banners it would only get a 404 for, and names the version of the rest
+// in their URLs, so a browser can keep each one until it changes.
+func (m *Manager) SeriesWithBanner(ctx context.Context) (map[int64]string, error) {
 	st, err := m.store()
 	if err != nil {
 		return nil, err

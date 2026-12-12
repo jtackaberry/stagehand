@@ -64,7 +64,7 @@ var (
 		Use:   "set <series> key=value...",
 		Short: "Change subscription settings",
 		Long: "Keys: provider, ordering, quality, path, flat, paused, identifier, search_string, " +
-			"audio, warn_conflicts. An empty value clears ordering, search_string and audio.\n\n" +
+			"audio, warn_conflicts. An empty value clears search_string and audio.\n\n" +
 			"audio is the audio languages you'll accept, most preferred first and comma-separated: " +
 			"codes such as en or ja, and original for whatever the series was made in. Empty " +
 			"means misc.audio.\n\n" +
@@ -75,6 +75,10 @@ var (
 			"and renumbers the episodes to that provider's codes. It clears the ordering, and can't " +
 			"be combined with other keys. Downloaded files keep their names, so with any downloads " +
 			"it needs --yes.\n\n" +
+			"ordering switches to another of the provider's episode orderings (see provider " +
+			"orderings), or its default when empty, and refreshes the series at once, which " +
+			"renumbers the episodes. Downloaded files keep their names. It can't be combined " +
+			"with other keys.\n\n" +
 			"Changing path doesn't move any files: it changes where the series is expected to be.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: runSeriesSet,
@@ -389,6 +393,12 @@ func runSeriesSet(cmd *cobra.Command, args []string) error {
 			}
 			return runSeriesSwitch(cmd, args[0], strings.TrimSpace(value))
 		}
+		if key == "ordering" {
+			if len(args) > 2 {
+				return usageErrorf("ordering can't be combined with other settings")
+			}
+			return runSeriesOrdering(cmd, args[0], strings.TrimSpace(value))
+		}
 	}
 	if seriesFlags.yes {
 		return usageErrorf("--yes only applies to provider=")
@@ -436,6 +446,37 @@ func runSeriesAck(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err := stagehand.Store.AckConflicts(ctx, s.ID, !seriesFlags.undo); err != nil {
+		return err
+	}
+	if s, err = stagehand.Store.Series(ctx, s.ID); err != nil {
+		return err
+	}
+	if rootFlags.json {
+		return printJSON(s)
+	}
+	printSeries(cmd, s, stagehand.Settings.Config(ctx).Misc)
+	return nil
+}
+
+// runSeriesOrdering switches a series to another of its provider's episode orderings, which
+// refreshes it, and waits for the refresh.
+func runSeriesOrdering(cmd *cobra.Command, arg, ordering string) error {
+	ctx, stop := interruptible()
+	defer stop()
+	stagehand, err := openSession(ctx, app.Options{})
+	if err != nil {
+		return err
+	}
+	defer stagehand.Close()
+	s, err := resolveSeries(ctx, stagehand.Store, arg)
+	if err != nil {
+		return err
+	}
+	f, err := stagehand.SwitchOrdering(ctx, s.ID, ordering)
+	if err != nil {
+		return managerError(err)
+	}
+	if err := watch(ctx, cmd, f.Handle); err != nil {
 		return err
 	}
 	if s, err = stagehand.Store.Series(ctx, s.ID); err != nil {
@@ -536,7 +577,7 @@ func runSeriesRefresh(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	return watch(ctx, cmd, lib.Refresh(s.ID))
+	return watch(ctx, cmd, lib.Refresh(s.ID).Handle)
 }
 
 func runSeriesSync(cmd *cobra.Command, args []string) error {

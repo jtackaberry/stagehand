@@ -39,7 +39,7 @@ type libraryRow struct {
 	// means.
 	QualityRank  int
 	Have, Wanted int
-	Banner       bool
+	Banner       seriesBanner
 }
 
 // seriesStatusLabel is how the table names a series' status. A paused series is paused
@@ -81,7 +81,7 @@ func libraryRows(entries []manager.LibraryEntry) []libraryRow {
 		status, family := seriesStatusLabel(e.Series)
 		rows[i] = libraryRow{ID: e.Series.ID, Name: e.Series.Name, Status: status, StatusFamily: family,
 			Quality: string(e.Series.Quality), QualityRank: qualityRank(e.Series.Quality),
-			Have: e.Have, Wanted: e.Wanted, Banner: e.Banner}
+			Have: e.Have, Wanted: e.Wanted, Banner: seriesBanner{Shown: e.Banner != "", Hash: e.Banner}}
 	}
 	return rows
 }

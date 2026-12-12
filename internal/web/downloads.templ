@@ -124,16 +124,16 @@ const rowGrid = "grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] items-start gap-x
 // row's height and crops its sides to do it, since leaving it at its own proportions would
 // stop short of the card's bottom on narrow screens. It spans the whole row on phones, where
 // the fade keeps the text side clear, and the right 60% from there up. It's left out for a
-// series with no banner (has), which would only fetch a 404.
-templ rowBanner(seriesID int64, has bool) {
-	if has {
-		@rowBannerImage(seriesID)
+// series with no banner, which would only fetch a 404.
+templ rowBanner(seriesID int64, b seriesBanner) {
+	if b.Shown {
+		@rowBannerImage(seriesID, b)
 	}
 }
 
-templ rowBannerImage(seriesID int64) {
+templ rowBannerImage(seriesID int64, b seriesBanner) {
 	<img
-		src={ string(href(ctx, "/img/series/"+strconv.FormatInt(seriesID, 10)+"/banner")) }
+		src={ seriesImageURL(ctx, seriesID, "banner", b.Hash) }
 		alt=""
 		loading="lazy"
 		decoding="async"

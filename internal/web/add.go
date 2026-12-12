@@ -15,6 +15,7 @@ import (
 	"go.urandom.ca/stagehand/internal/library"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
+	"go.urandom.ca/stagehand/internal/provider"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/task"
 	"go.urandom.ca/stagehand/internal/tv"
@@ -54,15 +55,7 @@ func addSubmitID(key string) string {
 }
 
 // providerLabel is how a provider is named to people.
-func providerLabel(name string) string {
-	switch name {
-	case "thetvdb":
-		return "TheTVDB"
-	case "tvmaze":
-		return "TVmaze"
-	}
-	return name
-}
+func providerLabel(name string) string { return provider.Label(name) }
 
 // addAttempt is one series being added, or just added, as the page following it sees it.
 type addAttempt struct {

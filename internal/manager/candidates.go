@@ -200,12 +200,13 @@ func (m *Manager) CancelDownload(ctx context.Context, episodeID int64) error {
 	return m.CancelDownloads(ctx, []int64{episodeID})
 }
 
-// CancelDownloads stops wanting what's queued for the episodes. A wanted episode is set to
-// ignore. One that isn't wanted was queued only to replace its file with a chosen candidate,
-// so that choice is withdrawn and the episode keeps the file it has. Either way a download in
-// progress stops, keeping its partial in case the episode is wanted again. An episode that's
-// neither fails with ErrInvalid, as it isn't queued, and then nothing changes. The change is
-// announced once, however many episodes.
+// CancelDownloads ignores the episodes, stopping whatever's queued for them. An episode that
+// isn't had (wanted, or undecided) is set to ignore. One that's had was queued only to replace
+// its file with a chosen candidate, so that choice is withdrawn and the episode keeps the file
+// it has. Either way a download in progress stops, keeping its partial in case the episode is
+// wanted again. A had episode with no replacement queued fails with ErrInvalid, as there's
+// nothing to cancel, and then nothing changes. The change is announced once, however many
+// episodes.
 func (m *Manager) CancelDownloads(ctx context.Context, episodeIDs []int64) error {
 	st, err := m.store()
 	if err != nil {
@@ -218,7 +219,7 @@ func (m *Manager) CancelDownloads(ctx context.Context, episodeIDs []int64) error
 		if err != nil {
 			return err
 		}
-		if ep.Status.Wanted() {
+		if ep.Status != tv.StatusHave {
 			wanted = append(wanted, id)
 			continue
 		}

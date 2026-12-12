@@ -1,0 +1,879 @@
+package web
+
+import (
+	"strconv"
+	"strings"
+
+	"go.urandom.ca/stagehand/internal/manager"
+	"go.urandom.ca/stagehand/internal/tv"
+	"go.urandom.ca/stagehand/internal/web/components/button"
+	"go.urandom.ca/stagehand/internal/web/components/icon"
+)
+
+// seriesPage is a series' page. Its regions come rendered, keyed by region id, so the page
+// loads complete and the live stream keeps it so.
+//
+// Client state lives at three levels, as on the prototypes: the page component (seriesPage,
+// the selection) on an element no push swaps, a season component on each season's section
+// (whether it's open), and a row component on each episode (whether its details are open).
+// Sections and rows are morphed, matched by id, so their components and the
+// state in them follow them through every push.
+templ seriesPage(p page, id int64, content map[string]templ.Component) {
+	@layout(p) {
+		<div
+			id="series-page"
+			x-data="seriesPage"
+			data-series={ strconv.FormatInt(id, 10) }
+			x-on:htmx:after:swap.document="sync()"
+			x-on:keydown.escape.document="escape($event)"
+			x-on:click="click($event)"
+			x-on:click.capture="clickCapture($event)"
+			x-on:pointerdown="pointerDown($event)"
+			x-on:pointermove="pointerMove($event)"
+			x-on:pointerup="pointerEnd()"
+			x-on:pointercancel="pointerEnd()"
+			x-on:contextmenu="contextMenu($event)"
+		>
+			<div id="series-header">
+				@content["series-header"]
+			</div>
+			<div id="series-actions" class="mt-4 flex flex-wrap items-center gap-2">
+				@content["series-actions"]
+			</div>
+			// The advanced settings' disclosure is the page's, so a push of the settings never
+			// closes it. A field being edited is left alone by pushes (seriesPage marks it).
+			<section
+				class="mt-8"
+				x-data="{ advanced: false }"
+				x-on:focusin="editing($event, true)"
+				x-on:focusout="editing($event, false)"
+			>
+				<div id="series-settings">
+					@content["series-settings"]
+				</div>
+			</section>
+			<section class="mt-8" aria-label="Episodes">
+				<div id="series-seasons">
+					@content["series-seasons"]
+				</div>
+				@seriesBulkBar(id)
+			</section>
+		</div>
+	}
+}
+
+// seriesGone stands in for the page when its series has been removed, from another tab or the
+// command line.
+templ seriesGone() {
+	@emptyState() {
+		This series isn't in your library any more.
+		<a href={ href(ctx, "/library") } class="text-primary underline-offset-4 hover:underline">Back to the library</a>
+	}
+}
+
+// seriesHeader is the series' banner, name, years and status, and its episode counts. Text
+// over nothing but the card, so it keeps its contrast whatever the banner is.
+templ seriesHeader(sv seriesView) {
+	<div class="overflow-hidden rounded-lg border border-border bg-card">
+		if sv.Banner.Shown {
+			<img
+				src={ seriesImageURL(ctx, sv.ID, "banner", sv.Banner.Hash) }
+				alt=""
+				decoding="async"
+				class="block aspect-[758/140] w-full bg-muted object-cover"
+			/>
+		}
+		<div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 px-4 py-3">
+			<div class="min-w-0">
+				<h1 class="text-2xl font-semibold tracking-tight">{ sv.Series.Name }</h1>
+				<p class="mt-1 flex flex-wrap items-center gap-2 text-sm text-foreground/80">
+					if sv.Years != "" {
+						<span class="tabular-nums">{ sv.Years }</span>
+					}
+					<span class={ "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", familyTone(sv.StatusFamily) }>{ sv.Status }</span>
+					<span>{ string(sv.Series.Quality) }</span>
+				</p>
+			</div>
+			<dl class="flex flex-wrap gap-2 text-xs" aria-label="Episodes">
+				@seriesCount("have", sv.Have, familyDone)
+				@seriesCount("wanted", sv.Wanted, familyWaiting)
+				@seriesCount("not found", sv.NotFound, familyNotFound)
+			</dl>
+		</div>
+	</div>
+}
+
+// seriesCount is one of the header's counts, coloured by the family it counts, or muted at
+// zero.
+templ seriesCount(label string, n int, f stateFamily) {
+	<div class={ "flex items-baseline gap-1 rounded-full px-2.5 py-1", templ.KV(familyTone(f), n > 0), templ.KV(familyTone(familyInert), n == 0) }>
+		<dd class="font-medium tabular-nums">{ strconv.Itoa(n) }</dd>
+		<dt>{ label }</dt>
+	</div>
+}
+
+// seriesActions are what can be done to the whole series. Refresh and the check are busy for
+// as long as their operations run, in every tab, from the task events.
+templ seriesActions(sv seriesView) {
+	{{ base := "/series/" + strconv.FormatInt(sv.ID, 10) }}
+	@taskButton(taskButtonProps{ID: "series-refresh", URL: string(href(ctx, base+"/refresh")), Busy: sv.Refreshing,
+		Icon: icon.RefreshCw, Label: "Refresh episode info", BusyLabel: "Refreshing episode info",
+		Tip: "Fetch the series and its episodes from the providers again"})
+	@taskButton(taskButtonProps{ID: "series-check", URL: string(href(ctx, base+"/check")), Busy: sv.Checking,
+		Icon: icon.CloudDownload, Label: "Download needed episodes now", BusyLabel: "Checking for episodes",
+		Tip: "Search for this series' wanted episodes now, and download what's found"})
+	@button.Button(button.Props{
+		ID:      "series-remove",
+		Variant: button.VariantGhost,
+		Class:   bulkBusy + " text-destructive hover:text-destructive sm:ml-auto",
+		Attributes: templ.Attributes{
+			"hx-post":                  string(href(ctx, base+"/remove")),
+			"hx-swap":                  "none",
+			"hx-confirm":               "Remove " + sv.Series.Name + "?",
+			"data-confirm-text":        "Stagehand stops following it. Downloaded files stay on disk, and partial downloads are deleted.",
+			"data-confirm-label":       "Remove series",
+			"data-confirm-destructive": "",
+		},
+	}) {
+		@busyIcon(icon.Trash2)
+		Remove series
+	}
+}
+
+// taskButtonProps describe a button that starts an operation.
+type taskButtonProps struct {
+	ID, URL          string
+	Busy             bool
+	Icon             func(...icon.Props) templ.Component
+	Label, BusyLabel string
+	Tip              string
+}
+
+// taskButton starts an operation and is busy while it runs, as checkButton is. Between the
+// click and the operation's own event, htmx's request class keeps it looking busy.
+templ taskButton(p taskButtonProps) {
+	@button.Button(button.Props{
+		ID:       p.ID,
+		Variant:  button.VariantSecondary,
+		Disabled: p.Busy,
+		Class:    bulkBusy,
+		Attributes: templ.Attributes{
+			"hx-post":   p.URL,
+			"hx-swap":   "none",
+			"title":     p.Tip,
+			"aria-busy": strconv.FormatBool(p.Busy),
+		},
+	}) {
+		if p.Busy {
+			@icon.LoaderCircle(icon.Props{Class: "animate-spin", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			{ p.BusyLabel }
+		} else {
+			@busyIcon(p.Icon)
+			{ p.Label }
+		}
+	}
+}
+
+// seriesSettings is the series' settings: the common ones, and the rest behind a disclosure.
+// Each field saves itself when it changes, so there's no Save button.
+templ seriesSettings(s settingsView) {
+	<h2 class="text-lg font-medium">Settings</h2>
+	<div class="mt-3 grid gap-4 rounded-lg border border-border bg-card p-4 sm:grid-cols-2">
+		@settingField(s, "quality")
+		@settingField(s, "paused")
+		<div class="sm:col-span-2">
+			@settingField(s, "audio")
+		</div>
+	</div>
+	<button
+		type="button"
+		class="mt-3 flex items-center gap-1.5 text-sm text-foreground/80 hover:text-foreground"
+		aria-controls="series-advanced"
+		aria-expanded="false"
+		:aria-expanded="advanced"
+		x-on:click="advanced = !advanced"
+	>
+		<span class="inline-flex transition-transform" :class="advanced && 'rotate-90'">
+			@icon.ChevronRight(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-hidden": "true"}})
+		</span>
+		Advanced settings
+	</button>
+	<div id="series-advanced" x-cloak x-show="advanced" class="mt-3 grid gap-4 rounded-lg border border-border bg-card p-4 sm:grid-cols-2">
+		@settingField(s, "identifier")
+		@settingField(s, "provider")
+		<div class="sm:col-span-2">
+			@settingField(s, "search_string")
+		</div>
+		@settingField(s, "path")
+		@settingField(s, "flat")
+		@settingField(s, "warn_conflicts")
+		@settingField(s, "ordering")
+	</div>
+}
+
+// researches is the line under a setting whose change makes the manager search the series
+// again, so the activity that follows isn't a surprise.
+const researches = "Changing this searches the series again."
+
+// settingField is one setting, as its own small form, which is what a save answers with.
+templ settingField(s settingsView, field string) {
+	switch field {
+		case "quality":
+			@selectSetting(s, field, "Quality", []settingOption{
+				{string(tv.QualityUHD), "UHD"}, {string(tv.QualityHD), "HD"}, {string(tv.QualitySD), "SD"}, {string(tv.QualityAny), "Any"},
+			}, researches)
+		case "identifier":
+			@selectSetting(s, field, "Releases name episodes by", []settingOption{
+				{string(tv.IdentifierEpcode), "Episode numbers"}, {string(tv.IdentifierDate), "Air dates"},
+			}, researches)
+		case "paused":
+			@switchSetting(s, field, "Paused", s.Series.Paused, "Nothing is searched for or downloaded while it's paused.")
+		case "flat":
+			@switchSetting(s, field, "All seasons in one directory", s.Series.Flat, "Without season subdirectories.")
+		case "warn_conflicts":
+			@switchSetting(s, field, "Warn of conflicts", s.Series.WarnConflicts, "Say so when the providers disagree about its episodes.")
+		case "audio":
+			@textSetting(s, field, "Audio languages", strings.Join(s.Detail.DefaultAudio, ", "),
+				"Most preferred first, comma-separated, such as en, original. Empty uses your default.", s.audioResolved()+" "+researches)
+		case "search_string":
+			@textSetting(s, field, "Search strings", "", "Other names to search under, comma-separated.", s.searchedAs()+" "+researches)
+		case "path":
+			@textSetting(s, field, "Directory", "", "Relative to the library unless absolute. Files already there aren't moved.",
+				"Files go in "+s.Detail.Dir+".")
+		case "ordering":
+			@orderingSetting(s)
+		case "provider":
+			@providerSetting(s)
+	}
+}
+
+// settingOption is one choice of a select setting: its value and how it's shown.
+type settingOption struct{ Value, Label string }
+
+// settingForm is the form around one setting. It saves on change, and Enter in a text field
+// ends the edit, which saves it the same way. While the save runs the field is busy.
+templ settingForm(s settingsView, field string) {
+	<form
+		id={ settingID(field) }
+		class="group/setting"
+		hx-post={ string(href(ctx, "/series/"+strconv.FormatInt(s.ID, 10)+"/settings")) }
+		hx-trigger="change"
+		hx-swap="none"
+		x-on:submit.prevent="$el.querySelector('input[type=text]')?.blur()"
+	>
+		{ children... }
+	</form>
+}
+
+// settingLabel is a setting's label, with the spinner that shows while it saves.
+templ settingLabel(field, label string) {
+	<label for={ settingID(field) + "-input" } class="mb-1 flex items-center gap-2 text-sm font-medium">
+		{ label }
+		@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+	</label>
+}
+
+// settingNotes are a setting's hint and its error, under the field.
+templ settingNotes(s settingsView, field, hint string) {
+	if hint != "" {
+		<p id={ settingID(field) + "-hint" } class="mt-1 text-xs text-foreground/80">{ hint }</p>
+	}
+	if msg := s.Errors[field]; msg != "" {
+		<p id={ settingID(field) + "-error" } role="alert" class="mt-1 text-xs text-destructive">{ msg }</p>
+	}
+}
+
+// settingDescribedBy names a setting's hint and error, for its field's aria-describedby.
+func settingDescribedBy(s settingsView, field string, hint bool) string {
+	var ids []string
+	if hint {
+		ids = append(ids, settingID(field)+"-hint")
+	}
+	if s.Errors[field] != "" {
+		ids = append(ids, settingID(field)+"-error")
+	}
+	return strings.Join(ids, " ")
+}
+
+const settingBusy = "group-[.htmx-request]/setting:pointer-events-none group-[.htmx-request]/setting:opacity-70"
+
+templ selectSetting(s settingsView, field, label string, options []settingOption, hint string) {
+	@settingForm(s, field) {
+		@settingLabel(field, label)
+		<select
+			id={ settingID(field) + "-input" }
+			name={ field }
+			data-setting
+			class={ inputClass, settingBusy }
+			aria-describedby={ settingDescribedBy(s, field, hint != "") }
+		>
+			for _, o := range options {
+				<option value={ o.Value } selected?={ strings.EqualFold(s.value(field), o.Value) }>{ o.Label }</option>
+			}
+		</select>
+		@settingNotes(s, field, hint)
+	}
+}
+
+// switchSetting is a setting that's on or off. Unchecked, a checkbox sends nothing, so a
+// hidden field ahead of it sends false, and the server takes the last value sent.
+templ switchSetting(s settingsView, field, label string, on bool, hint string) {
+	@settingForm(s, field) {
+		<input type="hidden" name={ field } value="false"/>
+		<label class={ "flex cursor-pointer items-start gap-3", settingBusy }>
+			<input
+				id={ settingID(field) + "-input" }
+				type="checkbox"
+				role="switch"
+				name={ field }
+				value="true"
+				checked?={ on }
+				data-setting
+				class="peer sr-only"
+				aria-describedby={ settingDescribedBy(s, field, hint != "") }
+			/>
+			<span
+				aria-hidden="true"
+				class="relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-muted transition-colors peer-checked:bg-primary/70 peer-focus-visible:ring-2 peer-focus-visible:ring-ring after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:bg-foreground after:transition-transform peer-checked:after:translate-x-4"
+			></span>
+			<span class="flex items-center gap-2 text-sm font-medium">
+				{ label }
+				@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			</span>
+		</label>
+		<div class="pl-12">
+			@settingNotes(s, field, hint)
+		</div>
+	}
+}
+
+// textSetting is a setting typed in. help says what it takes, and hint what it comes to.
+templ textSetting(s settingsView, field, label, placeholder, help, hint string) {
+	@settingForm(s, field) {
+		@settingLabel(field, label)
+		<input
+			id={ settingID(field) + "-input" }
+			type="text"
+			name={ field }
+			value={ s.value(field) }
+			placeholder={ placeholder }
+			autocomplete="off"
+			spellcheck="false"
+			data-setting
+			class={ inputClass, settingBusy }
+			aria-invalid={ invalidSetting(s, field) }
+			aria-describedby={ settingID(field) + "-help " + settingDescribedBy(s, field, hint != "") }
+		/>
+		<p id={ settingID(field) + "-help" } class="mt-1 text-xs text-muted-foreground">{ help }</p>
+		@settingNotes(s, field, hint)
+	}
+}
+
+func invalidSetting(s settingsView, field string) string {
+	if s.Errors[field] != "" {
+		return "true"
+	}
+	return "false"
+}
+
+// providerSetting is the provider the series' episode numbering comes from. Switching
+// refetches the episodes and may renumber them, so it's asked first, and the field is busy
+// until the switch ends. Choosing a provider names it in the question, and saying no puts
+// the field back.
+templ providerSetting(s settingsView) {
+	<form
+		id={ settingID("provider") }
+		class="group/setting"
+		hx-post={ string(href(ctx, "/series/"+strconv.FormatInt(s.ID, 10)+"/provider")) }
+		hx-trigger="change"
+		hx-swap="none"
+		hx-confirm="Switch provider?"
+		data-confirm-text="Its episodes are fetched again from there, and their numbers may change. Files already downloaded keep their names."
+		data-confirm-label="Switch"
+		data-confirm-reset
+	>
+		<label for={ settingID("provider") + "-input" } class="mb-1 flex items-center gap-2 text-sm font-medium">
+			Episode numbers from
+			if s.Switching {
+				@icon.LoaderCircle(icon.Props{Size: 14, Class: "animate-spin text-muted-foreground", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			} else {
+				@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			}
+		</label>
+		<select
+			id={ settingID("provider") + "-input" }
+			name="provider"
+			data-setting
+			disabled?={ s.Switching }
+			class={ inputClass, settingBusy }
+			aria-busy={ strconv.FormatBool(s.Switching) }
+			x-on:change="$el.form?.setAttribute('hx-confirm', 'Switch to ' + $el.selectedOptions[0].text + '?')"
+		>
+			for _, p := range s.providerChoices() {
+				<option value={ p } selected?={ p == s.Series.Preferred }>{ providerName(p) }</option>
+			}
+		</select>
+		if s.Switching {
+			<p class="mt-1 text-xs text-state-active">Switching, and fetching the episodes again...</p>
+		} else {
+			<p class="mt-1 text-xs text-foreground/80">Switching fetches the episodes again, and may renumber them.</p>
+		}
+	</form>
+}
+
+// orderingSetting is which of the provider's episode orderings the series uses. Listing them
+// costs a provider request, so until they've been listed the field asks for them when it
+// comes into view, which is when the advanced settings are opened. Most series are published
+// in one ordering, and then the field isn't shown at all, unless the series uses another
+// (which the provider has since dropped, say). Switching refetches the episodes and may
+// renumber them, so it's asked first, and refusing puts the field back.
+templ orderingSetting(s settingsView) {
+	{{ d := s.Detail }}
+	switch {
+		case !d.OrderingsKnown:
+			<div
+				id={ settingID("ordering") }
+				hx-get={ string(href(ctx, "/series/"+strconv.FormatInt(s.ID, 10)+"/orderings")) }
+				hx-trigger="intersect once"
+				hx-swap="none"
+				class="flex items-center gap-2 text-xs text-muted-foreground"
+			>
+				@icon.LoaderCircle(icon.Props{Size: 14, Class: "animate-spin", Attributes: templ.Attributes{"aria-hidden": "true"}})
+				Looking for other episode orderings...
+			</div>
+		case d.OrderingsErr != nil:
+			<p id={ settingID("ordering") } class="text-xs text-muted-foreground">
+				{ "Couldn't ask " + providerName(s.Series.Preferred) + " which episode orderings it has." }
+			</p>
+		case len(d.Orderings) < 2 && s.Series.Ordering == "":
+			<div id={ settingID("ordering") } hidden></div>
+		default:
+			<form
+				id={ settingID("ordering") }
+				class="group/setting"
+				hx-post={ string(href(ctx, "/series/"+strconv.FormatInt(s.ID, 10)+"/ordering")) }
+				hx-trigger="change"
+				hx-swap="none"
+				hx-confirm="Switch the episode ordering?"
+				data-confirm-text="The episodes are fetched again in that order, and their numbers may change. Files already downloaded keep their names."
+				data-confirm-label="Switch"
+				data-confirm-reset
+			>
+				<label for={ settingID("ordering") + "-input" } class="mb-1 flex items-center gap-2 text-sm font-medium">
+					Episode ordering
+					if s.Refreshing {
+						@icon.LoaderCircle(icon.Props{Size: 14, Class: "animate-spin text-muted-foreground", Attributes: templ.Attributes{"aria-hidden": "true"}})
+					} else {
+						@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+					}
+				</label>
+				<select
+					id={ settingID("ordering") + "-input" }
+					name="ordering"
+					data-setting
+					disabled?={ s.Refreshing }
+					class={ inputClass, settingBusy }
+					aria-busy={ strconv.FormatBool(s.Refreshing) }
+					x-on:change="$el.form?.setAttribute('hx-confirm', 'Use ' + $el.selectedOptions[0].text + '?')"
+				>
+					for _, o := range orderingChoices(s) {
+						<option value={ o.Value } selected?={ o.Value == s.Series.Ordering }>{ o.Label }</option>
+					}
+				</select>
+				if s.Refreshing {
+					<p class="mt-1 text-xs text-state-active">Fetching the episodes again...</p>
+				} else {
+					<p class="mt-1 text-xs text-foreground/80">{ "The order " + providerName(s.Series.Preferred) + " numbers the episodes in. Switching fetches them again, and may renumber them." }</p>
+				}
+			</form>
+	}
+}
+
+// seasonList is the series' seasons, newest first and specials last. Each section carries
+// its season component, whose default comes from data-default-open, read once: a changed
+// x-data expression would rebuild the component and lose whether the user opened it.
+templ seasonList(sv seriesView) {
+	<div class="flex items-center justify-between gap-3">
+		<h2 class="text-lg font-medium">Episodes</h2>
+	</div>
+	if len(sv.Seasons) == 0 {
+		@emptyState() {
+			The providers list no episodes for this series yet. Refreshing it may find some.
+		}
+	} else {
+		<div class="mt-3 flex flex-col gap-3">
+			for _, s := range sv.Seasons {
+				<section
+					id={ s.DOMID() }
+					class="rounded-lg border border-border bg-card/40"
+					x-data="season"
+					data-season={ strconv.Itoa(s.Number) }
+					data-default-open={ strconv.FormatBool(s.Current) }
+					aria-label={ s.Label() }
+				>
+					@seasonContent(sv, s)
+				</section>
+			}
+		</div>
+	}
+}
+
+// seasonContent is a season's header and episodes, which pushes re-render a season at a time.
+// Everything Alpine shows in it (open, the selection counts) is bound, so a morph that brings
+// the server's markup back is painted over at once by the compat extension.
+templ seasonContent(sv seriesView, s seasonView) {
+	{{ n := strconv.Itoa(s.Number) }}
+	<header class="flex items-center gap-3 px-3 py-2">
+		<input
+			type="checkbox"
+			data-season-check={ n }
+			class="size-4 shrink-0 accent-primary pointer-coarse:hidden"
+			aria-label={ "Select every episode of " + s.Label() }
+			title="Select the whole season"
+			:checked={ "seasonAll(" + n + ")" }
+			x-effect={ "$el.indeterminate = seasonSome(" + n + ")" }
+		/>
+		<button
+			type="button"
+			class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 rounded-md py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			aria-controls={ s.DOMID() + "-episodes" }
+			aria-expanded={ strconv.FormatBool(s.Current) }
+			:aria-expanded="open"
+			x-on:click="open = !open"
+		>
+			<span class="flex items-center gap-2">
+				// Object syntax, so Alpine takes the class off when the season closes even though
+				// the server rendered it.
+				<span class={ "inline-flex text-muted-foreground transition-transform", templ.KV("rotate-90", s.Current) } :class="{ 'rotate-90': open }">
+					@icon.ChevronRight(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-hidden": "true"}})
+				</span>
+				<span class="font-medium">{ s.Label() }</span>
+			</span>
+			<span class="flex flex-wrap gap-1.5">
+				for _, c := range s.Counts {
+					<span class={ "rounded-full px-2 py-0.5 text-xs tabular-nums", familyTone(c.Family) }>{ strconv.Itoa(c.N) } { familyWord(c.Family) }</span>
+				}
+			</span>
+		</button>
+		<span class="shrink-0 text-xs text-primary tabular-nums" x-text={ "seasonSelected(" + n + ")" }></span>
+	</header>
+	// The current season renders open, as its component will start, so the page doesn't shift
+	// when Alpine starts. Later pushes render it the same way whatever the user has done to it,
+	// which doesn't matter: the compat extension applies the component's own open to what a
+	// push brings before it's morphed in.
+	<ul
+		id={ s.DOMID() + "-episodes" }
+		class="flex flex-col gap-1.5 px-2 pb-2"
+		x-cloak?={ !s.Current }
+		x-show="open"
+		aria-label={ s.Label() }
+	>
+		for _, r := range s.Rows {
+			@seriesRowItem(sv, r)
+		}
+	</ul>
+}
+
+// seriesRowShell is an episode row's card. Unlike the Downloads rows it has no banner behind
+// it.
+const seriesRowShell = "rounded-lg border border-border bg-card px-3 py-2 data-selected:border-primary/40 data-selected:bg-accent"
+
+// seriesRowItem is one episode. It carries the facts the selection's bulk rules need as data
+// attributes, which the page component reads after every push. Its own component holds whether
+// its details are open, and a click on the row (not on a control) opens them.
+templ seriesRowItem(sv seriesView, r seriesRow) {
+	{{ e := r.Facts.Episode }}
+	<li
+		id={ "ep-" + r.ID() }
+		data-id={ r.ID() }
+		data-season={ strconv.Itoa(e.Season) }
+		data-name={ r.Name() }
+		data-wantable?={ r.Wantable() }
+		data-ignorable?={ r.Ignorable() }
+		data-searchable?={ r.BulkSearchable() }
+		data-downloading?={ r.Downloading() }
+		if r.HasFile() {
+			data-file={ e.Filename }
+		}
+		class={ seriesRowShell, "group/row cursor-pointer", stateEdge(r.State) }
+		x-data="epRow"
+		x-on:click="toggle($event)"
+	>
+		// Centred from sm up, where the content is one line, shorter than the action buttons.
+		// On phones it stacks taller than them, and reads from the top.
+		<div class="flex items-start gap-2 sm:items-center">
+			<input
+				type="checkbox"
+				data-row-check
+				value={ r.ID() }
+				class="mt-1.5 size-4 shrink-0 accent-primary sm:mt-0 pointer-coarse:hidden"
+				aria-label={ "Select " + r.Name() }
+			/>
+			<div class={ seriesRowGrid }>
+				<div class="min-w-0">
+					<div class="flex min-w-0 items-baseline gap-3">
+						@episodeChip(r.Code)
+						// The title opens the details too, so the keyboard can get at them. A click
+						// anywhere else on the row does the same, which epRow.toggle handles.
+						<button
+							type="button"
+							class="min-w-0 truncate rounded-sm text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							aria-expanded="false"
+							:aria-expanded="expanded"
+							aria-controls={ "ep-" + r.ID() + "-detail" }
+							data-row-title
+							x-on:click="$event.defaultPrevented || (expanded = !expanded)"
+						>{ orDash(e.Name) }</button>
+					</div>
+					// On phones the date goes under the title. From sm up it has a column of its own.
+					<div class="mt-1 truncate text-xs text-muted-foreground sm:hidden">
+						@seriesRowDate(r)
+					</div>
+				</div>
+				<div class="hidden text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums sm:block">
+					@seriesRowDate(r)
+				</div>
+				// From sm up the status is its badge, with the details as its tooltip (and
+				// still there for screen readers). Phones have the room to show them. A download
+				// shows its progress bar alone, which says it's downloading plainly enough, so
+				// its badge is left to screen readers.
+				<div
+					class={ "status-compact min-w-0 sm:[&_.status-detail]:sr-only", templ.KV("[&_.status-badge]:sr-only", r.State.State == manager.StateDownloading) }
+					if tip := statusTip(r.State, sv.Now); tip != "" {
+						title={ tip }
+					}
+				>
+					@episodeStatus(e.ID, r.State, sv.Now)
+				</div>
+			</div>
+			@seriesRowActions(sv, r)
+		</div>
+		@seriesRowDetail(r)
+	</li>
+}
+
+// seriesRowGrid lays out an episode row's content: on phones the title, with the date under
+// it, and the state stacked below. From sm up it's one line: the title takes what's left, and
+// the date and the state have fixed-width columns, so both line up down a season. The state's
+// fits the widest badge ("Downloading elsewhere"), since its details are a tooltip there.
+const seriesRowGrid = "grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] items-start gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_7rem_10rem] sm:items-center"
+
+// seriesRowDate is when the episode airs or aired.
+templ seriesRowDate(r seriesRow) {
+	if r.State.State == manager.StateUpcoming {
+		airs { airDate(r.Facts.Episode.Airdate) }
+	} else {
+		{ airDate(r.Facts.Episode.Airdate) }
+	}
+}
+
+// seriesRowDetail is what a row shows when it's opened: the overview, the file, and the
+// version the episode would take or took. The air date is on the row already.
+templ seriesRowDetail(r seriesRow) {
+	{{ e := r.Facts.Episode }}
+	<div id={ "ep-" + r.ID() + "-detail" } class="row-detail mt-2 cursor-auto border-t border-border pt-2 text-xs sm:ml-6" x-cloak x-show="expanded">
+		<dl class="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 gap-y-1">
+			if e.Overview != "" {
+				<dt class="text-muted-foreground">Overview</dt>
+				<dd class="text-foreground/90">{ e.Overview }</dd>
+			}
+			if r.HasFile() {
+				<dt class="text-muted-foreground">File</dt>
+				<dd class="break-all">
+					{ e.Filename }
+					if e.File != nil && e.File.Size > 0 {
+						<span class="text-muted-foreground">{ " (" + formatSize(e.File.Size) + ")" }</span>
+					}
+				</dd>
+			}
+			if v := r.Version(); v != "" {
+				<dt class="text-muted-foreground">Version</dt>
+				<dd class="break-all">{ v }</dd>
+			}
+			if len(r.Shared) > 0 {
+				<dt class="text-muted-foreground">Same file</dt>
+				<dd>{ sharedNames(r) }</dd>
+			}
+		</dl>
+	</div>
+}
+
+// sharedNames lists the other episodes in a row's file.
+func sharedNames(r seriesRow) string {
+	names := make([]string, len(r.Shared))
+	for i, o := range r.Shared {
+		names[i] = o.Name()
+	}
+	return strings.Join(names, ", ")
+}
+
+// seriesRowActions are a row's actions, as its display state offers them, in three fixed
+// slots, so each kind of action stays in its own column down a season: from the left, the
+// state's way forward (want now, search again, retry), its versions, and its on/off action
+// (want, ignore, delete, cancel a replacement). A slot with nothing in it keeps its width.
+templ seriesRowActions(sv seriesView, r seriesRow) {
+	{{ name := r.Name() }}
+	{{ id := r.Facts.Episode.ID }}
+	<div class="flex shrink-0 items-center gap-1 self-center">
+		switch {
+			case r.State.State == manager.StateUpcoming && r.WantableNow():
+				@wantButton(r, tv.StatusNeedForced, "Want "+name+" now", "Want now, before it airs", icon.Zap)
+			case r.State.State.Unfound():
+				@searchButton(sv, r)
+			case r.Failed():
+				@rowAction(rowActionProps{Label: "Retry " + name, Tip: "Retry now", URL: string(href(ctx, "/queue/retry")), ID: r.ID(), Icon: icon.RotateCw})
+			default:
+				@actionSlot()
+		}
+		switch {
+			case r.State.State == manager.StateDownloaded:
+				@versionsOpener(id, "Replace "+name+" with another version", "Replace", icon.Replace)
+			case r.HasVersions() || (r.State.State == manager.StateIgnored && r.State.Candidates.Total > 0):
+				@versionsOpener(id, "Versions of "+name, "Versions", icon.Layers)
+			default:
+				@actionSlot()
+		}
+		switch {
+			case r.State.State == manager.StateReplacing:
+				@rowAction(rowActionProps{
+					Label: "Cancel the replacement of " + name, Tip: "Cancel replacement", URL: string(href(ctx, "/queue/cancel")),
+					ID: r.ID(), Icon: icon.Ban, Confirm: "Cancel the replacement of " + name + "?",
+					ConfirmText: "The file you have stays.", ConfirmLabel: "Cancel replacement",
+				})
+			case r.State.State == manager.StateDownloaded:
+				@rowAction(rowActionProps{
+					Label: "Delete " + name, Tip: "Delete", URL: string(href(ctx, "/episodes/delete")), ID: r.ID(),
+					Icon: icon.Trash2, Confirm: "Delete " + name + "?", ConfirmText: seriesDeleteText(r),
+					ConfirmLabel: "Delete", Destructive: true,
+				})
+			case r.Ignorable():
+				@ignoreButton(r)
+			case r.State.State == manager.StateIgnored:
+				@wantButton(r, tv.StatusNeed, "Want "+name, "Want", icon.Plus)
+			default:
+				@actionSlot()
+		}
+	</div>
+}
+
+// actionSlot holds an empty action slot's place, as wide as the button it stands in for.
+templ actionSlot() {
+	<span class="size-7 shrink-0" aria-hidden="true"></span>
+}
+
+// ignoreButton ignores the episode. It asks first only when that stops a download under way.
+templ ignoreButton(r seriesRow) {
+	if r.Downloading() {
+		@rowAction(rowActionProps{
+			Label: "Ignore " + r.Name(), Tip: "Ignore", URL: string(href(ctx, "/queue/cancel")), ID: r.ID(), Icon: icon.Ban,
+			Confirm: "Ignore " + r.Name() + "?", ConfirmText: "Its download stops. What's downloaded so far is kept, in case you want it again.",
+			ConfirmLabel: "Ignore",
+		})
+	} else {
+		@rowAction(rowActionProps{Label: "Ignore " + r.Name(), Tip: "Ignore", URL: string(href(ctx, "/queue/cancel")), ID: r.ID(), Icon: icon.Ban})
+	}
+}
+
+templ wantButton(r seriesRow, status tv.Status, label, tip string, ic func(...icon.Props) templ.Component) {
+	@button.Button(button.Props{
+		Variant: button.VariantGhost,
+		Size:    button.SizeIconSm,
+		Class:   "text-foreground/80 hover:text-foreground",
+		Attributes: templ.Attributes{
+			"aria-label":  label,
+			"title":       tip,
+			"hx-post":     string(href(ctx, "/episodes/status")),
+			"hx-swap":     "none",
+			"hx-disable":  "this",
+			"hx-vals":     statusVals([]string{r.ID()}, status),
+			"data-action": "",
+		},
+	}) {
+		@busyIcon(ic)
+	}
+}
+
+templ searchButton(sv seriesView, r seriesRow) {
+	@rowAction(rowActionProps{
+		Label: "Search again for " + r.Name(),
+		Tip:   "Search again",
+		URL:   string(href(ctx, "/series/"+strconv.FormatInt(sv.ID, 10)+"/search")),
+		ID:    r.ID(),
+		Icon:  icon.Search,
+	})
+}
+
+// seriesBulkBar acts on the selected episodes. It's outside the seasons, so no push touches
+// it, and each button posts only the selected episodes it applies to, and is disabled when
+// there are none. Ignore and Delete ask first, with counts.
+templ seriesBulkBar(seriesID int64) {
+	<div
+		id="series-bulk-bar"
+		x-cloak
+		x-show="count > 0"
+		x-transition:enter="transition duration-200 ease-out motion-reduce:transition-none"
+		x-transition:enter-start="translate-y-4 opacity-0"
+		x-transition:enter-end="translate-y-0 opacity-100"
+		x-transition:leave="transition duration-150 ease-in motion-reduce:transition-none"
+		x-transition:leave-start="translate-y-0 opacity-100"
+		x-transition:leave-end="translate-y-4 opacity-0"
+		role="toolbar"
+		aria-label="Selected episodes"
+		class="fixed inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-[color-mix(in_oklch,var(--primary)_18%,var(--popover))] px-3 py-2 shadow-lg shadow-primary/10 md:sticky md:inset-x-auto md:bottom-4"
+	>
+		<span class="mr-auto text-sm font-medium tabular-nums" role="status" aria-live="polite" x-text="count === 1 ? '1 selected' : count + ' selected'"></span>
+		@bulkButton(string(href(ctx, "/episodes/status")), icon.Plus, "Want", "Want the selected episodes that are ignored", templ.Attributes{
+			":hx-vals":  "vals(wantIDs, {status: 'need'})",
+			":disabled": "!wantIDs.length",
+		})
+		@bulkButton(string(href(ctx, "/series/"+strconv.FormatInt(seriesID, 10)+"/search")), icon.Search, "Search again", "Search again for the selected episodes that are wanted", templ.Attributes{
+			":hx-vals":  "vals(searchIDs)",
+			":disabled": "!searchIDs.length",
+		})
+		@bulkButton(string(href(ctx, "/queue/cancel")), icon.Ban, "Ignore", "Ignore the selected episodes", templ.Attributes{
+			":hx-vals":           "vals(ignoreIDs)",
+			":disabled":          "!ignoreIDs.length",
+			"hx-confirm":         "Ignore the selected episodes?",
+			":hx-confirm":        "ignoreQuestion",
+			":data-confirm-text": "ignoreText",
+			"data-confirm-label": "Ignore",
+		})
+		@bulkButton(string(href(ctx, "/episodes/delete")), icon.Trash2, "Delete", "Delete the selected episodes' files, and ignore them", templ.Attributes{
+			":hx-vals":                 "vals(deleteIDs)",
+			":disabled":                "!deleteIDs.length",
+			"hx-confirm":               "Delete the selected episodes' files?",
+			":hx-confirm":              "deleteQuestion",
+			":data-confirm-text":       "deleteText",
+			"data-confirm-label":       "Delete",
+			"data-confirm-destructive": "",
+		})
+		@button.Button(button.Props{
+			Variant: button.VariantGhost,
+			Size:    button.SizeSm,
+			Attributes: templ.Attributes{
+				"x-on:click": "clear()",
+				"title":      "Clear the selection",
+				"aria-label": "Clear the selection",
+			},
+		}) {
+			@icon.X(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
+			<span class="pointer-fine:hidden">Done</span>
+		}
+	</div>
+}
+
+templ bulkButton(url string, ic func(...icon.Props) templ.Component, label, tip string, attrs templ.Attributes) {
+	@button.Button(button.Props{
+		Variant: button.VariantSecondary,
+		Size:    button.SizeSm,
+		Class:   bulkBusy,
+		Attributes: mergeAttrs(templ.Attributes{
+			"hx-post": url,
+			"hx-swap": "none",
+			"title":   tip,
+		}, attrs),
+	}) {
+		@busyIcon(ic)
+		{ label }
+	}
+}

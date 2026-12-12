@@ -9,6 +9,18 @@ import (
 	"go.urandom.ca/stagehand/internal/log"
 )
 
+// Label is how a provider is named to people, as its owners write it, where its name is what
+// configuration calls it.
+func Label(name string) string {
+	switch name {
+	case "thetvdb":
+		return "TheTVDB"
+	case "tvmaze":
+		return "TVmaze"
+	}
+	return name
+}
+
 // Options describe which providers to build and how.
 //
 // Configuration is not read here. The caller resolves its own settings and hands over the

@@ -71,6 +71,15 @@ func (w *Web) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /library/add/banner", w.handleAddBanner)
 	mux.HandleFunc("POST /library/add", w.handleAdd)
 	mux.HandleFunc("GET /series/{id}", w.handleSeries)
+	mux.HandleFunc("POST /series/{id}/settings", w.handleSeriesSetting)
+	mux.HandleFunc("POST /series/{id}/provider", w.handleSeriesProvider)
+	mux.HandleFunc("GET /series/{id}/orderings", w.handleSeriesOrderings)
+	mux.HandleFunc("POST /series/{id}/ordering", w.handleSeriesOrdering)
+	mux.HandleFunc("POST /series/{id}/refresh", w.handleSeriesRefresh)
+	mux.HandleFunc("POST /series/{id}/check", w.handleSeriesCheck)
+	mux.HandleFunc("POST /series/{id}/remove", w.handleSeriesRemove)
+	mux.HandleFunc("POST /series/{id}/search", w.action("Couldn't search again", w.handleSeriesSearch))
+	mux.HandleFunc("POST /episodes/status", w.action("Couldn't change what's wanted", w.handleEpisodeStatus))
 	mux.HandleFunc("GET /upcoming", w.page(page{Title: "Upcoming", Section: sectionUpcoming}))
 	mux.HandleFunc("GET /settings", w.handleSettings)
 	mux.HandleFunc("POST /settings/test-toast", w.handleTestToast)
@@ -85,19 +94,6 @@ func (w *Web) page(p page) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
 		w.render(rw, r, http.StatusOK, placeholderPage(p))
 	}
-}
-
-func (w *Web) handleSeries(rw http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		w.handleNotFound(rw, r)
-		return
-	}
-	// The series isn't looked up yet, so any well-formed id gets a page.
-	w.render(rw, r, http.StatusOK, placeholderPage(page{
-		Title:   "Series " + strconv.FormatInt(id, 10),
-		Section: sectionLibrary,
-	}))
 }
 
 func (w *Web) handleNotFound(rw http.ResponseWriter, r *http.Request) {

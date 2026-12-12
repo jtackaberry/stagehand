@@ -654,11 +654,21 @@ func (s *Store) SetQueuePositions(ctx context.Context, episodeIDs []int64) error
 
 // Retrievals implements store.Store.
 func (s *Store) Retrievals(ctx context.Context, since time.Time) ([]store.Retrieval, error) {
+	return s.retrievals(ctx, `c.retrieved_at >= ?`, formatTime(since))
+}
+
+// SeriesRetrievals implements store.Store.
+func (s *Store) SeriesRetrievals(ctx context.Context, seriesID int64) ([]store.Retrieval, error) {
+	return s.retrievals(ctx, `e.series_id = ? AND c.retrieved_at IS NOT NULL`, seriesID)
+}
+
+// retrievals lists the finished downloads the condition picks, most recent first.
+func (s *Store) retrievals(ctx context.Context, where string, args ...any) ([]store.Retrieval, error) {
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT e.id, e.series_id, s.name, e.season, e.episode, c.id, c.filename, c.size, c.retrieved_at, e.filename,
 			e.name, e.airdate, s.identifier
 		FROM episode_candidates c JOIN episodes e ON e.id = c.episode_id JOIN series s ON s.id = e.series_id
-		WHERE c.retrieved_at >= ? ORDER BY c.retrieved_at DESC, c.id DESC`, formatTime(since))
+		WHERE `+where+` ORDER BY c.retrieved_at DESC, c.id DESC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("reading finished downloads: %w", err)
 	}

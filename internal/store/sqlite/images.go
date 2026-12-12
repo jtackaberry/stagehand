@@ -2,13 +2,39 @@ package sqlite
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
 
+	"modernc.org/sqlite"
+
 	"go.urandom.ca/stagehand/internal/store"
 )
+
+// imageHash is the digest of an image's bytes that names its version: the first 8 bytes of
+// its SHA-256, in hex. That's plenty to tell one series' successive banners apart.
+func imageHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:8])
+}
+
+// The migration that added the hash column fills it in for images already cached, and SQLite
+// has no hash function to do it with, so the store gives it ours. Registering is global to
+// the driver, and every connection opened afterwards has it.
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction("stagehand_image_hash", 1,
+		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			data, ok := args[0].([]byte)
+			if !ok {
+				return nil, fmt.Errorf("stagehand_image_hash takes a blob, not %T", args[0])
+			}
+			return imageHash(data), nil
+		})
+}
 
 // SeriesImageURLs implements store.Store.
 func (s *Store) SeriesImageURLs(ctx context.Context, seriesID int64) (map[store.ImageKind]string, error) {
@@ -29,19 +55,20 @@ func (s *Store) SeriesImageURLs(ctx context.Context, seriesID int64) (map[store.
 }
 
 // SeriesWithImage implements store.Store.
-func (s *Store) SeriesWithImage(ctx context.Context, kind store.ImageKind) (map[int64]bool, error) {
-	rows, err := s.reader.QueryContext(ctx, `SELECT series_id FROM series_images WHERE kind = ?`, string(kind))
+func (s *Store) SeriesWithImage(ctx context.Context, kind store.ImageKind) (map[int64]string, error) {
+	rows, err := s.reader.QueryContext(ctx, `SELECT series_id, hash FROM series_images WHERE kind = ?`, string(kind))
 	if err != nil {
 		return nil, fmt.Errorf("reading which series have a %s: %w", kind, err)
 	}
 	defer rows.Close()
-	out := map[int64]bool{}
+	out := map[int64]string{}
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var hash string
+		if err := rows.Scan(&id, &hash); err != nil {
 			return nil, fmt.Errorf("reading which series have a %s: %w", kind, err)
 		}
-		out[id] = true
+		out[id] = hash
 	}
 	return out, rows.Err()
 }
@@ -50,8 +77,8 @@ func (s *Store) SeriesWithImage(ctx context.Context, kind store.ImageKind) (map[
 func (s *Store) SeriesImage(ctx context.Context, seriesID int64, kind store.ImageKind) (*store.SeriesImage, error) {
 	img := &store.SeriesImage{Kind: kind}
 	var fetched string
-	err := s.reader.QueryRowContext(ctx, `SELECT url, data, fetched_at FROM series_images
-		WHERE series_id = ? AND kind = ?`, seriesID, string(kind)).Scan(&img.URL, &img.Data, &fetched)
+	err := s.reader.QueryRowContext(ctx, `SELECT url, data, hash, fetched_at FROM series_images
+		WHERE series_id = ? AND kind = ?`, seriesID, string(kind)).Scan(&img.URL, &img.Data, &img.Hash, &fetched)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("series %d's %s: %w", seriesID, kind, store.ErrNotFound)
 	}
@@ -73,11 +100,11 @@ func (s *Store) SetSeriesImage(ctx context.Context, seriesID int64, img store.Se
 	if at.IsZero() {
 		at = time.Now()
 	}
-	_, err := s.writer.ExecContext(ctx, `INSERT INTO series_images (series_id, kind, url, data, fetched_at)
-		VALUES (?, ?, ?, ?, ?)
+	_, err := s.writer.ExecContext(ctx, `INSERT INTO series_images (series_id, kind, url, data, hash, fetched_at)
+		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT (series_id, kind) DO UPDATE SET url = excluded.url, data = excluded.data,
-			fetched_at = excluded.fetched_at`,
-		seriesID, string(img.Kind), img.URL, img.Data, formatTime(at))
+			hash = excluded.hash, fetched_at = excluded.fetched_at`,
+		seriesID, string(img.Kind), img.URL, img.Data, imageHash(img.Data), formatTime(at))
 	if err != nil {
 		return fmt.Errorf("storing series %d's %s: %w", seriesID, img.Kind, err)
 	}

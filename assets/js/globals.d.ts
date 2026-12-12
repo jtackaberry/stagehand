@@ -20,6 +20,8 @@ declare global {
 
   interface Htmx {
     config: {
+      /** A selector: elements matching it are left as they are by a morph. */
+      morphSkip: string;
       /** A selector: elements matching it keep their children through a morph. */
       morphSkipChildren: string;
       /** Attribute name prefixes a morph leaves alone. */

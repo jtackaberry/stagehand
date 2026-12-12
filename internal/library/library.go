@@ -45,7 +45,7 @@ type Store interface {
 	ListSeries(ctx context.Context) ([]*tv.Series, error)
 	PromoteEpisodes(ctx context.Context, episodeIDs []int64) (int, error)
 	SeriesImageURLs(ctx context.Context, seriesID int64) (map[store.ImageKind]string, error)
-	SeriesWithImage(ctx context.Context, kind store.ImageKind) (map[int64]bool, error)
+	SeriesWithImage(ctx context.Context, kind store.ImageKind) (map[int64]string, error)
 	SetSeriesImage(ctx context.Context, seriesID int64, img store.SeriesImage) error
 	ProviderState(ctx context.Context, provider string) (store.ProviderState, error)
 	RecordSyncAttempt(ctx context.Context, provider string, at time.Time) error
@@ -349,46 +349,62 @@ func applyCatalogue(set *tv.ReconciledSet, catalogue Catalogue, sched tv.Schedul
 }
 
 // Refresh re-fetches a series and merges the result into the store.
-func (l *Library) Refresh(seriesID int64) *task.Handle {
-	return l.tasks.Start(task.KindRefresh, fmt.Sprintf("series:%d", seriesID), func(ctx context.Context, em task.Emitter) error {
-		em.Progress(0, 0, fmt.Sprintf("refreshing series %d", seriesID))
-		_, err := l.refresh(ctx, seriesID)
-		return err
-	})
+func (l *Library) Refresh(seriesID int64) *task.Future[RefreshResult] {
+	scope := task.Scope{SeriesIDs: []int64{seriesID}}
+	return task.StartScoped(l.tasks, task.KindRefresh, fmt.Sprintf("series:%d", seriesID), scope,
+		func(ctx context.Context, em task.Emitter) (RefreshResult, error) {
+			em.Progress(0, 0, fmt.Sprintf("refreshing series %d", seriesID))
+			return l.refresh(ctx, seriesID)
+		})
+}
+
+// RefreshResult is what refreshing a series did.
+type RefreshResult struct {
+	// New counts the episodes the refresh added.
+	New int
+	// Failed names the providers other than the preferred one that couldn't be fetched,
+	// which the refresh carried on without.
+	Failed []string
 }
 
 // RefreshAll refreshes every series, carrying on past failures. It fails if any series did,
 // after trying them all, since one provider error shouldn't stop the rest from updating.
 func (l *Library) RefreshAll() *task.Handle {
-	return l.tasks.Start(task.KindRefresh, "series:all", func(ctx context.Context, em task.Emitter) error {
-		all, err := l.store.ListSeries(ctx)
-		if err != nil {
+	// It covers every series, so each one's page shows it as refreshing.
+	f := task.StartScoped(l.tasks, task.KindRefresh, "series:all", task.Scope{All: true}, func(ctx context.Context, em task.Emitter) (struct{}, error) {
+		return struct{}{}, l.refreshAll(ctx, em)
+	})
+	return f.Handle
+}
+
+func (l *Library) refreshAll(ctx context.Context, em task.Emitter) error {
+	all, err := l.store.ListSeries(ctx)
+	if err != nil {
+		return err
+	}
+	var failed []string
+	for i, s := range all {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var failed []string
-		for i, s := range all {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			// Current counts series finished, so this reads as "i of n done, now on this one".
-			em.Progress(int64(i), int64(len(all)), "refreshing "+s.Name)
-			if _, err := l.refresh(ctx, s.ID); err != nil {
-				log.Warn("refresh failed", "series", s.ID, "name", s.Name, "error", err)
-				em.Log(fmt.Sprintf("%s: %v", s.Name, err))
-				failed = append(failed, s.Name)
-			}
+		// Current counts series finished, so this reads as "i of n done, now on this one".
+		em.Progress(int64(i), int64(len(all)), "refreshing "+s.Name)
+		if _, err := l.refresh(ctx, s.ID); err != nil {
+			log.Warn("refresh failed", "series", s.ID, "name", s.Name, "error", err)
+			em.Log(fmt.Sprintf("%s: %v", s.Name, err))
+			failed = append(failed, s.Name)
 		}
-		em.Progress(int64(len(all)), int64(len(all)), "")
-		if n, err := l.store.PurgeCache(ctx, l.opts.Now().Add(-l.opts.CacheMaxStale)); err != nil {
-			log.Warn("purging the provider cache failed", "error", err)
-		} else if n > 0 {
-			log.Debug("provider cache purged", "entries", n)
-		}
-		if len(failed) > 0 {
-			return fmt.Errorf("%d of %d series failed to refresh: %s", len(failed), len(all), strings.Join(failed, ", "))
-		}
-		return nil
-	})
+	}
+	em.Progress(int64(len(all)), int64(len(all)), "")
+	if n, err := l.store.PurgeCache(ctx, l.opts.Now().Add(-l.opts.CacheMaxStale)); err != nil {
+		log.Warn("purging the provider cache failed", "error", err)
+	} else if n > 0 {
+		log.Debug("provider cache purged", "entries", n)
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("%d of %d series failed to refresh: %s", len(failed), len(all), strings.Join(failed, ", "))
+	}
+	return nil
 }
 
 // ErrConfirmationNeeded means an operation would change something the user may not expect,
@@ -415,7 +431,8 @@ func (l *Library) SwitchPreferred(req SwitchRequest) *task.Future[tv.EpisodePlan
 	// an unconfirmed switch's refusal. Switches that differ race in the store instead, which
 	// refuses whichever loses.
 	key := fmt.Sprintf("preferred:%d:%s:%t", req.SeriesID, req.Provider, req.Confirmed)
-	return task.Start(l.tasks, task.KindRefresh, key, func(ctx context.Context, em task.Emitter) (tv.EpisodePlan, error) {
+	scope := task.Scope{SeriesIDs: []int64{req.SeriesID}}
+	return task.StartScoped(l.tasks, task.KindRefresh, key, scope, func(ctx context.Context, em task.Emitter) (tv.EpisodePlan, error) {
 		return l.switchPreferred(ctx, em, req)
 	})
 }
@@ -488,37 +505,35 @@ func WarnsOfConflicts(s *tv.Series) bool {
 	return s.WarnConflicts && !s.ConflictAcked && s.ConflictRatio > ConflictThreshold
 }
 
-// refresh refreshes a series, building the refresh again if the preferred provider changed
+// refresh refreshes one series, building the refresh again if the preferred provider changed
 // while it was being fetched. Once is enough: losing that race twice in a row takes a user
 // changing provider back and forth, and the next refresh will catch up anyway.
-// refresh refreshes one series, and returns the providers other than the preferred one that
-// couldn't be fetched, since the refresh carries on without them.
-func (l *Library) refresh(ctx context.Context, seriesID int64) ([]string, error) {
-	failed, err := l.refreshOnce(ctx, seriesID)
+func (l *Library) refresh(ctx context.Context, seriesID int64) (RefreshResult, error) {
+	res, err := l.refreshOnce(ctx, seriesID)
 	if errors.Is(err, store.ErrPreferredChanged) {
 		log.Debug("preferred provider changed during refresh, retrying", "series", seriesID)
-		failed, err = l.refreshOnce(ctx, seriesID)
+		res, err = l.refreshOnce(ctx, seriesID)
 	}
-	return failed, err
+	return res, err
 }
 
-func (l *Library) refreshOnce(ctx context.Context, seriesID int64) ([]string, error) {
+func (l *Library) refreshOnce(ctx context.Context, seriesID int64) (RefreshResult, error) {
 	s, err := l.store.Series(ctx, seriesID)
 	if err != nil {
-		return nil, err
+		return RefreshResult{}, err
 	}
 	if _, ok := s.Providers[s.Preferred]; !ok {
-		return nil, fmt.Errorf("series %d (%s) has no %s id to refresh from", s.ID, s.Name, s.Preferred)
+		return RefreshResult{}, fmt.Errorf("series %d (%s) has no %s id to refresh from", s.ID, s.Name, s.Preferred)
 	}
 
 	// An explicit refresh asks every provider afresh: that's what refreshing means.
 	refresh, res, failed, err := l.collect(ctx, s, mustAsk)
 	if err != nil {
-		return nil, err
+		return RefreshResult{}, err
 	}
 	plan, err := l.store.ApplyRefresh(ctx, seriesID, refresh)
 	if err != nil {
-		return nil, fmt.Errorf("storing %s: %w", s.Name, err)
+		return RefreshResult{}, fmt.Errorf("storing %s: %w", s.Name, err)
 	}
 	l.changed(seriesID)
 	reportPlan(s, plan)
@@ -532,7 +547,7 @@ func (l *Library) refreshOnce(ctx context.Context, seriesID int64) ([]string, er
 				"ratio", fmt.Sprintf("%.2f", res.Ratio), "conflicts", res.RealConflicts)
 		}
 	}
-	return failed, nil
+	return RefreshResult{New: len(plan.Insert), Failed: failed}, nil
 }
 
 // collect builds a refresh of s from every provider that knows it, as s describes it: its

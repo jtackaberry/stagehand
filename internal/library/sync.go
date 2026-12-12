@@ -135,7 +135,7 @@ func (l *Library) sync(ctx context.Context, em task.Emitter) (SyncResult, error)
 			return SyncResult{}, err
 		}
 		em.Progress(int64(i), int64(len(queue)), "refreshing "+names[id])
-		missing, err := l.refresh(ctx, id)
+		res, err := l.refresh(ctx, id)
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			// Unsubscribed since the sync began, so there's nothing to refresh.
@@ -146,7 +146,7 @@ func (l *Library) sync(ctx context.Context, em task.Emitter) (SyncResult, error)
 		default:
 			refreshed++
 		}
-		outcomes[id] = outcome{err, missing}
+		outcomes[id] = outcome{err, res.Failed}
 	}
 	em.Progress(int64(len(queue)), int64(len(queue)), "")
 	// Cancelled during the last refresh: say so, rather than recording outcomes the

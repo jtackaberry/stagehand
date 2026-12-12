@@ -1,0 +1,86 @@
+package web
+
+import (
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"go.urandom.ca/stagehand/internal/events"
+	"go.urandom.ca/stagehand/internal/manager"
+	"go.urandom.ca/stagehand/internal/tv"
+)
+
+// The page opens the season with the next episode to air, or else the latest aired, and lists
+// seasons newest first with the specials last.
+func TestSeasons(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	ep := func(season, episode int, airdate string) manager.EpisodeFacts {
+		return manager.EpisodeFacts{Episode: &tv.Episode{ID: int64(season*100 + episode), Season: season, Episode: episode, Airdate: airdate}}
+	}
+	for _, c := range []struct {
+		name string
+		eps  []manager.EpisodeFacts
+		want int
+	}{
+		{"next to air", []manager.EpisodeFacts{ep(1, 1, "2025-01-01"), ep(2, 1, "2026-05-01"), ep(2, 2, "2026-07-01"), ep(3, 1, "2026-09-01")}, 2},
+		{"latest aired", []manager.EpisodeFacts{ep(1, 1, "2025-01-01"), ep(2, 1, "2026-05-01"), ep(0, 1, "2026-05-20")}, 2},
+		{"no dates", []manager.EpisodeFacts{ep(1, 1, ""), ep(2, 1, ""), ep(0, 1, "")}, 2},
+		{"only specials", []manager.EpisodeFacts{ep(0, 1, ""), ep(0, 2, "")}, 0},
+	} {
+		if got := currentSeason(c.eps, now, tv.Schedule{}); got != c.want {
+			t.Errorf("%s: current season %d, want %d", c.name, got, c.want)
+		}
+	}
+
+	var rows []seriesRow
+	for _, f := range []manager.EpisodeFacts{ep(0, 1, ""), ep(1, 1, ""), ep(1, 2, ""), ep(2, 1, ""), ep(10, 1, "")} {
+		rows = append(rows, seriesRow{Facts: f, State: manager.EpisodeState{State: manager.StateIgnored}})
+	}
+	seasons := groupSeasons(rows, 1)
+	var order []int
+	for _, s := range seasons {
+		order = append(order, s.Number)
+	}
+	if want := []int{10, 2, 1, 0}; len(order) != len(want) || order[0] != 10 || order[1] != 2 || order[2] != 1 || order[3] != 0 {
+		t.Errorf("seasons in order %v, want %v", order, want)
+	}
+	if s := seasons[2]; !s.Current || len(s.Rows) != 2 || len(s.Counts) != 1 || s.Counts[0].N != 2 {
+		t.Errorf("season 1 = %+v, want current with its 2 episodes counted", s)
+	}
+}
+
+// A series page listens to its own series, to changes another process made (which name no
+// series), and to operations covering it, and to nothing else's.
+func TestAboutSeries(t *testing.T) {
+	about := aboutSeries(3)
+	for _, c := range []struct {
+		ev   events.Event
+		want bool
+	}{
+		{events.Event{Topic: events.TopicSeries, SeriesID: 3}, true},
+		{events.Event{Topic: events.TopicSeries, SeriesID: 4}, false},
+		{events.Event{Topic: events.TopicSeries}, true},
+		{events.Event{Topic: events.TopicQueue}, true},
+		{events.Event{Topic: events.TopicTask, Task: &events.Task{SeriesIDs: []int64{3}}}, true},
+		{events.Event{Topic: events.TopicTask, Task: &events.Task{All: true}}, true},
+		{events.Event{Topic: events.TopicTask, Task: &events.Task{SeriesIDs: []int64{4}}}, false},
+	} {
+		if got := about(c.ev); got != c.want {
+			t.Errorf("%+v: %t, want %t", c.ev, got, c.want)
+		}
+	}
+}
+
+// A switch posts a hidden false ahead of its checkbox, so a switch turned on sends both, and
+// the setting saved is the last.
+func TestSwitchSettingSendsLastValue(t *testing.T) {
+	form := url.Values{"paused": {"false", "true"}}
+	req := httptest.NewRequest("POST", "/series/1/settings", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	field, value, err := settingFromForm(req)
+	if err != nil || field != "paused" || value != "true" {
+		t.Errorf("got %q=%q, %v; want paused=true", field, value, err)
+	}
+}

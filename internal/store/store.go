@@ -202,9 +202,10 @@ type Store interface {
 	// SeriesImageURLs returns, by kind, where each of a series' cached images came from,
 	// without the images themselves.
 	SeriesImageURLs(ctx context.Context, seriesID int64) (map[ImageKind]string, error)
-	// SeriesWithImage returns the ids of the series that have a cached image of the kind, so
-	// a page can leave out the images it would only get a 404 for.
-	SeriesWithImage(ctx context.Context, kind ImageKind) (map[int64]bool, error)
+	// SeriesWithImage returns, for each series that has a cached image of the kind, the
+	// image's hash (as SeriesImage.Hash), so a page can leave out the images it would only get
+	// a 404 for, and name the version of those it shows.
+	SeriesWithImage(ctx context.Context, kind ImageKind) (map[int64]string, error)
 	// SeriesImage returns one of a series' cached images, or ErrNotFound.
 	SeriesImage(ctx context.Context, seriesID int64, kind ImageKind) (*SeriesImage, error)
 	// SetSeriesImage caches an image of a series, replacing any of the same kind.
@@ -351,6 +352,9 @@ type Store interface {
 
 	// Retrievals lists the downloads finished at or after since, most recent first.
 	Retrievals(ctx context.Context, since time.Time) ([]Retrieval, error)
+	// SeriesRetrievals lists every finished download of a series' episodes, most recent
+	// first, so an episode's first is the download that made the file it has (if it has one).
+	SeriesRetrievals(ctx context.Context, seriesID int64) ([]Retrieval, error)
 
 	// TempPathInUse reports whether a temp path is held by an active claim, or recorded by a
 	// candidate that could still be claimed to resume it. A partial nobody can use is stray.
@@ -552,9 +556,12 @@ const (
 // rather than sending every browser to a provider, and the URL they came from, which says
 // whether they're out of date.
 type SeriesImage struct {
-	Kind      ImageKind
-	URL       string
-	Data      []byte
+	Kind ImageKind
+	URL  string
+	Data []byte
+	// Hash is a digest of Data, which the store computes as it saves the image. It changes
+	// whenever the image does, so it can name the image's version in a URL.
+	Hash      string
 	FetchedAt time.Time
 }
 

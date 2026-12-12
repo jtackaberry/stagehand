@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"go.urandom.ca/stagehand/internal/download"
 	"go.urandom.ca/stagehand/internal/library"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/provider"
@@ -24,8 +25,8 @@ type LibraryEntry struct {
 	// Have is how many of its episodes are downloaded, and Wanted how many are wanted: the
 	// status need or forced, as `episodes list --needed` counts them.
 	Have, Wanted int
-	// Banner says the series has a banner cached to show.
-	Banner bool
+	// Banner is the hash of the series' cached banner, empty when it has none.
+	Banner string
 }
 
 // LibraryEntries lists every subscribed series, by name, with the counts a list shows. The
@@ -347,4 +348,86 @@ func previewError(err error) error {
 		return invalidf("%w", err)
 	}
 	return err
+}
+
+// SeriesDetail is one series as its page shows it: the series, the facts about every one of
+// its episodes, and what's known about their files.
+type SeriesDetail struct {
+	Series *tv.Series
+	// Facts are about every episode, in season and episode order.
+	Facts *Facts
+	// Releases names, by episode id, the version whose download made the file the episode
+	// has, for episodes with a file that came from a download.
+	Releases map[int64]string
+	// Banner is the hash of the series' cached banner, empty when it has none.
+	Banner string
+	// Audio is the series' audio preference resolved to languages, most preferred first, and
+	// Original the language "original" stands for, empty when that's unknown. DefaultAudio is
+	// the preference the series inherits when it has none of its own.
+	Audio        []string
+	Original     string
+	DefaultAudio []string
+	// Dir is the series' directory, resolved against misc.tvdir.
+	Dir string
+	// Providers are the providers enabled, in preference order, which the series can be
+	// switched to. It's empty when they couldn't be built.
+	Providers []string
+	// Orderings are the episode orderings the preferred provider publishes the series in, if
+	// they've been asked for recently (OrderingsKnown), or why asking failed (OrderingsErr).
+	// Asking costs a request, so this never asks: Orderings does.
+	Orderings      []provider.Ordering
+	OrderingsErr   error
+	OrderingsKnown bool
+}
+
+// SeriesDetail gathers what a series' page shows. It fails with store.ErrNotFound when there's
+// no such series.
+func (m *Manager) SeriesDetail(ctx context.Context, seriesID int64) (*SeriesDetail, error) {
+	st, err := m.store()
+	if err != nil {
+		return nil, err
+	}
+	s, err := st.Series(ctx, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	eps, err := st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &s.ID})
+	if err != nil {
+		return nil, err
+	}
+	facts, err := m.EpisodeFacts(ctx, eps)
+	if err != nil {
+		return nil, err
+	}
+	out := &SeriesDetail{Series: s, Facts: facts, Releases: map[int64]string{}}
+	got, err := st.SeriesRetrievals(ctx, s.ID)
+	if err != nil {
+		return nil, err
+	}
+	have := map[int64]bool{}
+	for _, e := range eps {
+		have[e.ID] = e.Filename != ""
+	}
+	for _, r := range got {
+		// Most recent first, so an episode's first is the one its file came from.
+		if _, ok := out.Releases[r.EpisodeID]; !ok && have[r.EpisodeID] {
+			out.Releases[r.EpisodeID] = r.Release
+		}
+	}
+	if banners, err := st.SeriesWithImage(ctx, store.ImageBanner); err == nil {
+		out.Banner = banners[s.ID]
+	} else {
+		log.Debug("couldn't read which series have banners", "error", err)
+	}
+	cfg := m.config(ctx)
+	out.DefaultAudio = cfg.Misc.Audio
+	out.Audio, out.Original = s.AudioLanguages(cfg.Misc.Audio, cfg.Misc.Language)
+	out.Dir = download.SeriesDir(cfg, s)
+	out.Orderings, out.OrderingsKnown, out.OrderingsErr = m.CachedOrderings(s)
+	if reg, err := m.Providers(ctx); err == nil {
+		out.Providers = reg.Names()
+	} else {
+		log.Debug("couldn't list the providers", "error", err)
+	}
+	return out, nil
 }

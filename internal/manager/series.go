@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/library"
 	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/provider"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/task"
 	"go.urandom.ca/stagehand/internal/tv"
@@ -64,6 +66,95 @@ func (m *Manager) AddSeries(ctx context.Context, req library.AddRequest) (*task.
 	return f, nil
 }
 
+// RefreshSeries refreshes a series' details and episodes from its providers, as
+// library.Refresh does. Every open web page is told how it went with a toast when it ends: the
+// one that asked may be long gone, and others want to know.
+func (m *Manager) RefreshSeries(ctx context.Context, seriesID int64) (*task.Future[library.RefreshResult], error) {
+	lib, err := m.Library(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f := lib.Refresh(seriesID)
+	m.announce(f.Handle, func() *events.Toast {
+		res, err := f.Value(context.Background())
+		name := m.seriesName(seriesID)
+		if err != nil {
+			return &events.Toast{Type: events.ToastError, Title: "Couldn't refresh " + name, Description: err.Error()}
+		}
+		t := &events.Toast{Type: events.ToastSuccess, Title: "Refreshed " + name + ": " + newEpisodes(res.New)}
+		if len(res.Failed) > 0 {
+			t.Type = events.ToastWarning
+			labels := make([]string, len(res.Failed))
+			for i, p := range res.Failed {
+				labels[i] = provider.Label(p)
+			}
+			t.Description = "Without " + strings.Join(labels, " and ") + ", which couldn't be reached."
+		}
+		return t
+	})
+	return f, nil
+}
+
+// newEpisodes says how many episodes a refresh added.
+func newEpisodes(n int) string {
+	switch n {
+	case 0:
+		return "no new episodes"
+	case 1:
+		return "1 new episode"
+	}
+	return fmt.Sprintf("%d new episodes", n)
+}
+
+// SwitchPreferred makes another provider the series' preferred one, as
+// library.SwitchPreferred does, and tells every open web page how it went when it ends.
+func (m *Manager) SwitchPreferred(ctx context.Context, req library.SwitchRequest) (*task.Future[tv.EpisodePlan], error) {
+	lib, err := m.Library(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f := lib.SwitchPreferred(req)
+	m.announce(f.Handle, func() *events.Toast {
+		_, err := f.Value(context.Background())
+		name := m.seriesName(req.SeriesID)
+		if err != nil {
+			return &events.Toast{Type: events.ToastError, Title: "Couldn't switch " + name + " to " + provider.Label(req.Provider),
+				Description: err.Error()}
+		}
+		return &events.Toast{Type: events.ToastSuccess, Title: "Switched " + name + " to " + provider.Label(req.Provider)}
+	})
+	return f, nil
+}
+
+// announce publishes the toast toast returns, which waits for the operation to end, unless
+// the operation is announced already. Operations always end, if only by the manager stopping,
+// so this doesn't leak. One the manager stopped isn't announced, since no page is left to
+// hear it.
+func (m *Manager) announce(h *task.Handle, toast func() *events.Toast) {
+	if _, already := m.announcing.LoadOrStore(h.ID(), struct{}{}); already {
+		return
+	}
+	go func() {
+		defer m.announcing.Delete(h.ID())
+		t := toast()
+		if m.ctx.Err() != nil || t == nil {
+			return
+		}
+		m.events.Publish(events.Event{Topic: events.TopicToast, Toast: t})
+	}()
+}
+
+// seriesName is a series' name for a message, or its id if it can't be read (it was removed,
+// say).
+func (m *Manager) seriesName(seriesID int64) string {
+	if st, err := m.store(); err == nil {
+		if s, err := st.Series(context.Background(), seriesID); err == nil {
+			return s.Name
+		}
+	}
+	return fmt.Sprintf("series %d", seriesID)
+}
+
 // searchSettings are the subscription settings that change what a search finds or how it
 // ranks it, so changing one makes the saved candidates out of date.
 var searchSettings = []string{"quality", "identifier", "search_string", "audio"}
@@ -71,8 +162,8 @@ var searchSettings = []string{"quality", "identifier", "search_string", "audio"}
 // UpdateSubscription changes a series' subscription settings, given as setting names and
 // their values in text, as a form or the command line has them, and returns the series as it
 // now is. Settings and values that don't parse fail with ErrInvalid, and nothing changes. The
-// preferred provider isn't among them, since changing it means refetching the episodes:
-// that's library.SwitchPreferred.
+// preferred provider and the episode ordering aren't among them, since changing either means
+// refetching the episodes: that's SwitchPreferred and SwitchOrdering.
 //
 // Changes are acted on. Unpausing asks for a check of the series, to pick up what it wanted
 // while paused, and changing what a search finds asks for a forced one, since the saved
@@ -98,6 +189,12 @@ func (m *Manager) UpdateSubscription(ctx context.Context, seriesID int64, change
 			return nil, err
 		}
 	}
+	// Setting what's set already changes nothing, so it isn't acted on: a form that saves a
+	// field whenever it loses focus would otherwise force a check each time.
+	if sameSubscription(sub, s.Subscription) {
+		log.Debug("subscription unchanged", "series", s.Name)
+		return s, nil
+	}
 	if err := st.UpdateSubscription(ctx, seriesID, sub); err != nil {
 		return nil, err
 	}
@@ -121,12 +218,23 @@ func (m *Manager) UpdateSubscription(ctx context.Context, seriesID int64, change
 	return updated, nil
 }
 
+// sameSubscription says whether two subscriptions are the same settings.
+func sameSubscription(a, b tv.Subscription) bool {
+	return reflect.DeepEqual(a, b) || (len(a.Audio) == 0 && len(b.Audio) == 0 && reflect.DeepEqual(withoutAudio(a), withoutAudio(b)))
+}
+
+// withoutAudio is s with no audio preference, so a nil and an empty one compare equal.
+func withoutAudio(s tv.Subscription) tv.Subscription {
+	s.Audio = nil
+	return s
+}
+
 // setSubscriptionField sets one subscription setting from its text form.
 func setSubscriptionField(sub *tv.Subscription, key, value string) error {
 	var err error
 	switch key {
 	case "ordering":
-		sub.Ordering = value
+		return invalidf("the episode ordering is changed by switching orderings, which fetches the episodes again")
 	case "quality":
 		sub.Quality, err = tv.ParseQuality(value)
 	case "path":

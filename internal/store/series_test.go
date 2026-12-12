@@ -367,8 +367,18 @@ func testSeriesImages(t *testing.T, name string, new backendFunc) {
 	if err != nil || len(urls) != 2 || urls[store.ImagePoster] != "https://example.com/p2.jpg" {
 		t.Errorf("SeriesImageURLs = %v, %v, want the replaced poster and the banner", urls, err)
 	}
-	if img, err := st.SeriesImage(ctx, id, store.ImagePoster); err != nil || string(img.Data) != "p2" || img.FetchedAt.IsZero() {
+	img, err := st.SeriesImage(ctx, id, store.ImagePoster)
+	if err != nil || string(img.Data) != "p2" || img.FetchedAt.IsZero() {
 		t.Errorf("SeriesImage = %+v, %v, want the replacement", img, err)
+	}
+	// The hash names the image's content, so it changed with the replacement, and the list of
+	// series with a poster carries the same one.
+	posters, err := st.SeriesWithImage(ctx, store.ImagePoster)
+	if err != nil || img.Hash == "" || posters[id] != img.Hash {
+		t.Errorf("SeriesWithImage = %v, %v, want %q for series %d", posters, err, img.Hash, id)
+	}
+	if banner, _ := st.SeriesImage(ctx, id, store.ImageBanner); banner == nil || banner.Hash == img.Hash {
+		t.Errorf("banner and poster share a hash (%q) though their bytes differ", img.Hash)
 	}
 	if _, err := st.RemoveSeries(ctx, id); err != nil {
 		t.Fatal(err)

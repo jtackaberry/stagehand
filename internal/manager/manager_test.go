@@ -21,6 +21,7 @@ import (
 	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/download"
 	"go.urandom.ca/stagehand/internal/retrieve"
+	"go.urandom.ca/stagehand/internal/provider"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
 
@@ -826,6 +827,14 @@ func TestUpdateSubscription(t *testing.T) {
 	if sc := pending(); !sc.forced(id) {
 		t.Errorf("changing the search string asked for %+v, want a forced check of series %d", sc, id)
 	}
+	// A form saving a field as it loses focus sends what's set already, which mustn't force
+	// another search each time.
+	if _, err := e.m.UpdateSubscription(ctx, id, map[string]string{"search_string": "Another Name", "audio": ""}); err != nil {
+		t.Fatal(err)
+	}
+	if sc := pending(); !sc.empty() {
+		t.Errorf("setting what's set already asked for %+v, want nothing", sc)
+	}
 }
 
 // serveInBackground runs the queue processor as Run does, until the test ends.
@@ -1280,5 +1289,45 @@ func TestQueueHaltLifts(t *testing.T) {
 				return e.status(e.eps[0]) == tv.StatusHave && e.status(e.eps[1]) == tv.StatusHave
 			})
 		})
+	}
+}
+
+// An ordering must be one the provider lists, its default is stored as no ordering at all, and
+// switching to what's in use already is refused. The provider's list is cached, so the test
+// never asks one.
+func TestSwitchOrderingValidates(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	id := e.series()
+	s, err := e.st.Series(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.m.orderings.Store(orderingsKey(s), cachedOrderings{at: time.Now(), list: []provider.Ordering{
+		{Slug: "official", IsDefault: true}, {Slug: "absolute"},
+	}})
+	ordering := func() string {
+		s, err := e.st.Series(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Ordering
+	}
+
+	if _, err := e.m.SwitchOrdering(ctx, id, "dvd"); !errors.Is(err, ErrInvalid) || ordering() != "" {
+		t.Errorf("an ordering the provider doesn't list = %v, ordering %q; want ErrInvalid and no change", err, ordering())
+	}
+	if _, err := e.m.SwitchOrdering(ctx, id, "official"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("switching to the default while on it = %v, want ErrInvalid", err)
+	}
+	// The refresh it starts fails without a provider to fetch from, which isn't what's tested.
+	if _, err := e.m.SwitchOrdering(ctx, id, "absolute"); err != nil || ordering() != "absolute" {
+		t.Errorf("switching to absolute = %v, ordering %q", err, ordering())
+	}
+	if _, err := e.m.SwitchOrdering(ctx, id, "official"); err != nil || ordering() != "" {
+		t.Errorf("switching back to the default = %v, ordering %q, want it stored as empty", err, ordering())
+	}
+	if _, err := e.m.UpdateSubscription(ctx, id, map[string]string{"ordering": "absolute"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("ordering as a plain setting = %v, want ErrInvalid", err)
 	}
 }

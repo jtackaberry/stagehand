@@ -1,0 +1,509 @@
+// The series page's client state, at three levels: the page (seriesPage: the selection and
+// the bulk bar's rules), each season (season: whether it's open), and each episode row
+// (epRow: whether its details are open).
+//
+// Seasons and rows are morphed by every push, so they carry only what the server knows, as
+// data attributes, and constant x-data expressions, so their components survive. The page
+// component sits on an element no push swaps. It copies the rows' facts into its state after
+// each swap and paints the selection back onto the rows, as the Downloads queue does.
+import { Utils } from './utils.js';
+
+/** How long a press has to last to select a row on a touch screen, in milliseconds. */
+const longPress = 500;
+
+/** How far a finger may wander, in pixels, before a press counts as a scroll instead. */
+const pressSlop = 10;
+
+/** Touch screens get the touch design, decided by the primary pointer, as on Downloads. */
+const coarse = window.matchMedia('(pointer: coarse)');
+
+/** The rows of the page, in page order. */
+const rowSelector = '#series-seasons li[data-id]';
+
+// A settings field being edited is left alone by pushes, so another tab's change can't
+// overwrite what's being typed or chosen. The page marks it while it has focus. The marker is
+// an attribute the server never renders, so the morph is told not to strip it either.
+htmx.config.morphSkip += ', [data-editing]';
+htmx.config.morphIgnore = [...htmx.config.morphIgnore, 'data-editing'];
+
+/**
+ * What the page knows about a row, from its data attributes.
+ *
+ * @typedef {object} RowFacts
+ * @property {string} season
+ * @property {string} name
+ * @property {boolean} wantable
+ * @property {boolean} ignorable
+ * @property {boolean} searchable
+ * @property {boolean} downloading
+ * @property {string} file The episode's file, empty when it has none.
+ */
+
+/**
+ * The page's rows, in page order.
+ *
+ * @param {Element} root
+ * @returns {HTMLElement[]}
+ */
+function seriesRows(root) {
+  return Array.from(root.querySelectorAll(rowSelector), (el) => /** @type {HTMLElement} */ (el));
+}
+
+/**
+ * Reads a row's facts.
+ *
+ * @param {HTMLElement} row
+ * @returns {RowFacts}
+ */
+function factsOf(row) {
+  const d = row.dataset;
+  return {
+    season: d.season ?? '',
+    name: d.name ?? '',
+    wantable: 'wantable' in d,
+    ignorable: 'ignorable' in d,
+    searchable: 'searchable' in d,
+    downloading: 'downloading' in d,
+    file: d.file ?? '',
+  };
+}
+
+/**
+ * Whether two lists hold the same strings in the same order.
+ *
+ * @param {string[]} a
+ * @param {string[]} b
+ * @returns {boolean}
+ */
+function sameList(a, b) {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+/**
+ * Says how many episodes, as a confirmation does.
+ *
+ * @param {number} n
+ * @returns {string}
+ */
+function episodes(n) {
+  return n === 1 ? '1 episode' : `${n} episodes`;
+}
+
+document.addEventListener('alpine:init', () => {
+  Utils.getAlpine().data('seriesPage', () => Utils.$alpine({
+    /** @type {string[]} The selected rows' episode ids, in page order. */
+    selected: [],
+    /** @type {string[]} Every row's episode id, in page order, as the server last rendered. */
+    order: [],
+    /** @type {Record<string, RowFacts>} Each row's facts, by episode id. */
+    facts: {},
+    /** The facts as last read, serialized, so a push that changed nothing changes nothing. */
+    factsKey: '',
+    /** @type {string|null} The checkbox last clicked, where a shift-click range starts. */
+    anchor: null,
+    /** @type {{timer: number, x: number, y: number, id: string}|null} A press that may become long. */
+    press: null,
+    /** Whether a long press just selected a row, so the click that ends it does nothing. */
+    swallowClick: false,
+
+    init() {
+      this.$watch('selected', () => this.paint());
+      this.sync();
+    },
+
+    /**
+     * How many rows are selected.
+     *
+     * @returns {number}
+     */
+    get count() {
+      return this.selected.length;
+    },
+
+    /**
+     * The selected rows the facts say pass a test.
+     *
+     * @param {(f: RowFacts) => boolean} test
+     * @returns {string[]}
+     */
+    selectedWhere(test) {
+      return this.selected.filter((id) => {
+        const f = this.facts[id];
+        return f !== undefined && test(f);
+      });
+    },
+
+    /** @returns {string[]} The selected episodes Want would change. */
+    get wantIDs() {
+      return this.selectedWhere((f) => f.wantable);
+    },
+
+    /** @returns {string[]} The selected episodes Ignore would change. */
+    get ignoreIDs() {
+      return this.selectedWhere((f) => f.ignorable);
+    },
+
+    /** @returns {string[]} The selected episodes Search again would search for. */
+    get searchIDs() {
+      return this.selectedWhere((f) => f.searchable);
+    },
+
+    /** @returns {string[]} The selected episodes with a file for Delete to delete. */
+    get deleteIDs() {
+      return this.selectedWhere((f) => f.file !== '');
+    },
+
+    /** @returns {string} The bulk Ignore's question. */
+    get ignoreQuestion() {
+      return `Ignore ${episodes(this.ignoreIDs.length)}?`;
+    },
+
+    /** @returns {string} What the bulk Ignore does, said under its question. */
+    get ignoreText() {
+      const downloading = this.ignoreIDs.filter((id) => this.facts[id]?.downloading).length;
+      let text = "They won't be downloaded unless you want them again. Replacements are withdrawn, keeping the files you have.";
+      if (downloading > 0) {
+        text += downloading === 1
+          ? " One is downloading, and stops. What's downloaded so far is kept."
+          : ` ${downloading} are downloading, and stop. What's downloaded so far is kept.`;
+      }
+      return text;
+    },
+
+    /** @returns {string} The bulk Delete's question. */
+    get deleteQuestion() {
+      return `Delete the files of ${episodes(this.deleteIDs.length)}?`;
+    },
+
+    /**
+     * What the bulk Delete does, naming the episodes outside the selection that share a file
+     * with one in it, since deleting the file ignores them too.
+     *
+     * @returns {string}
+     */
+    get deleteText() {
+      const ids = this.deleteIDs;
+      const files = new Set(ids.map((id) => this.facts[id]?.file ?? ''));
+      const chosen = new Set(ids);
+      const others = this.order.filter((id) => !chosen.has(id) && files.has(this.facts[id]?.file ?? '\0'));
+      let text = files.size === 1 ? 'Deletes 1 file, and ignores the episodes.' : `Deletes ${files.size} files, and ignores the episodes.`;
+      if (others.length > 0) {
+        const names = others.map((id) => this.facts[id]?.name ?? id).join(', ');
+        text += others.length === 1
+          ? ` ${names} is in the same file, and is ignored too.`
+          : ` ${names} are in the same files, and are ignored too.`;
+      }
+      return text;
+    },
+
+    /**
+     * The hx-vals of a bulk button: the episodes it acts on, and anything else it sends.
+     *
+     * @param {string[]} ids
+     * @param {Record<string, string>} [extra]
+     * @returns {string}
+     */
+    vals(ids, extra = {}) {
+      return JSON.stringify({ ...extra, id: ids.join(',') });
+    },
+
+    /**
+     * The ids of a season's rows.
+     *
+     * @param {number} season
+     * @returns {string[]}
+     */
+    seasonIDs(season) {
+      const s = String(season);
+      return this.order.filter((id) => this.facts[id]?.season === s);
+    },
+
+    /**
+     * How many of a season's rows are selected.
+     *
+     * @param {number} season
+     * @returns {number}
+     */
+    seasonCount(season) {
+      const sel = new Set(this.selected);
+      return this.seasonIDs(season).filter((id) => sel.has(id)).length;
+    },
+
+    /**
+     * Whether every row of a season is selected, for its select-all box.
+     *
+     * @param {number} season
+     * @returns {boolean}
+     */
+    seasonAll(season) {
+      const n = this.seasonIDs(season).length;
+      return n > 0 && this.seasonCount(season) === n;
+    },
+
+    /**
+     * Whether some but not all of a season's rows are selected: its box's indeterminate state.
+     *
+     * @param {number} season
+     * @returns {boolean}
+     */
+    seasonSome(season) {
+      const n = this.seasonCount(season);
+      return n > 0 && n < this.seasonIDs(season).length;
+    },
+
+    /**
+     * What a season's header says of its selection: nothing when none of it is selected. A
+     * collapsed season's selected rows count, and the header says so.
+     *
+     * @param {number} season
+     * @returns {string}
+     */
+    seasonSelected(season) {
+      const n = this.seasonCount(season);
+      return n ? `${n} selected` : '';
+    },
+
+    /**
+     * Copies the rows' facts after a swap, drops rows that have gone from the selection, and
+     * paints the selection onto rows the morph made. It runs on every swap, progress ticks
+     * included, so it only touches state when something changed.
+     */
+    sync() {
+      const rows = seriesRows(this.$root);
+      const order = rows.map((r) => r.dataset.id ?? '');
+      /** @type {Record<string, RowFacts>} */
+      const facts = {};
+      for (const r of rows) facts[r.dataset.id ?? ''] = factsOf(r);
+      const key = JSON.stringify(facts);
+      if (!sameList(order, this.order)) this.order = order;
+      if (key !== this.factsKey) {
+        this.factsKey = key;
+        this.facts = facts;
+      }
+      const kept = this.order.filter((id) => this.selected.includes(id));
+      if (!sameList(kept, this.selected)) this.selected = kept;
+      this.paint();
+    },
+
+    /** Shows the selection on the rows and their checkboxes. */
+    paint() {
+      const sel = new Set(this.selected);
+      for (const row of seriesRows(this.$root)) {
+        const on = sel.has(row.dataset.id ?? '');
+        // "true", not a bare attribute: the stylesheet's data-selected variant matches
+        // [data-selected="true"].
+        if (on) row.setAttribute('data-selected', 'true');
+        else row.removeAttribute('data-selected');
+        const box = /** @type {HTMLInputElement|null} */ (row.querySelector('[data-row-check]'));
+        if (box) box.checked = on;
+      }
+    },
+
+    /**
+     * Selects or deselects episodes, keeping the selection in page order.
+     *
+     * @param {string[]} ids
+     * @param {boolean} on
+     */
+    set(ids, on) {
+      const next = new Set(this.selected);
+      for (const id of ids) {
+        if (on) next.add(id);
+        else next.delete(id);
+      }
+      this.selected = this.order.filter((id) => next.has(id));
+    },
+
+    /** Clears the selection, which on a touch screen ends selection mode. */
+    clear() {
+      this.selected = [];
+      this.anchor = null;
+    },
+
+    /**
+     * Clears the selection, unless the key was meant for something else: a dialog, which
+     * has focus while it's open, or a field.
+     *
+     * @param {KeyboardEvent} ev
+     */
+    escape(ev) {
+      const t = ev.target;
+      if (ev.defaultPrevented || !this.count) return;
+      if (t instanceof Element && t.closest('[role="dialog"], input:not([type="checkbox"]), textarea, select')) return;
+      this.clear();
+    },
+
+    /**
+     * Handles clicks anywhere on the page: the season and row checkboxes.
+     *
+     * @param {MouseEvent} ev
+     */
+    click(ev) {
+      const t = ev.target;
+      if (!(t instanceof HTMLInputElement)) return;
+      const season = t.dataset.seasonCheck;
+      if (season !== undefined) {
+        this.set(this.seasonIDs(Number(season)), t.checked);
+        this.anchor = null;
+        return;
+      }
+      if (t.hasAttribute('data-row-check')) this.check(t.value, t.checked, ev.shiftKey);
+    },
+
+    /**
+     * A row's checkbox changed. With shift held, every row showing from the last one clicked
+     * to this one takes its new state: within a season, or across seasons that are open.
+     * Rows in a collapsed season between the two are left as they are.
+     *
+     * @param {string} id
+     * @param {boolean} on
+     * @param {boolean} range
+     */
+    check(id, on, range) {
+      const anchor = this.anchor;
+      this.anchor = id;
+      if (!range || anchor === null || anchor === id) {
+        this.set([id], on);
+        return;
+      }
+      const rows = seriesRows(this.$root);
+      const from = rows.findIndex((r) => r.dataset.id === anchor);
+      const to = rows.findIndex((r) => r.dataset.id === id);
+      if (from < 0 || to < 0 || !rows[from].checkVisibility()) {
+        this.set([id], on);
+        return;
+      }
+      const span = rows.slice(Math.min(from, to), Math.max(from, to) + 1).filter((r) => r.checkVisibility());
+      this.set(span.map((r) => r.dataset.id ?? ''), on);
+    },
+
+    /**
+     * Swallows the click that ends a long press, before it reaches a button in the row or
+     * the row's own click. In selection mode on a touch screen, a tap on a row toggles it,
+     * and the row's own click (which opens its details) is told it's been handled.
+     *
+     * @param {MouseEvent} ev
+     */
+    clickCapture(ev) {
+      if (this.swallowClick) {
+        this.swallowClick = false;
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
+      const t = ev.target;
+      if (!coarse.matches || !this.count || !(t instanceof Element)) return;
+      const row = /** @type {HTMLElement|null} */ (t.closest(rowSelector));
+      // The title is a button only so the keyboard can open the details. A tap on it is a
+      // tap on the row.
+      if (!row || t.closest('button:not([data-row-title]), a, input, label, select')) return;
+      const id = row.dataset.id ?? '';
+      this.set([id], !this.selected.includes(id));
+      ev.preventDefault();
+    },
+
+    /**
+     * Starts timing a press on a touch screen, which becomes a selection if it lasts.
+     *
+     * @param {PointerEvent} ev
+     */
+    pointerDown(ev) {
+      this.swallowClick = false;
+      this.cancelPress();
+      if (!coarse.matches || ev.pointerType === 'mouse' || !ev.isPrimary) return;
+      const t = ev.target;
+      if (!(t instanceof Element) || t.closest('button:not([data-row-title]), a, input, select')) return;
+      const row = /** @type {HTMLElement|null} */ (t.closest(rowSelector));
+      if (!row) return;
+      const id = row.dataset.id ?? '';
+      const timer = window.setTimeout(() => {
+        this.press = null;
+        this.set([id], true);
+        this.swallowClick = true;
+      }, longPress);
+      this.press = { timer, x: ev.clientX, y: ev.clientY, id };
+    },
+
+    /**
+     * A finger that moves is scrolling, not pressing.
+     *
+     * @param {PointerEvent} ev
+     */
+    pointerMove(ev) {
+      if (this.press && Math.hypot(ev.clientX - this.press.x, ev.clientY - this.press.y) > pressSlop) {
+        this.cancelPress();
+      }
+    },
+
+    /** The press ended before it was long. */
+    pointerEnd() {
+      this.cancelPress();
+    },
+
+    /** Forgets a press that hasn't become long yet. */
+    cancelPress() {
+      if (this.press) {
+        clearTimeout(this.press.timer);
+        this.press = null;
+      }
+    },
+
+    /**
+     * A long press on a touch screen opens the context menu, which mustn't happen on a row,
+     * where it selects instead.
+     *
+     * @param {MouseEvent} ev
+     */
+    contextMenu(ev) {
+      if (coarse.matches && ev.target instanceof Element && ev.target.closest(rowSelector)) {
+        ev.preventDefault();
+      }
+    },
+
+    /**
+     * Marks a settings field as being edited while it has focus, so pushes leave it alone.
+     *
+     * @param {FocusEvent} ev
+     * @param {boolean} on
+     */
+    editing(ev, on) {
+      const t = ev.target;
+      if (!(t instanceof HTMLElement) || !t.hasAttribute('data-setting')) return;
+      if (on) t.setAttribute('data-editing', '');
+      else t.removeAttribute('data-editing');
+    },
+  }));
+
+  Utils.getAlpine().data('season', () => Utils.$alpine({
+    /** Whether the season's episodes show. */
+    open: false,
+
+    /**
+     * Opens the season if the server says it's the current one. That's read once: after
+     * this the user's choice stands, whatever the server says later.
+     */
+    init() {
+      this.open = this.$el.dataset.defaultOpen === 'true';
+    },
+  }));
+
+  Utils.getAlpine().data('epRow', () => Utils.$alpine({
+    /** Whether the row's details show. */
+    expanded: false,
+
+    /**
+     * Opens or closes the details when the row itself is clicked. Its controls do their own
+     * thing, a click already handled (a tap in selection mode) is left alone, and so is a
+     * click that ends selecting text.
+     *
+     * @param {MouseEvent} ev
+     */
+    toggle(ev) {
+      const t = ev.target;
+      if (ev.defaultPrevented || !(t instanceof Element)) return;
+      if (t.closest('button, a, input, label, select, .row-detail')) return;
+      if (window.getSelection()?.toString()) return;
+      this.expanded = !this.expanded;
+    },
+  }));
+});

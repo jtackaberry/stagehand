@@ -106,6 +106,9 @@ func (m *Manager) NoticeExternalChanges(ctx context.Context) bool {
 		log.Debug("another process changed the database, refreshing live views", "data_version", v)
 		m.publishQueue()
 		m.publishLibrary()
+		// Which series changed isn't known, so this is a series event for none in particular,
+		// which pages showing one series take as being about theirs.
+		m.events.Publish(events.Event{Topic: events.TopicSeries})
 		// The change may have rearranged the queue (a move from the CLI, say), which the
 		// queue processor would otherwise only notice at its next tick.
 		poke(m.queue.wake)
