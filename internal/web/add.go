@@ -294,7 +294,7 @@ func addFormFrom(values url.Values) addForm {
 	return addForm{
 		Provider: strings.TrimSpace(values.Get("provider")), ID: strings.TrimSpace(values.Get("id")),
 		Catalogue: values.Get("catalogue"), Quality: values.Get("quality"), Identifier: values.Get("identifier"),
-		Audio: values.Get("audio"), Auto: values.Get("auto"), DefaultAudio: values.Get("default_audio"),
+		Audio: joinAudio(values["audio"]), Auto: values.Get("auto"), DefaultAudio: values.Get("default_audio"),
 	}
 }
 

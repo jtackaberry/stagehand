@@ -656,6 +656,24 @@ func (s settingsView) searchedAs() string {
 	return "Searched as " + strings.Join(ref.QueryTitles(), "; ") + "."
 }
 
+// defaultAudioNames says what an empty audio preference stands for, in words.
+func (s settingsView) defaultAudioNames() string { return audioNames(s.Detail.DefaultAudio) }
+
+// audioNames puts an audio preference in words: language names, with original left as the word.
+func audioNames(codes []string) string {
+	names := make([]string, 0, len(codes))
+	for _, code := range codes {
+		if code = strings.TrimSpace(code); code == "" {
+			continue
+		}
+		if !strings.EqualFold(code, tv.AudioOriginal) {
+			code = languageName(code)
+		}
+		names = append(names, code)
+	}
+	return strings.Join(names, ", ")
+}
+
 // languageName is an ISO 639-2 code's English name, or the code if it has none.
 func languageName(code string) string {
 	tag, err := language.Parse(code)
@@ -723,9 +741,13 @@ func settingFromForm(r *http.Request) (field, value string, err error) {
 		if field != "" {
 			return "", "", badRequestError{"one setting at a time"}
 		}
-		// The last, since a switch sends a hidden false ahead of the checkbox's true.
+		// The last, since a switch sends a hidden false ahead of the checkbox's true. The audio
+		// languages are the exception: each is a value of its own.
 		vals := r.PostForm[f]
 		field, value = f, vals[len(vals)-1]
+		if f == "audio" {
+			value = joinAudio(vals)
+		}
 	}
 	if field == "" {
 		return "", "", badRequestError{"no setting given"}

@@ -250,7 +250,7 @@ func describedBy(f addForm, field string) string {
 
 // audioHint says what the audio field takes, and what leaving it empty means.
 func audioHint(f addForm) string {
-	hint := "Most preferred first, comma-separated, such as en,original. Empty uses your default"
+	hint := "Most preferred first, in the order chosen. None chosen uses your default"
 	if f.DefaultAudio != "" {
 		hint += " (" + f.DefaultAudio + ")"
 	}
@@ -324,17 +324,8 @@ templ addFormFields(f addForm) {
 		</fieldset>
 		<div>
 			<label for="add-audio" class="mb-1 block text-sm font-medium">Audio languages</label>
-			<input
-				id="add-audio"
-				type="text"
-				name="audio"
-				value={ f.Audio }
-				placeholder={ f.DefaultAudio }
-				autocomplete="off"
-				class={ inputClass }
-				aria-invalid={ invalid(f, "audio") }
-				aria-describedby={ "add-audio-hint " + describedBy(f, "audio") }
-			/>
+			@audioPickerInput(newAudioPicker("add-audio-list", "add-audio", "audio", f.Audio, "", "Default: "+audioNames(strings.Split(f.DefaultAudio, ","))),
+				"add-audio-hint "+describedBy(f, "audio"))
 			<p id="add-audio-hint" class="mt-1 text-xs text-foreground/80">{ audioHint(f) }</p>
 			@fieldError(f, "audio")
 		</div>

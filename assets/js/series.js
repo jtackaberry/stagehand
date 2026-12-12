@@ -538,6 +538,92 @@ document.addEventListener('alpine:init', () => {
     },
   }));
 
+  // The audio languages field of the settings. Its picker is a combobox whose list is a portal
+  // that lives with the picker, so a push that morphs the field while it's being used would take
+  // the list away from under the user. The picker is kept out of pushes (data-editing) while
+  // it has focus or the list is open. And choosing a language mustn't save the series' audio
+  // each time, since each save searches it again: it saves once the list has closed, and at
+  // once for a language taken off or the clear button while the list is closed (those don't
+  // open it). The form saves on the audio-save event this sends.
+  Utils.getAlpine().data('audioField', () => Utils.$alpine({
+    /** Whether the list shows. */
+    open: false,
+    /** Whether focus is in the picker. */
+    focused: false,
+    /** The choices as of the last save, or as the page showed them. */
+    saved: '',
+
+    init() {
+      this.saved = this.choices().join(',');
+    },
+
+    /**
+     * The languages chosen, in the order they were, which the chips keep.
+     *
+     * @returns {string[]}
+     */
+    choices() {
+      return Array.from(this.$el.querySelectorAll('[data-slot="combobox-chip"]'),
+        (chip) => chip.getAttribute('data-templ-value') ?? '');
+    },
+
+    /** Keeps pushes away from the picker for as long as it's in use. */
+    settle() {
+      this.$el.querySelector('[data-picker]')?.toggleAttribute('data-editing', this.open || this.focused);
+    },
+
+    /**
+     * The list opened or closed. Closing is what settles a choice.
+     *
+     * @param {Event} ev
+     */
+    opened(ev) {
+      this.open = /** @type {CustomEvent<{open: boolean}>} */ (ev).detail.open;
+      this.settle();
+      if (!this.open) this.save();
+    },
+
+    /**
+     * A language was chosen or taken off. While the list is open that waits for it to close.
+     * The change this hears is the combobox's own, from its hidden input: the text typed to
+     * narrow the list sends one of its own, which is nothing to save.
+     *
+     * @param {Event} ev
+     */
+    chosen(ev) {
+      if (ev.target instanceof HTMLElement && ev.target.id.endsWith('-hidden-input') && !this.open) this.save();
+    },
+
+    /**
+     * Focus came into the picker or left it for somewhere else.
+     *
+     * @param {boolean} on
+     * @param {FocusEvent} ev
+     */
+    focus(on, ev) {
+      if (!on && ev.relatedTarget instanceof Node && this.$el.contains(ev.relatedTarget)) return;
+      this.focused = on;
+      this.settle();
+    },
+
+    /**
+     * Takes the choices as the page now shows them for what's saved. A push that morphed the
+     * picker (it stays out of them while in use) put the server's choices there, which is
+     * what a save of them would say, so the next change has to be measured against them.
+     */
+    resync() {
+      if (!this.open && !this.focused) this.saved = this.choices().join(',');
+    },
+
+    /** Saves the choices, unless they're what's saved already. */
+    save() {
+      const now = this.choices().join(',');
+      if (now === this.saved) return;
+      this.saved = now;
+      this.$el.dispatchEvent(new CustomEvent('audio-save'));
+    },
+  }));
+
   Utils.getAlpine().data('season', () => Utils.$alpine({
     /** Whether the season's episodes show. */
     open: false,

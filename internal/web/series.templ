@@ -338,8 +338,7 @@ templ settingField(s settingsView, field string) {
 		case "warn_conflicts":
 			@switchSetting(s, field, "Warn of conflicts", s.Series.WarnConflicts, "Say so when the providers disagree about its episodes.")
 		case "audio":
-			@textSetting(s, field, "Audio languages", strings.Join(s.Detail.DefaultAudio, ", "),
-				"Most preferred first, comma-separated, such as en, original. Empty uses your default.", s.audioResolved())
+			@audioSetting(s)
 		case "search_string":
 			@textSetting(s, field, "Search strings", "Other names, comma-separated", "Other names to search under, comma-separated.", s.searchedAs())
 		case "path":
@@ -478,6 +477,38 @@ templ choiceSetting(s settingsView, field, label string, layout choiceLayout, op
 		</div>
 		@settingNotes(s, field, hint)
 	}
+}
+
+// audioTrigger is when the audio field saves: once its choices have been settled. The picker
+// says so (audio-save) when its list closes, or a language is taken off while it's closed, and
+// not at each choice, since every save searches the series again.
+const audioTrigger = "audio-save delay:300ms"
+
+// audioSetting is the series' audio preference, chosen from a list of languages. Empty means
+// the default, which the placeholder says.
+templ audioSetting(s settingsView) {
+	{{ hint := s.audioResolved() }}
+	<form
+		id={ settingID("audio") }
+		class="group/setting"
+		hx-post={ string(href(ctx, "/series/"+strconv.FormatInt(s.ID, 10)+"/settings")) }
+		hx-trigger={ audioTrigger }
+		hx-swap="none"
+		x-data="audioField"
+		x-on:combobox-open-change="opened($event)"
+		x-on:change="chosen($event)"
+		x-on:focusin="focus(true, $event)"
+		x-on:focusout="focus(false, $event)"
+		x-on:htmx:after:swap.document="resync()"
+		x-on:submit.prevent="$el.querySelector('input[type=text]')?.blur()"
+	>
+		@settingLabel("audio", "Audio languages", "Most preferred first: the languages are tried in the order they were chosen. Empty uses your default.")
+		<div class={ settingBusy }>
+			@audioPickerInput(newAudioPicker(settingID("audio")+"-list", settingID("audio")+"-input", "audio", s.value("audio"), s.Series.OriginalLanguage, "Default: "+s.defaultAudioNames()),
+				settingDescribedBy(s, "audio", hint != ""))
+		</div>
+		@settingNotes(s, "audio", hint)
+	</form>
 }
 
 // switchSetting is a setting that's on or off. Unchecked, a checkbox sends nothing, so a

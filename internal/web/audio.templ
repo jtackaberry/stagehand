@@ -1,0 +1,93 @@
+package web
+
+import (
+	"go.urandom.ca/stagehand/internal/web/components/button"
+	"go.urandom.ca/stagehand/internal/web/components/combobox"
+	"go.urandom.ca/stagehand/internal/web/components/icon"
+)
+
+// chipLabels are what the picker's chips say for each value.
+func (p audioPicker) chipLabels() []combobox.ItemData {
+	out := make([]combobox.ItemData, len(p.Choices))
+	for i, c := range p.Choices {
+		out[i] = combobox.ItemData{Value: c.Value, Label: c.Name}
+	}
+	return out
+}
+
+// audioPickerInput is the audio languages field: the chosen languages as chips, and a list to
+// choose more from that typing narrows down. It submits one value for each language, in the
+// order they were chosen, which is the order of preference. A hidden empty one comes first,
+// since a field with nothing chosen would otherwise send nothing, and nothing would say the
+// preference was cleared. The hidden inputs the combobox keeps for the choices must not be
+// the ones next to it: its script replaces the inputs that follow its own.
+//
+// Enter with the list open takes the highlighted language, and mustn't also submit the form
+// the picker is in, whatever it is (the Add series form would add the series).
+//
+// The picker is marked data-picker. Its owner's page keeps pushes away from it while it's
+// in use.
+templ audioPickerInput(p audioPicker, describedBy string) {
+	<input type="hidden" name={ p.Name } value=""/>
+	<div
+		data-picker
+		data-saved={ p.saved() }
+		x-data
+		x-on:keydown.enter="$event.target.getAttribute('aria-expanded') === 'true' && $event.preventDefault()"
+	>
+		@combobox.Combobox(combobox.Props{
+			ID:            p.ID,
+			Name:          p.Name,
+			Multiple:      true,
+			DefaultValues: p.Selected,
+			Items:         p.chipLabels(),
+			// Typing highlights the first match, so Enter takes it.
+			AutoHighlight: true,
+		}) {
+			@combobox.Chips(combobox.ChipsProps{Class: "group/chips"}) {
+				@combobox.Value()
+				@combobox.ChipsInput(combobox.ChipsInputProps{
+					ID:          p.InputID,
+					Placeholder: p.Placeholder,
+					// The placeholder says what no choice means, which stops being so once there's one.
+					Class:      "group-has-data-[slot=combobox-chip]/chips:placeholder:text-transparent",
+					Attributes: templ.Attributes{"aria-describedby": describedBy},
+				})
+				// The combobox shows and hides this itself, as the choices come and go.
+				@button.Button(button.Props{
+					Variant: button.VariantGhost,
+					Size:    button.SizeIconXs,
+					Class:   "ml-auto text-muted-foreground",
+					Attributes: templ.Attributes{
+						"data-slot":  "combobox-clear",
+						"aria-label": "Clear the audio languages",
+						"hidden":     len(p.Selected) == 0,
+					},
+				}) {
+					@icon.X(icon.Props{Class: "pointer-events-none"})
+				}
+			}
+			@combobox.Content() {
+				@combobox.List() {
+					for _, c := range p.Choices {
+						@combobox.Item(combobox.ItemProps{
+							Value: c.Value,
+							Label: c.Name,
+							// Rows are 28px, which a finger has to aim for.
+							Class:      "pointer-coarse:py-2",
+							Attributes: templ.Attributes{"data-templ-keywords": c.Keywords},
+						}) {
+							{ c.Name }
+							if c.Detail != "" {
+								<span class="text-muted-foreground">{ c.Detail }</span>
+							}
+						}
+					}
+				}
+				@combobox.Empty() {
+					No such language
+				}
+			}
+		}
+	</div>
+}
