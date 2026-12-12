@@ -455,3 +455,60 @@ func testSeriesAltTitles(t *testing.T, name string, new backendFunc) {
 		t.Errorf("after refresh: %s, want only what the providers list now", got)
 	}
 }
+
+// A series keeps the orderings its preferred provider published, so its page can offer them
+// without asking. A refresh that brings none leaves them alone, since the provider may only
+// have failed to say, and switching provider replaces them even with none, since the old
+// provider's slugs mean nothing to the new one.
+func testSeriesOrderings(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+	aired := []tv.Ordering{{Slug: "official", Name: "Aired", IsDefault: true}, {Slug: "dvd", Name: "DVD"}}
+	withOrderings := func(a, b []tv.Ordering) tv.SeriesRefresh {
+		r := refresh("Some Show")
+		r.Sources[0].Info.Orderings = a
+		r.Sources = append(r.Sources, tv.SeriesSource{Provider: "b", ID: "7", Info: tv.SeriesInfo{Name: "Some Show", Orderings: b}})
+		return r
+	}
+	orderings := func(id int64) string {
+		t.Helper()
+		s, err := st.Series(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(s.Orderings)
+	}
+
+	// Only the preferred provider's are kept.
+	id, err := st.AddSeries(ctx, subscription(), withOrderings(aired, []tv.Ordering{{Slug: "default", IsDefault: true}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprint(aired)
+	if got := orderings(id); got != want {
+		t.Errorf("after add: %s, want the preferred provider's: %s", got, want)
+	}
+	if _, err := st.ApplyRefresh(ctx, id, withOrderings(nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if got := orderings(id); got != want {
+		t.Errorf("after a refresh that brought none: %s, want them kept", got)
+	}
+	absolute := []tv.Ordering{{Slug: "absolute", Name: "Absolute"}}
+	if _, err := st.ApplyRefresh(ctx, id, withOrderings(absolute, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if got := orderings(id); got != fmt.Sprint(absolute) {
+		t.Errorf("after a refresh that brought some: %s, want them replaced", got)
+	}
+
+	// The provider it switches to didn't say, which doesn't carry the old provider's over.
+	switched := withOrderings(absolute, nil)
+	switched.Preferred = "b"
+	if _, err := st.SwitchPreferred(ctx, id, "a", switched); err != nil {
+		t.Fatal(err)
+	}
+	if got := orderings(id); got != "[]" {
+		t.Errorf("after switching to a provider that listed none: %s, want none", got)
+	}
+}

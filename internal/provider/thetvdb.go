@@ -454,6 +454,7 @@ func (t *TheTVDB) Series(ctx context.Context, id, ordering string) (*Series, err
 		Refs:             map[tv.RefKind]string{},
 		OriginalLanguage: theTVDBOriginalLanguage(record.OriginalLanguage),
 		AltTitles:        record.altTitles(),
+		Orderings:        record.orderings(),
 	}
 	for _, genre := range record.Genres {
 		if name := strings.ToLower(strings.TrimSpace(genre.Name)); name != "" {
@@ -575,16 +576,22 @@ func (t *TheTVDB) Orderings(ctx context.Context, id string) ([]Ordering, error) 
 	if err != nil {
 		return nil, err
 	}
-	orderings := make([]Ordering, 0, len(record.SeasonTypes))
-	for _, seasonType := range record.SeasonTypes {
+	return record.orderings(), nil
+}
+
+// orderings is the numbering schemes the series is published in, which the extended record
+// lists whichever one its episodes are then fetched in.
+func (r *tvdbSeriesExtended) orderings() []Ordering {
+	orderings := make([]Ordering, 0, len(r.SeasonTypes))
+	for _, seasonType := range r.SeasonTypes {
 		orderings = append(orderings, Ordering{
 			Slug:        seasonType.Type,
 			Name:        seasonType.Name,
 			Description: seasonType.AlternateName,
-			IsDefault:   seasonType.ID == record.DefaultSeasonType,
+			IsDefault:   seasonType.ID == r.DefaultSeasonType,
 		})
 	}
-	return orderings, nil
+	return orderings
 }
 
 // ChangedSince reports which series changed, and the watermark to store afterwards.

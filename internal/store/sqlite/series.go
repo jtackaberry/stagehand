@@ -18,7 +18,7 @@ import (
 // seriesColumns is what every series read selects, in the order scanSeries expects.
 const seriesColumns = `id, preferred, ordering, quality, path, flat, paused, upgrade, identifier,
 	search_string, audio, warn_conflicts, name, overview, status, started, runtime, airtime,
-	imdb_id, genres, original_language, poster_url, banner_url, alt_titles, conflict_ratio, conflict_acked, added_at, refreshed_at`
+	imdb_id, genres, original_language, poster_url, banner_url, alt_titles, orderings, conflict_ratio, conflict_acked, added_at, refreshed_at`
 
 // AddSeries subscribes to a series and applies its first refresh in one transaction.
 func (s *Store) AddSeries(ctx context.Context, sub tv.Subscription, r tv.SeriesRefresh) (int64, error) {
@@ -87,7 +87,9 @@ func (s *Store) ApplyRefresh(ctx context.Context, seriesID int64, r tv.SeriesRef
 
 // SwitchPreferred makes r.Preferred the series' preferred provider and applies r, which must
 // have been built around it, in one transaction. The ordering is cleared with it: it names one
-// of the old provider's numbering schemes, which means nothing to the new one.
+// of the old provider's numbering schemes, which means nothing to the new one. So are the
+// stored orderings, which are the old provider's list, and the refresh then stores the new
+// one's.
 //
 // Doing both at once matters because the preferred provider decides numbering. Switched
 // without the refresh, the stored episodes would sit under the old numbering until the next
@@ -110,7 +112,7 @@ func (s *Store) SwitchPreferred(ctx context.Context, seriesID int64, from string
 		if current != from {
 			return fmt.Errorf("%w: expected %s, series prefers %s", store.ErrPreferredChanged, from, current)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE series SET preferred = ?, ordering = NULL WHERE id = ?`, r.Preferred, seriesID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE series SET preferred = ?, ordering = NULL, orderings = NULL WHERE id = ?`, r.Preferred, seriesID); err != nil {
 			return fmt.Errorf("switching series %d to %s: %w", seriesID, r.Preferred, err)
 		}
 		if err := checkPreferred(r.Preferred, r); err != nil {
@@ -158,17 +160,21 @@ func applyRefresh(ctx context.Context, tx *sql.Tx, seriesID int64, preferred str
 	if err != nil {
 		return tv.EpisodePlan{}, err
 	}
+	orderings, err := orderingsJSON(info.Orderings)
+	if err != nil {
+		return tv.EpisodePlan{}, err
+	}
 	// Path is deliberately absent. It was fixed when the series was added, and a provider
 	// renaming the series must not relocate it.
 	_, err = tx.ExecContext(ctx, `
 		UPDATE series SET name = ?, overview = ?, status = ?, started = ?, runtime = ?, airtime = ?,
 			imdb_id = ?, genres = ?, original_language = ?, poster_url = ?, banner_url = ?, alt_titles = ?,
-			refreshed_at = ?
+			orderings = COALESCE(?, orderings), refreshed_at = ?
 		WHERE id = ?`,
 		info.Name, nullString(info.Overview), int(info.Status), nullString(info.Started), nullInt(info.Runtime),
 		nullString(info.Airtime), nullString(info.IMDBID), string(genres), nullString(info.OriginalLanguage),
 		nullString(info.Poster),
-		nullString(info.Banner), string(alt), formatTime(time.Now()), seriesID)
+		nullString(info.Banner), string(alt), orderings, formatTime(time.Now()), seriesID)
 	if err != nil {
 		return tv.EpisodePlan{}, fmt.Errorf("updating series %d: %w", seriesID, err)
 	}
@@ -448,7 +454,7 @@ func scanSeries(rows *sql.Rows) (*tv.Series, error) {
 		sr                                              tv.Series
 		ordering, search, audio, overview, started      sql.NullString
 		airtime, imdb, genres, original, poster, banner sql.NullString
-		alt                                             sql.NullString
+		alt, orderings                                  sql.NullString
 		refreshed                                       sql.NullString
 		quality, identifier, added                      string
 		runtime                                         sql.NullInt64
@@ -456,7 +462,7 @@ func scanSeries(rows *sql.Rows) (*tv.Series, error) {
 	)
 	err := rows.Scan(&sr.ID, &sr.Preferred, &ordering, &quality, &sr.Path, &sr.Flat, &sr.Paused, &sr.Upgrade,
 		&identifier, &search, &audio, &sr.WarnConflicts, &sr.Name, &overview, &status, &started, &runtime,
-		&airtime, &imdb, &genres, &original, &poster, &banner, &alt, &sr.ConflictRatio, &sr.ConflictAcked, &added, &refreshed)
+		&airtime, &imdb, &genres, &original, &poster, &banner, &alt, &orderings, &sr.ConflictRatio, &sr.ConflictAcked, &added, &refreshed)
 	if err != nil {
 		return nil, fmt.Errorf("reading series: %w", err)
 	}
@@ -473,6 +479,11 @@ func scanSeries(rows *sql.Rows) (*tv.Series, error) {
 	if alt.Valid && alt.String != "" {
 		if err := unmarshalAltTitles(alt.String, &sr.AltTitles); err != nil {
 			return nil, fmt.Errorf("series %d: alt_titles: %w", sr.ID, err)
+		}
+	}
+	if orderings.Valid && orderings.String != "" {
+		if err := json.Unmarshal([]byte(orderings.String), &sr.Orderings); err != nil {
+			return nil, fmt.Errorf("series %d: orderings: %w", sr.ID, err)
 		}
 	}
 	if audio.Valid && audio.String != "" {
@@ -553,6 +564,20 @@ func audioJSON(prefs []string) any {
 	}
 	b, _ := json.Marshal(prefs) // A []string can't fail to marshal.
 	return string(b)
+}
+
+// orderingsJSON is a refresh's orderings as the column stores them, or nil, which leaves the
+// column as it is: a provider that didn't say (a cached copy from before they were kept, or
+// one that failed to) mustn't make the series forget the list it had.
+func orderingsJSON(list []tv.Ordering) (any, error) {
+	if len(list) == 0 {
+		return nil, nil
+	}
+	b, err := json.Marshal(list)
+	if err != nil {
+		return nil, err
+	}
+	return string(b), nil
 }
 
 // unmarshalAltTitles reads the alt_titles column. A series refreshed before titles carried

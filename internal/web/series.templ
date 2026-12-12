@@ -529,71 +529,53 @@ templ providerSetting(s settingsView) {
 	</form>
 }
 
-// orderingSetting is which of the provider's episode orderings the series uses. Listing them
-// costs a provider request, so until they've been listed the field asks for them when it
-// comes into view, which is when the advanced settings are opened. Most series are published
-// in one ordering, and then the field isn't shown at all, unless the series uses another
-// (which the provider has since dropped, say). Switching refetches the episodes and may
-// renumber them, so it's asked first, and refusing puts the field back.
+// orderingSetting is which of the provider's episode orderings the series uses, from the list
+// stored with the series at its last refresh. Most series are published in one ordering, and
+// then the field isn't shown at all, unless the series uses another (which the provider has
+// since dropped, say). Switching refetches the episodes and may renumber them, so it's asked
+// first, and refusing puts the field back.
 templ orderingSetting(s settingsView) {
-	{{ d := s.Detail }}
-	switch {
-		case !d.OrderingsKnown:
-			<div
-				id={ settingID("ordering") }
-				hx-get={ string(href(ctx, "/series/"+strconv.FormatInt(s.ID, 10)+"/orderings")) }
-				hx-trigger="intersect once"
-				hx-swap="none"
-				class="flex items-center gap-2 text-xs text-muted-foreground"
-			>
-				@icon.LoaderCircle(icon.Props{Size: 14, Class: "animate-spin", Attributes: templ.Attributes{"aria-hidden": "true"}})
-				Looking for other episode orderings...
-			</div>
-		case d.OrderingsErr != nil:
-			<p id={ settingID("ordering") } class="text-xs text-muted-foreground">
-				{ "Couldn't ask " + providerName(s.Series.Preferred) + " which episode orderings it has." }
-			</p>
-		case len(d.Orderings) < 2 && s.Series.Ordering == "":
-			<div id={ settingID("ordering") } hidden></div>
-		default:
-			<form
-				id={ settingID("ordering") }
-				class="group/setting"
-				hx-post={ string(href(ctx, "/series/"+strconv.FormatInt(s.ID, 10)+"/ordering")) }
-				hx-trigger="change"
-				hx-swap="none"
-				hx-confirm="Switch the episode ordering?"
-				data-confirm-text="The episodes are fetched again in that order, and their numbers may change. Files already downloaded keep their names."
-				data-confirm-label="Switch"
-				data-confirm-reset
-			>
-				<label for={ settingID("ordering") + "-input" } class="mb-1 flex items-center gap-2 text-sm font-medium">
-					Episode ordering
-					if s.Refreshing {
-						@icon.LoaderCircle(icon.Props{Size: 14, Class: "animate-spin text-muted-foreground", Attributes: templ.Attributes{"aria-hidden": "true"}})
-					} else {
-						@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
-					}
-				</label>
-				<select
-					id={ settingID("ordering") + "-input" }
-					name="ordering"
-					data-setting
-					disabled?={ s.Refreshing }
-					class={ inputClass, settingBusy }
-					aria-busy={ strconv.FormatBool(s.Refreshing) }
-					x-on:change="$el.form?.setAttribute('hx-confirm', 'Use ' + $el.selectedOptions[0].text + '?')"
-				>
-					for _, o := range orderingChoices(s) {
-						<option value={ o.Value } selected?={ o.Value == s.Series.Ordering }>{ o.Label }</option>
-					}
-				</select>
+	if len(s.Series.Orderings) < 2 && s.Series.Ordering == "" {
+		<div id={ settingID("ordering") } hidden></div>
+	} else {
+		<form
+			id={ settingID("ordering") }
+			class="group/setting"
+			hx-post={ string(href(ctx, "/series/"+strconv.FormatInt(s.ID, 10)+"/ordering")) }
+			hx-trigger="change"
+			hx-swap="none"
+			hx-confirm="Switch the episode ordering?"
+			data-confirm-text="The episodes are fetched again in that order, and their numbers may change. Files already downloaded keep their names."
+			data-confirm-label="Switch"
+			data-confirm-reset
+		>
+			<label for={ settingID("ordering") + "-input" } class="mb-1 flex items-center gap-2 text-sm font-medium">
+				Episode ordering
 				if s.Refreshing {
-					<p class="mt-1 text-xs text-state-active">Fetching the episodes again...</p>
+					@icon.LoaderCircle(icon.Props{Size: 14, Class: "animate-spin text-muted-foreground", Attributes: templ.Attributes{"aria-hidden": "true"}})
 				} else {
-					<p class="mt-1 text-xs text-foreground/80">{ "The order " + providerName(s.Series.Preferred) + " numbers the episodes in. Switching fetches them again, and may renumber them." }</p>
+					@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
 				}
-			</form>
+			</label>
+			<select
+				id={ settingID("ordering") + "-input" }
+				name="ordering"
+				data-setting
+				disabled?={ s.Refreshing }
+				class={ inputClass, settingBusy }
+				aria-busy={ strconv.FormatBool(s.Refreshing) }
+				x-on:change="$el.form?.setAttribute('hx-confirm', 'Use ' + $el.selectedOptions[0].text + '?')"
+			>
+				for _, o := range orderingChoices(s) {
+					<option value={ o.Value } selected?={ o.Value == s.Series.Ordering }>{ o.Label }</option>
+				}
+			</select>
+			if s.Refreshing {
+				<p class="mt-1 text-xs text-state-active">Fetching the episodes again...</p>
+			} else {
+				<p class="mt-1 text-xs text-foreground/80">{ "The order " + providerName(s.Series.Preferred) + " numbers the episodes in. Switching fetches them again, and may renumber them." }</p>
+			}
+		</form>
 	}
 }
 

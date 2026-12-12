@@ -73,7 +73,6 @@ func (w *Web) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /series/{id}", w.handleSeries)
 	mux.HandleFunc("POST /series/{id}/settings", w.handleSeriesSetting)
 	mux.HandleFunc("POST /series/{id}/provider", w.handleSeriesProvider)
-	mux.HandleFunc("GET /series/{id}/orderings", w.handleSeriesOrderings)
 	mux.HandleFunc("POST /series/{id}/ordering", w.handleSeriesOrdering)
 	mux.HandleFunc("POST /series/{id}/refresh", w.handleSeriesRefresh)
 	mux.HandleFunc("POST /series/{id}/check", w.handleSeriesCheck)

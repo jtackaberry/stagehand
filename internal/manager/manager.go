@@ -82,9 +82,6 @@ type Manager struct {
 	// announcing holds the ids of the operations whose ending will be announced with a toast,
 	// so that asking for one already running (which joins it) doesn't announce it twice.
 	announcing sync.Map
-	// orderings caches each series' list of episode orderings (cachedOrderings), by
-	// orderingsKey.
-	orderings sync.Map
 
 	mu         sync.Mutex
 	providers  *provider.Registry

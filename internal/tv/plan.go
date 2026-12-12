@@ -227,6 +227,11 @@ func MergeSeriesInfo(sources []SeriesSource, preferred string, order []string) S
 	var info SeriesInfo
 	for _, s := range ranked {
 		in := s.Info
+		if s.Provider == preferred {
+			// The preferred provider's alone. Another's slugs name numberings the series
+			// can't be fetched in, and offering them would only fail.
+			info.Orderings = in.Orderings
+		}
 		info.Name = cmp.Or(info.Name, in.Name)
 		info.Overview = cmp.Or(info.Overview, in.Overview)
 		info.Status = cmp.Or(info.Status, in.Status)

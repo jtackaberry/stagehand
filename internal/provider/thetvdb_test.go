@@ -315,7 +315,12 @@ func TestSeriesMapsTheExtendedRecord(t *testing.T) {
 				map[string]any{"id": "1399", "sourceName": "TheMovieDB.com"},
 				map[string]any{"id": "x", "sourceName": "Fandom"},
 			},
-			"aliases": []any{map[string]any{"language": "deu", "name": "Das Lied von Eis und Feuer"}},
+			"aliases":           []any{map[string]any{"language": "deu", "name": "Das Lied von Eis und Feuer"}},
+			"defaultSeasonType": 1,
+			"seasonTypes": []any{
+				map[string]any{"id": 1, "type": "official", "name": "Aired Order"},
+				map[string]any{"id": 2, "type": "dvd", "name": "DVD Order"},
+			},
 			"translations": map[string]any{
 				"nameTranslations": []any{
 					map[string]any{"language": "spa", "name": "Juego de tronos"},
@@ -358,6 +363,11 @@ func TestSeriesMapsTheExtendedRecord(t *testing.T) {
 	// Aliases first, then the translations. Duplicates are left for the merge to tidy.
 	if got := fmt.Sprint(series.AltTitles); got != "[{Das Lied von Eis und Feuer deu} {Juego de tronos spa} {Das Lied von Eis und Feuer deu}]" {
 		t.Errorf("alt titles = %v", got)
+	}
+	// The record lists them whichever one the episodes are fetched in, so a refresh needs no
+	// request of its own to know them.
+	if got := fmt.Sprint(series.Orderings); got != "[{official Aired Order  true} {dvd DVD Order  false}]" {
+		t.Errorf("orderings = %v, want both season types with the default marked", got)
 	}
 	if _, present := series.Refs["fandom"]; present {
 		t.Error("an unrecognised source was kept as a reference kind")

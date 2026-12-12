@@ -375,12 +375,6 @@ type SeriesDetail struct {
 	// Providers are the providers enabled, in preference order, which the series can be
 	// switched to. It's empty when they couldn't be built.
 	Providers []string
-	// Orderings are the episode orderings the preferred provider publishes the series in, if
-	// they've been asked for recently (OrderingsKnown), or why asking failed (OrderingsErr).
-	// Asking costs a request, so this never asks: Orderings does.
-	Orderings      []provider.Ordering
-	OrderingsErr   error
-	OrderingsKnown bool
 }
 
 // SeriesDetail gathers what a series' page shows. It fails with store.ErrNotFound when there's
@@ -429,7 +423,6 @@ func (m *Manager) SeriesDetail(ctx context.Context, seriesID int64) (*SeriesDeta
 		out.Language = lang
 	}
 	out.Dir = download.SeriesDir(cfg, s)
-	out.Orderings, out.OrderingsKnown, out.OrderingsErr = m.CachedOrderings(s)
 	if reg, err := m.Providers(ctx); err == nil {
 		out.Providers = reg.Names()
 	} else {

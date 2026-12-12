@@ -76,6 +76,11 @@ func TestSeriesEmbedsEpisodesWithoutSpecials(t *testing.T) {
 	if !slices.Equal(series.AltTitles, []tv.AltTitle{{Name: "Taht Oyunları"}}) {
 		t.Errorf("alt titles = %q, want the aka", series.AltTitles)
 	}
+	// Series can only fetch the main list, so that's the only one it offers, and it doesn't
+	// ask which others exist (the fake would answer that with a 404).
+	if !slices.Equal(series.Orderings, []Ordering{tvmazeMainList}) {
+		t.Errorf("orderings = %+v, want just the main list", series.Orderings)
+	}
 	if strings.Contains(asked, "specials") {
 		t.Errorf("the show was fetched with %q, which asks for episodes that have no number", asked)
 	}

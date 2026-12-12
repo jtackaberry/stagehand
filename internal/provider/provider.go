@@ -82,12 +82,7 @@ type Artwork struct {
 }
 
 // Ordering is an episode numbering scheme.
-type Ordering struct {
-	Slug        string `json:"slug"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	IsDefault   bool   `json:"is_default"`
-}
+type Ordering = tv.Ordering
 
 // SeriesSummary is a search result: enough to choose between candidates, no more.
 type SeriesSummary struct {
@@ -122,6 +117,10 @@ type Series struct {
 	// AltTitles are other titles the provider lists the series under: aliases and the name in
 	// other languages, in no particular order, perhaps repeating the name.
 	AltTitles []tv.AltTitle `json:"alt_titles,omitempty"`
+	// Orderings are the episode numberings the provider publishes the series in, which a
+	// fetch carries so storing the series stores them too. Empty when the provider didn't
+	// say, which isn't the same as saying there's only the one.
+	Orderings []Ordering `json:"orderings,omitempty"`
 
 	// Refs holds the cross-references this provider published. Worth storing: they make
 	// working out that two providers mean the same series a lookup rather than a guess.

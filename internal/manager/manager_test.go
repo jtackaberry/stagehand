@@ -21,7 +21,6 @@ import (
 	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/download"
 	"go.urandom.ca/stagehand/internal/retrieve"
-	"go.urandom.ca/stagehand/internal/provider"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
 
@@ -167,7 +166,9 @@ func newEnv(t *testing.T, episodes int, settings ...string) *env {
 	})
 
 	r := tv.SeriesRefresh{Preferred: "a", Sources: []tv.SeriesSource{{Provider: "a", ID: "1",
-		Info: tv.SeriesInfo{Name: "Some Show"}}}}
+		Info: tv.SeriesInfo{Name: "Some Show", Orderings: []tv.Ordering{
+			{Slug: "official", IsDefault: true}, {Slug: "absolute"},
+		}}}}}
 	for i := 1; i <= episodes; i++ {
 		r.Episodes.Groups = append(r.Episodes.Groups, tv.EpisodeGroup{Status: tv.StatusNeed,
 			Members: []tv.ProviderEpisode{{Provider: "a", ProviderID: strconv.Itoa(i), Season: 1, Episode: i,
@@ -1293,19 +1294,12 @@ func TestQueueHaltLifts(t *testing.T) {
 }
 
 // An ordering must be one the provider lists, its default is stored as no ordering at all, and
-// switching to what's in use already is refused. The provider's list is cached, so the test
-// never asks one.
+// switching to what's in use already is refused. The list is the one stored with the series
+// (the test environment's has official and absolute), so no provider is asked.
 func TestSwitchOrderingValidates(t *testing.T) {
 	e := newEnv(t, 1)
 	ctx := context.Background()
 	id := e.series()
-	s, err := e.st.Series(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.m.orderings.Store(orderingsKey(s), cachedOrderings{at: time.Now(), list: []provider.Ordering{
-		{Slug: "official", IsDefault: true}, {Slug: "absolute"},
-	}})
 	ordering := func() string {
 		s, err := e.st.Series(ctx, id)
 		if err != nil {

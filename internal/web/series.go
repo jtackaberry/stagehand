@@ -944,7 +944,7 @@ func seriesDeleteText(r seriesRow) string {
 func orderingChoices(s settingsView) []settingOption {
 	var out []settingOption
 	current := false
-	for _, o := range s.Detail.Orderings {
+	for _, o := range s.Series.Orderings {
 		opt := settingOption{Value: o.Slug, Label: o.Name}
 		if o.IsDefault {
 			opt.Value = ""
@@ -957,28 +957,6 @@ func orderingChoices(s settingsView) []settingOption {
 		out = append(out, settingOption{Value: s.Series.Ordering, Label: cmp.Or(s.Series.Ordering, "Default")})
 	}
 	return out
-}
-
-// handleSeriesOrderings lists the provider's orderings for the series, which the ordering
-// field asks for when it comes into view, and answers with the field. They're cached, so the
-// settings' later pushes render the field too.
-func (w *Web) handleSeriesOrderings(rw http.ResponseWriter, r *http.Request) {
-	id, err := pathID(r, "id")
-	var s *tv.Series
-	if err == nil {
-		if st := w.manager.App().Store; st != nil {
-			s, err = st.Series(r.Context(), id)
-		}
-	}
-	if err != nil {
-		actionError(rw, "Couldn't list the episode orderings", err)
-		return
-	}
-	if s != nil {
-		// A failure is remembered, and the field says so.
-		w.manager.Orderings(r.Context(), s)
-	}
-	w.answerSetting(rw, r, id, "ordering")
 }
 
 // handleSeriesOrdering switches the series to another episode ordering, which refreshes it. It

@@ -45,6 +45,19 @@ type SeriesInfo struct {
 	// name in other languages. Matching accepts them, as it does the user's spellings, but
 	// they're never queried.
 	AltTitles []AltTitle `json:"alt_titles,omitempty"`
+	// Orderings are the episode numberings the preferred provider publishes the series in.
+	// They're stored with the series so its page can offer them without asking the provider,
+	// and they're the preferred provider's alone: another provider's slugs mean nothing to it.
+	Orderings []Ordering `json:"orderings,omitempty"`
+}
+
+// Ordering is an episode numbering scheme a provider publishes a series in: aired order, DVD
+// order and so on. Slug is what asking the provider for that numbering takes.
+type Ordering struct {
+	Slug        string `json:"slug"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	IsDefault   bool   `json:"is_default"`
 }
 
 // AltTitle is one of a series' other titles, and the ISO 639-2 language it's in when the

@@ -275,6 +275,10 @@ func (t *TVmaze) Series(ctx context.Context, id, ordering string) (*Series, erro
 		Poster:           posterOf(show.Image),
 		Refs:             map[tv.RefKind]string{},
 		OriginalLanguage: tvmazeLanguage(show.Language),
+		// Only the main list, though the series may have alternates (see Orderings): this
+		// can't fetch them, and an ordering a series is offered must be one it can be
+		// refreshed in. It also costs no request, where listing the alternates costs one.
+		Orderings: []Ordering{tvmazeMainList},
 	}
 	for _, genre := range show.Genres {
 		if name := strings.ToLower(strings.TrimSpace(genre)); name != "" {
@@ -323,12 +327,16 @@ func (t *TVmaze) Series(ctx context.Context, id, ordering string) (*Series, erro
 	return series, nil
 }
 
-// Orderings lists the numbering schemes available for a series.
-//
-// TVmaze's main episode list has no identifier of its own, so it is reported as "default". The
-// alternates are identified by a numeric list id, which is what fetching one would take.
+// tvmazeMainList is TVmaze's main episode list. It has no identifier of its own, so it is
+// reported as "default". The alternates are identified by a numeric list id, which is what
+// fetching one would take.
+var tvmazeMainList = Ordering{Slug: "default", Name: "Main episode list", IsDefault: true}
+
+// Orderings lists the numbering schemes available for a series, alternates included. That's
+// for looking at what TVmaze has: a series fetched through Series reports only the main list,
+// since that's all Series can fetch.
 func (t *TVmaze) Orderings(ctx context.Context, id string) ([]Ordering, error) {
-	orderings := []Ordering{{Slug: "default", Name: "Main episode list", IsDefault: true}}
+	orderings := []Ordering{tvmazeMainList}
 
 	var lists []tvmazeAlternateList
 	if err := t.get(ctx, "/shows/"+url.PathEscape(id)+"/alternatelists", &lists); err != nil {
