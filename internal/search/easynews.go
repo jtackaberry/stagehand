@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,11 +31,20 @@ const EasynewsName = "easynews"
 //
 // res stays empty: Easynews doesn't classify the resolution of HEVC files, so filtering on it
 // silently drops them. Ranking reads resolution from the filename instead.
+//
+// Files are filtered by extension, not by Easynews' file type (fty[]=VIDEO), which leaves
+// out many video files, often ones unpacked from an archive. Those that aren't video, the par2
+// and rar files posted alongside, would only use up the page, since ranking turns them down.
 const easynewsURL = "https://members.easynews.com/1.0/global5/index.html?gps={keywords}&sbj={subject}" +
-	"&from=&ns=&fil=&fex=&vc=&ac=&fty[]=VIDEO&s1=nsubject&s1d=%2B&s2=nrfile&s2d=%2B&s3=dsize&s3d=%2B" +
+	"&from=&ns=&fil=&fex={extensions}&vc=&ac=&s1=nsubject&s1d=%2B&s2=nrfile&s2d=%2B&s3=dsize&s3d=%2B" +
 	"&pby=500&u=1&svL=&d1={date}&d1t=&d2=&d2t=&b1={size}&b1t=&b2=&b2t=&px1={res}&px1t=&px2=&px2t=" +
 	"&fps1=&fps1t=&fps2=&fps2t=&bps1=&bps1t=&bps2=&bps2t=&hz1=&hz1t=&hz2=&hz2t=&rn1=&rn1t=&rn2=&rn2t=" +
 	"&fly=2&pno=1&sS=5"
+
+// easynewsExtensions are the extensions a search asks for, which are those ranking scores:
+// any other container would rank last, if it weren't disqualified. Easynews takes several
+// separated by "|".
+var easynewsExtensions = strings.Join(slices.Sorted(maps.Keys(extensions)), "|")
 
 // easynewsPageSize is the pby above. A response this long has probably been cut off.
 const easynewsPageSize = 500
@@ -190,6 +201,7 @@ func (e *Easynews) query(ctx context.Context, keywords string, aliases []string,
 		"{date}", url.QueryEscape(date),
 		"{size}", url.QueryEscape(size),
 		"{res}", "",
+		"{extensions}", url.QueryEscape(easynewsExtensions),
 	).Replace(e.template)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)

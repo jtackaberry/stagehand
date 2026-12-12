@@ -46,7 +46,7 @@ func easynewsServer(t *testing.T, status int) (*httptest.Server, *[]*http.Reques
 
 func newTestEasynews(t *testing.T, srv *httptest.Server) *Easynews {
 	t.Helper()
-	tmpl := srv.URL + "/global5?gps={keywords}&sbj={subject}&d1={date}&b1={size}&px1={res}"
+	tmpl := srv.URL + "/global5?gps={keywords}&sbj={subject}&d1={date}&b1={size}&px1={res}&fex={extensions}"
 	e, err := NewEasynews(srv.Client(), config.EasynewsSearcher{Username: "user", Password: "secret", URL: tmpl})
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +80,8 @@ func TestEasynewsSearch(t *testing.T) {
 		if user, pass, ok := r.BasicAuth(); !ok || user != "user" || pass != "secret" {
 			t.Errorf("query %d: no basic auth", i)
 		}
-		if q.Get("gps") != "archer" || q.Get("sbj") != want.sbj || q.Get("d1") != want.d1 || q.Get("b1") != "300M" {
+		if q.Get("gps") != "archer" || q.Get("sbj") != want.sbj || q.Get("d1") != want.d1 || q.Get("b1") != "300M" ||
+			q.Get("fex") != "avi|mkv|mp4|webm" {
 			t.Errorf("query %d: %v", i, q)
 		}
 		if strings.Contains(r.URL.String(), "secret") {

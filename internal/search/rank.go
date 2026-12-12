@@ -274,7 +274,8 @@ func Rank(cands []Matched, req Request, sc *Scoring) map[int64][]Scored {
 }
 
 var (
-	extensions = map[string]int{"mkv": 3, "mp4": 2, "avi": 1}
+	// WebM is Matroska with a narrower set of codecs, so it verifies as well as mp4 does.
+	extensions = map[string]int{"mkv": 3, "mp4": 2, "webm": 2, "avi": 1}
 	// Containers we won't take, archives and split files (".r01", ".mkv.001"), and the
 	// non-video files that travel with posts.
 	disqualified = regexp.MustCompile(`^(wmv|mpe?g|ts|rar|r\d\d|\d{3}|zip|7z|iso|exe|par2|nfo|sfv)$`)
