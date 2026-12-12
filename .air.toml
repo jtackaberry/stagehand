@@ -7,7 +7,13 @@ tmp_dir = "tmp"
   # args_bin = []
   # The Makefile target regenerates templ output, the component bundle and the stylesheet
   # before building, so editing a template, a stylesheet or a component script is enough.
-  cmd = "make tmp/app OUT=tmp/app"
+  #
+  # Air doesn't stop a running build when a file changes again, so builds can overlap, and one
+  # that read a file before it changed can finish after the change. Make would then trust
+  # tmp/app's newer mtime and skip the next build, leaving the app on stale code. -B always
+  # rebuilds (the Go build cache keeps it under a second), and flock makes overlapping builds
+  # take turns, so the newest one links last.
+  cmd = "flock tmp/.build.lock make -B tmp/app OUT=tmp/app"
   #post_cmd = ["ls -l tmp/app"]
   delay = 250
   kill_delay = 250
@@ -20,7 +26,7 @@ tmp_dir = "tmp"
   exclude_regex = ["_templ\\.go$", "_test\\.go$", "assets/js/shadcn-templ-[0-9a-f]+\\.js$"]
   include_ext = ["go", "templ", "js", "css", "sql", "yaml", "png", "ico"]
   send_interrupt = true  # Ensure SIGINT is sent on rebuild
-  stop_on_error = true
+  stop_on_error = false
 
 [proxy]
   enabled = false
