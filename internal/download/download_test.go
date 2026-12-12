@@ -804,3 +804,48 @@ func TestRejectedReplacementStops(t *testing.T) {
 		t.Error("the episode lost its file")
 	}
 }
+
+// A possible match downloads only while it's pinned: not at all before, and a download of it
+// stops when the pin is withdrawn, as if another candidate had been chosen.
+func TestPossibleMatchOnlyWhilePinned(t *testing.T) {
+	e := newEnv(t, 1)
+	e.offer("loose", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	cands, err := e.st.ListCandidates(context.Background(), e.eps[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := *cands[0]
+	c.Possible = true
+	if _, err := e.st.ReplaceCandidates(context.Background(), []store.CandidateSet{
+		{EpisodeID: e.eps[0], Searcher: "easynews", Candidates: []tv.Candidate{c}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]}); !errors.Is(err, store.ErrNoCandidate) {
+		t.Fatalf("Episode with only a possible match = %v, want ErrNoCandidate", err)
+	}
+
+	id := e.candidate(e.eps[0], "loose").ID
+	if err := e.st.PinCandidate(context.Background(), id, true); err != nil {
+		t.Fatal(err)
+	}
+	e.stall["/loose"] = true
+	e.d.heartbeat = time.Hour
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]})
+		done <- err
+	}()
+	e.waitForData(t)
+	if err := e.st.PinCandidate(context.Background(), id, false); err != nil {
+		t.Fatal(err)
+	}
+	e.d.Recheck(e.eps[:1])
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrSuperseded) {
+			t.Errorf("Episode = %v, want ErrSuperseded", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the download of a possible match carried on after its pin was withdrawn")
+	}
+}

@@ -2,6 +2,7 @@ package search
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"go.urandom.ca/stagehand/internal/tv"
@@ -149,7 +150,10 @@ func TestMatchCandidate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// This table is the title rule. A name it rejects may still be a possible match,
+			// which TestMatchTier covers.
 			m, ok := MatchCandidate(tt.series, tt.eps, tv.Candidate{Filename: tt.filename, Subject: tt.subject})
+			ok = ok && !m.Possible
 			if ok != (tt.want != nil) {
 				t.Fatalf("matched = %v (%+v), want %v", ok, m, tt.want != nil)
 			}
@@ -158,6 +162,83 @@ func TestMatchCandidate(t *testing.T) {
 			}
 			if !slices.Equal(m.Episodes, tt.want) || m.Span != tt.span || m.ByFilename != tt.byName {
 				t.Errorf("got %+v, want episodes %v span %d byFilename %v", m, tt.want, tt.span, tt.byName)
+			}
+		})
+	}
+}
+
+// The tier a release lands in: strict (the title rule), possible (the title at the start, then
+// one to four extra words), or no match at all.
+func TestMatchTier(t *testing.T) {
+	const (
+		none = iota
+		possible
+		strict
+	)
+	darkMatter := SeriesRef{Name: "Dark Matter (2024)"}
+	dmEps := []EpisodeRef{{ID: 1, Season: 2, Episode: 1}}
+	tests := []struct {
+		name     string
+		series   SeriesRef
+		filename string
+		subject  string
+		want     int
+		extra    string
+		byName   bool
+	}{
+		{"German title", darkMatter, "dark.matter.der.zeitenlaeufer.s02e01.german.dl.1080p.web.h264-wayne.mkv", "",
+			possible, "der zeitenlaeufer", true},
+		// The ä read as UTF-8 decoded as Latin-1, twice. Its pieces are just more extra words.
+		{"mis-encoded German title", darkMatter, "Dark Matter - Der ZeitenlÃÂ¤ufer_S02E01_Ein ruhiges Leben.mkv", "",
+			possible, "der zeitenlãâ ufer", true},
+		{"the title rule still wins", darkMatter, "Dark.Matter.2024.S02E01.1080p.mkv", "", strict, "", true},
+		{"agreeing year before the extra words", darkMatter, "Dark.Matter.2024.Der.Zeitenlaeufer.S02E01.mkv", "",
+			possible, "der zeitenlaeufer", true},
+		{"group tag before the title", darkMatter, "[Grp] Dark Matter Der Zeitenlaeufer - S02E01.mkv", "",
+			possible, "der zeitenlaeufer", true},
+		{"subject as the fallback", darkMatter, "a1b2c3d4.mkv", `"dark.matter.der.zeitenlaeufer.s02e01.mkv" yEnc`,
+			possible, "der zeitenlaeufer", false},
+		{"title not at the start", SeriesRef{Name: "House"}, "The.Haunting.of.Hill.House.S01E01.mkv", "", none, "", false},
+		{"longer title starting with this one", SeriesRef{Name: "Lost"}, "Lost.Girl.S01E01.720p.mkv", "",
+			possible, "girl", true},
+		{"year conflict after the title", SeriesRef{Name: "Doctor Who (2005)"}, "Doctor.Who.2024.Special.S01E01.mkv", "",
+			none, "", false},
+		{"year conflict among the extra words", SeriesRef{Name: "Doctor Who (2005)"}, "Doctor.Who.Special.2024.S01E01.mkv", "",
+			none, "", false},
+		{"country conflict", SeriesRef{Name: "The Office (US)"}, "The.Office.Christmas.UK.S01E01.mkv", "", none, "", false},
+		{"four extra words", darkMatter, "Dark.Matter.One.Two.Three.Four.S02E01.mkv", "", possible, "one two three four", true},
+		{"five extra words", darkMatter, "Dark.Matter.One.Two.Three.Four.Five.S02E01.mkv", "", none, "", false},
+		{"wrong episode, title rule", darkMatter, "Dark.Matter.S02E02.mkv", "", none, "", false},
+		{"wrong episode, possible", darkMatter, "dark.matter.der.zeitenlaeufer.s02e02.mkv", "", none, "", false},
+		// A filename naming another episode settles it, under either rule.
+		{"filename settles it", darkMatter, "dark.matter.der.zeitenlaeufer.s02e02.mkv",
+			`"dark.matter.der.zeitenlaeufer.s02e01.mkv"`, none, "", false},
+		// A bare number after extra words isn't read as an absolute episode.
+		{"no loose absolute numbers", SeriesRef{Name: "Frieren", Absolute: true}, "Frieren Extra Words - 05.mkv", "",
+			none, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			eps := dmEps
+			if tt.series.Name != darkMatter.Name {
+				eps = []EpisodeRef{{ID: 1, Season: 1, Episode: 1, Absolute: 5}}
+			}
+			m, ok := MatchCandidate(tt.series, eps, tv.Candidate{Filename: tt.filename, Subject: tt.subject})
+			got := none
+			switch {
+			case ok && m.Possible:
+				got = possible
+			case ok:
+				got = strict
+			}
+			if got != tt.want {
+				t.Fatalf("tier = %d (%+v), want %d", got, m, tt.want)
+			}
+			if got == none {
+				return
+			}
+			if extra := strings.Join(m.Extra, " "); extra != tt.extra || m.ByFilename != tt.byName || !slices.Equal(m.Episodes, []int64{1}) {
+				t.Errorf("got %+v, want extra %q, byFilename %v, episode 1", m, tt.extra, tt.byName)
 			}
 		})
 	}

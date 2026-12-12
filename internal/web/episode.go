@@ -9,10 +9,18 @@ import (
 )
 
 // versionsPhrase says in a few words why none of an episode's versions can be had: "3
-// versions, none usable: 2 failed, 1 rejected".
+// versions, none usable: 2 failed, 1 rejected". Possible matches come first, since they're
+// the ones the user can do something about, and when they're all there is, they're all it
+// says: "2 possible matches".
 func versionsPhrase(st manager.EpisodeState) string {
 	c := st.Candidates
+	if c.Possible > 0 && c.Possible == c.Total {
+		return plural(c.Possible, "possible match", "possible matches")
+	}
 	var why []string
+	if c.Possible > 0 {
+		why = append(why, plural(c.Possible, "possible match", "possible matches"))
+	}
 	for _, r := range []struct {
 		n    int
 		what string

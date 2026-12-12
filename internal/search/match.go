@@ -25,29 +25,51 @@ type Match struct {
 	// Therapy" doesn't make every release look like a WEB release. Zero for a subject match,
 	// where the filename has no code and so no known title to skip.
 	TagsFrom int
+	// Possible says the name failed the title rule, and matched only by the looser rule for
+	// possible matches: the title at the start, then a few extra words, then the code. Extra
+	// is those words. A possible match is never downloaded unless the user chooses it.
+	Possible bool
+	Extra    []string
 }
 
 // MatchCandidate works out which of the requested episodes a candidate holds, from its filename
 // or, failing that, its post subject. It reports false when neither names one of them.
+//
+// The title rule is tried first, on the filename and then the subject. Only a name it finds no
+// code in at all is tried under the rule for possible matches, the same way round. So a
+// possible match is a release that fails the title rule on the title alone: one whose name
+// the title rule reads as naming some episode, right or wrong, is settled by it.
 func MatchCandidate(s SeriesRef, eps []EpisodeRef, c tv.Candidate) (Match, bool) {
 	var titles []titleSpec
 	for _, t := range s.MatchTitles() {
 		titles = append(titles, parseTitle(t))
 	}
-	m, found := matchName(titles, s, eps, c.Filename)
-	if found {
+	if m, ok, found := matchTier(titles, s, eps, c, matchName); found {
+		return m, ok
+	}
+	m, ok, _ := matchTier(titles, s, eps, c, matchPossible)
+	m.Possible = ok
+	return m, ok
+}
+
+// matchTier applies one rule, by which match finds a code in a name, to the candidate's
+// filename and then its subject. found says either named an episode at all.
+func matchTier(titles []titleSpec, s SeriesRef, eps []EpisodeRef, c tv.Candidate,
+	match func([]titleSpec, SeriesRef, []EpisodeRef, string) (Match, bool)) (m Match, ok, found bool) {
+	if m, found := match(titles, s, eps, c.Filename); found {
 		// The tokenization is the same one scoring will do, so the index carries over.
 		// A filename naming some other episode settles it. Falling back to the subject then
 		// would be wrong, because subjects often name a whole pack ("S01E01-E09 [07/09]").
 		m.ByFilename = true
-		return m, len(m.Episodes) > 0
+		return m, len(m.Episodes) > 0, true
 	}
 	if c.Subject != "" {
-		m, _ := matchName(titles, s, eps, c.Subject)
-		m.TagsFrom = 0
-		return m, len(m.Episodes) > 0
+		if m, found := match(titles, s, eps, c.Subject); found {
+			m.TagsFrom = 0
+			return m, len(m.Episodes) > 0, true
+		}
 	}
-	return Match{}, false
+	return Match{}, false, false
 }
 
 // matchName finds the first episode code in name that the title names, and maps it onto the
@@ -82,6 +104,64 @@ func matchName(titles []titleSpec, s SeriesRef, eps []EpisodeRef, name string) (
 		return m, true
 	}
 	return Match{}, false
+}
+
+// maxExtra is the most words a possible match may have between the title and the code. More
+// than that and the title is more likely the start of some other show's name.
+const maxExtra = 4
+
+// matchPossible is matchName under the looser rule for possible matches: the title (with any
+// year or country after it) where the title rule wants it at the start of the name, then one
+// to maxExtra words that aren't an episode code, then the code. A year or country among the
+// extra words must still agree with the title's own, so "Doctor.Who.2024.Special.S01E01"
+// isn't a possible match for Doctor Who (2005).
+//
+// Codes are read as the title rule reads them, except that a bare number is never taken for
+// an absolute one: the title rule only does that straight after the title, and after extra
+// words it's as likely part of a name.
+func matchPossible(titles []titleSpec, s SeriesRef, eps []EpisodeRef, name string) (Match, bool) {
+	toks := tokenize(name)
+	for i := range toks {
+		code, ok := parseCode(toks, i, false)
+		if !ok {
+			continue
+		}
+		// The fewest extra words that put a title at the start, so the title takes all it can.
+		for n := 1; n <= maxExtra && n <= i; n++ {
+			extra := toks[i-n : i]
+			if !slices.ContainsFunc(titles, func(t titleSpec) bool { return t.agrees(extra) && t.names(toks[:i-n]) }) {
+				continue
+			}
+			m := Match{Span: code.span(), TagsFrom: i + 1}
+			for _, t := range extra {
+				m.Extra = append(m.Extra, t.text)
+			}
+			for _, e := range eps {
+				if code.covers(e, s) {
+					m.Episodes = append(m.Episodes, e.ID)
+				}
+			}
+			return m, true
+		}
+		// The first code is the file's code, as for the title rule. Any later one is
+		// further from the title, so it can't do better.
+		return Match{}, false
+	}
+	return Match{}, false
+}
+
+// agrees reports whether the year and country tags among toks agree with the title's own,
+// where it has one of that kind.
+func (t titleSpec) agrees(toks []token) bool {
+	for _, tok := range toks {
+		switch {
+		case reYear.MatchString(tok.text) && t.year != "" && tok.text != t.year:
+			return false
+		case countryTags[tok.text] && t.country != "" && tok.text != t.country:
+			return false
+		}
+	}
+	return true
 }
 
 // token is a run of letters and digits in a release name, lowercased, with the separator that

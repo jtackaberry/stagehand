@@ -286,6 +286,8 @@ func (d *Downloader) whyNothing(ctx context.Context, episodeID int64, maxAttempt
 			k = "no longer available"
 		case c.Attempts >= maxAttempts:
 			k = "out of attempts"
+		case c.Possible && !c.Pinned:
+			k = "possible matches, downloaded only if chosen"
 		default:
 			k = "selectable"
 		}
@@ -635,8 +637,9 @@ func (d *Downloader) Recheck(episodeIDs []int64) {
 }
 
 // verdict says whether a claim's download is still wanted: nil if so, ErrSuperseded if the user
-// has chosen another candidate for its episode, and ErrUnwanted if none of its episodes is
-// wanted and its candidate isn't the chosen one either. Any other error means it couldn't
+// has chosen another candidate for its episode, or withdrawn the choice of a possible match,
+// which is only ever downloaded by choice, and ErrUnwanted if none of its episodes is wanted
+// and its candidate isn't the chosen one either. Any other error means it couldn't
 // tell. Unlike stillWanted, a paused series doesn't count: pausing leaves a running download
 // alone, but ignoring its episode mustn't, paused or not.
 func (d *Downloader) verdict(ctx context.Context, claim *store.Claim) error {
@@ -648,6 +651,9 @@ func (d *Downloader) verdict(ctx context.Context, claim *store.Claim) error {
 	}
 	for _, c := range cands {
 		if c.Pinned && c.ID != primary.ID && c.Selectable(maxAttempts) {
+			return ErrSuperseded
+		}
+		if c.ID == primary.ID && c.Possible && !c.Pinned {
 			return ErrSuperseded
 		}
 	}

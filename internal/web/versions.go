@@ -107,8 +107,11 @@ type versionsView struct {
 	State  manager.EpisodeState
 	Now    time.Time
 	Rows   []versionRow
-	// Hidden is how many versions wait behind "Show more".
+	// Hidden is how many versions wait behind "Show more": those that can't be had.
 	Hidden int
+	// Possible is how many are possible matches the user hasn't chosen, which have a section
+	// of their own between the usable versions and the hidden ones.
+	Possible int
 	Pinned bool
 	// CanSkip says there's another version for Try another to take.
 	CanSkip   bool
@@ -133,6 +136,11 @@ type versionRow struct {
 	Download bool
 }
 
+// Usable is how many versions are listed by default: those that can be had.
+func (v versionsView) Usable() int {
+	return len(v.Rows) - v.Possible - v.Hidden
+}
+
 // HasCurrent says the episode has a version it will take or is taking.
 func (v versionsView) HasCurrent() bool {
 	for _, r := range v.Rows {
@@ -153,7 +161,10 @@ func newVersionsView(ev *manager.EpisodeVersions) versionsView {
 	for _, x := range ev.Versions {
 		r := versionRow{ID: x.ID, Name: x.Filename, Size: formatSize(x.Size), Rank: x.Rank, Status: statusOf(x),
 			Detail: scoreOf(x.Candidate), Version: x, Confirm: confirmFor(ev, x), Download: x.Disposition == tv.DispositionActive}
-		if !r.Status.Usable {
+		switch {
+		case r.Status.Possible:
+			v.Possible++
+		case !r.Status.Usable:
 			v.Hidden++
 		}
 		v.Rows = append(v.Rows, r)
@@ -169,8 +180,12 @@ type versionStatus struct {
 	// Tone is the classes that colour the label's badge.
 	Tone string
 	// Usable says the version belongs in the list shown by default: it's being taken, is the
-	// file you have, or could be taken. The rest wait behind "Show more".
+	// file you have, or could be taken. The rest wait behind "Show more", except possible
+	// matches.
 	Usable bool
+	// Possible says it's a possible match that could be had if the user chose it, which the
+	// dialog lists in a section of its own.
+	Possible bool
 }
 
 // currentTone marks the version the episode will take. It's the accent colour, since "current"
@@ -213,6 +228,10 @@ func statusOf(v manager.Version) versionStatus {
 		return versionStatus{Label: "Disqualified", Detail: disqualifiedWhy(c), Tone: familyTone(familyInert)}
 	case !c.Available:
 		return versionStatus{Label: "Unavailable", Detail: "no longer offered", Tone: familyTone(familyInert)}
+	case c.Possible && !c.Pinned:
+		// Before failed, which would say it'll be tried again: it won't be, unless chosen.
+		return versionStatus{Label: "Possible match", Detail: possibleWhy(c), Tone: familyTone(familyWaiting),
+			Possible: true}
 	case c.Disposition == tv.DispositionFailed:
 		return versionStatus{Label: "Failed", Detail: failedPhrase(c) + ", will try again", Tone: familyTone(familyFailed), Usable: true}
 	}
@@ -229,6 +248,13 @@ func failedPhrase(c *tv.Candidate) string {
 		s += ": " + c.Reason
 	}
 	return s
+}
+
+// possibleWhy says why a version is only a possible match, as "extra words between the title
+// and the code: der zeitenlaeufer".
+func possibleWhy(c *tv.Candidate) string {
+	s, _ := scoreDetail(c)
+	return s.PossibleWhy()
 }
 
 // disqualifiedWhy is the reason scoring gave for never taking a version.
@@ -278,6 +304,13 @@ func scoreOf(c *tv.Candidate) scoreView {
 			return "yes"
 		}
 		return "no"
+	}
+	// The title comes first, as it does in the ranking: a possible match ranks below every
+	// exact one.
+	if s.Strict {
+		v.Parts = append(v.Parts, scorePart{"Title", "matches the series exactly"})
+	} else {
+		v.Parts = append(v.Parts, scorePart{"Title", "possible match: " + s.PossibleWhy()})
 	}
 	if s.SingleEpisode {
 		v.Parts = append(v.Parts, scorePart{"Episodes", "one in the file"})
@@ -339,6 +372,20 @@ func confirmFor(ev *manager.EpisodeVersions, v manager.Version) useConfirm {
 	for _, x := range ev.Versions {
 		downloading = downloading || x.Disposition == tv.DispositionActive
 		haveFile = haveFile || x.HaveFile
+	}
+	// Choosing a possible match is always asked, quoting why it's only possible, since the
+	// user is overruling the title check. What it costs besides follows.
+	if v.Possible && !v.Pinned {
+		s, _ := scoreDetail(v.Candidate)
+		c := useConfirm{"Download a possible match?", "The name has " + s.PossibleWhy() + ".", "Download anyway"}
+		switch {
+		case downloading:
+			c.Text += " The download in progress stops and its partial file is discarded."
+		case haveFile:
+			c.Text += " It replaces the file you have once it has verified."
+		}
+		c.Text += " Download it anyway?"
+		return c
 	}
 	switch {
 	case downloading && haveFile:

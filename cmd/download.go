@@ -291,7 +291,12 @@ func dryRun(ctx context.Context, cmd *cobra.Command, st store.Store, d *download
 			return err
 		}
 		for i, c := range cands {
-			if (candidateID == 0 || c.ID == candidateID) && c.Selectable(cfg.Retrievers.MaxAttempts) {
+			// A candidate asked for by number may be a possible match, as for the download itself.
+			ok := c.Selectable(cfg.Retrievers.MaxAttempts)
+			if candidateID != 0 {
+				ok = c.ID == candidateID && c.SelectableByName(cfg.Retrievers.MaxAttempts)
+			}
+			if ok {
 				r.Candidate, r.Number = c, i+1
 				break
 			}
@@ -397,7 +402,7 @@ func runQueueCancel(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := stagehand.CancelDownload(ctx, ep.ID); err != nil {
+	if err := stagehand.IgnoreEpisodes(ctx, []int64{ep.ID}); err != nil {
 		return managerError(err)
 	}
 	return runQueueList(cmd, nil)

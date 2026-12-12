@@ -75,6 +75,8 @@ func TestContract(t *testing.T) {
 			t.Run("series images", func(t *testing.T) { testSeriesImages(t, name, new) })
 			t.Run("queue", func(t *testing.T) { testQueue(t, name, new) })
 			t.Run("choose candidate", func(t *testing.T) { testChooseCandidate(t, name, new) })
+			t.Run("possible matches", func(t *testing.T) { testPossibleMatches(t, name, new) })
+			t.Run("possible match cap", func(t *testing.T) { testPossibleCap(t, name, new) })
 		})
 	}
 }

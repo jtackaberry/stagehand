@@ -195,19 +195,14 @@ func (m *Manager) SkipCandidate(ctx context.Context, episodeID int64) (*tv.Candi
 	return chosen, err
 }
 
-// CancelDownload stops wanting what's queued for an episode, as CancelDownloads does.
-func (m *Manager) CancelDownload(ctx context.Context, episodeID int64) error {
-	return m.CancelDownloads(ctx, []int64{episodeID})
-}
-
-// CancelDownloads ignores the episodes, stopping whatever's queued for them. An episode that
+// IgnoreEpisodes ignores the episodes, stopping whatever's queued for them. An episode that
 // isn't had (wanted, or undecided) is set to ignore. One that's had was queued only to replace
 // its file with a chosen candidate, so that choice is withdrawn and the episode keeps the file
 // it has. Either way a download in progress stops, keeping its partial in case the episode is
 // wanted again. A had episode with no replacement queued fails with ErrInvalid, as there's
 // nothing to cancel, and then nothing changes. The change is announced once, however many
 // episodes.
-func (m *Manager) CancelDownloads(ctx context.Context, episodeIDs []int64) error {
+func (m *Manager) IgnoreEpisodes(ctx context.Context, episodeIDs []int64) error {
 	st, err := m.store()
 	if err != nil {
 		return err

@@ -153,9 +153,16 @@ func printSearch(out io.Writer, eps []*tv.Episode, res search.Result) {
 			if !c.PostedAt.IsZero() {
 				posted = c.PostedAt.Format(time.DateOnly)
 			}
-			mark := ""
+			var flags []string
+			if c.Possible {
+				flags = append(flags, "possible")
+			}
 			if c.Disqualified {
-				mark = "  [disqualified]"
+				flags = append(flags, "disqualified")
+			}
+			mark := ""
+			if len(flags) > 0 {
+				mark = "  [" + strings.Join(flags, ",") + "]"
 			}
 			fmt.Fprintf(out, "%3d. %s%s\n     %s  posted %s  %s\n", n+1, c.Filename, mark,
 				humanSize(c.Size), posted, c.Searcher)

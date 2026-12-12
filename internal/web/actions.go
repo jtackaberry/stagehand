@@ -95,9 +95,9 @@ func (w *Web) action(title string, fn func(ctx context.Context, r *http.Request,
 	}
 }
 
-func (w *Web) handleCancel(ctx context.Context, r *http.Request, ids []int64) error {
+func (w *Web) handleIgnore(ctx context.Context, r *http.Request, ids []int64) error {
 	log.Info("ignore from the web UI", "episodes", ids)
-	return w.manager.CancelDownloads(ctx, ids)
+	return w.manager.IgnoreEpisodes(ctx, ids)
 }
 
 func (w *Web) handleRetry(ctx context.Context, r *http.Request, ids []int64) error {

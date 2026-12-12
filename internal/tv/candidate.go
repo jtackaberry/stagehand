@@ -38,8 +38,14 @@ func (d Disposition) Selectable() bool {
 }
 
 // Selectable reports whether a claim could take the candidate, given the attempt limit, as the
-// store judges it.
+// store judges it. A possible match only can once the user has pinned it.
 func (c *Candidate) Selectable(maxAttempts int) bool {
+	return c.SelectableByName(maxAttempts) && (!c.Possible || c.Pinned)
+}
+
+// SelectableByName reports whether a claim that names the candidate could take it: as
+// Selectable, except that a possible match can be, since naming it is the user's choice.
+func (c *Candidate) SelectableByName(maxAttempts int) bool {
 	return c.Available && !c.Disqualified && c.Disposition.Selectable() && c.Attempts < maxAttempts
 }
 
@@ -79,6 +85,9 @@ type Candidate struct {
 	Score        int64           `json:"score"`
 	ScoreDetail  json.RawMessage `json:"score_detail,omitempty"`
 	Disqualified bool            `json:"disqualified"`
+	// Possible says the release matched only by the looser rule for possible matches, so it's
+	// never taken unless the user pins it.
+	Possible bool `json:"possible,omitempty"`
 
 	// Filled by the store.
 	ID          int64       `json:"id,omitempty"`

@@ -41,12 +41,30 @@ func TestVersionStatus(t *testing.T) {
 		{"both", v(func(x *manager.Version) { x.Available = false; x.Disqualified = true }), "Disqualified", false},
 		// A version that's current wins over its own failure, which is shown as its detail.
 		{"current but failed", v(func(x *manager.Version) { x.Disposition = tv.DispositionFailed; x.Current = true; x.Attempts = 1 }), "Current", true},
+		// A possible match the user hasn't chosen has its own section, even having failed
+		// once, since it won't be tried again unless chosen. Pinned, it's an ordinary version.
+		{"possible match", v(func(x *manager.Version) { x.Possible = true }), "Possible match", false},
+		{"possible match, failed", v(func(x *manager.Version) { x.Possible = true; x.Disposition = tv.DispositionFailed; x.Attempts = 1 }),
+			"Possible match", false},
+		{"possible match, chosen", v(func(x *manager.Version) { x.Possible = true; x.Pinned = true; x.Current = true }), "Current", true},
+		{"possible match, rejected", v(func(x *manager.Version) { x.Possible = true; x.Disposition = tv.DispositionRejected }),
+			"Rejected by verification", false},
 	}
 	for _, c := range cases {
 		got := statusOf(c.v)
-		if got.Label != c.label || got.Usable != c.usable {
+		if got.Label != c.label || got.Usable != c.usable || got.Possible != (c.label == "Possible match") {
 			t.Errorf("%s: %q (usable %v), want %q (usable %v)", c.name, got.Label, got.Usable, c.label, c.usable)
 		}
+	}
+	// Choosing a possible match is asked first, quoting why it's only possible.
+	possible := v(func(x *manager.Version) {
+		x.Possible = true
+		x.ScoreDetail = []byte(`{"strict":false,"extra_words":"der zeitenlaeufer"}`)
+	})
+	ev := &manager.EpisodeVersions{Versions: []manager.Version{possible}}
+	if c := confirmFor(ev, possible); c.Text != "The name has extra words between the title and the code: der zeitenlaeufer. "+
+		"Download it anyway?" {
+		t.Errorf("confirming a possible match: %+v", c)
 	}
 	if d := statusOf(v(func(x *manager.Version) {
 		x.Disposition = tv.DispositionFailed

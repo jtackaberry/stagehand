@@ -159,6 +159,12 @@ func runtimeOr(minutes int) int {
 // Score is a candidate's ranking, field by field. The fields are compared in declaration
 // order, which Pack encodes; the rest of the struct explains how each value was arrived at.
 type Score struct {
+	// Strict is a match by the title rule, which beats any possible match, whatever else
+	// either has: a possible match is only ever downloaded once the user chooses it, so it
+	// mustn't stand in front of one that can be had. ExtraWords are a possible match's words
+	// between the title and the code, which are why it's only possible.
+	Strict     bool   `json:"strict"`
+	ExtraWords string `json:"extra_words,omitempty"`
 	// SingleEpisode beats a file holding several, which would have to be stored twice.
 	SingleEpisode bool `json:"single_episode"`
 	// FilenameMatch beats a match by post subject, since the filename is what we'll get.
@@ -215,7 +221,8 @@ func bit(b bool) int64 {
 // the next.
 func (s Score) Pack() int64 {
 	field := func(v, width int) int64 { return int64(min(max(v, 0), 1<<width-1)) }
-	return bit(s.SingleEpisode)<<42 |
+	return bit(s.Strict)<<43 |
+		bit(s.SingleEpisode)<<42 |
 		bit(s.FilenameMatch)<<41 |
 		field(s.Extension, 2)<<39 |
 		bit(s.InBand)<<38 |
@@ -256,6 +263,7 @@ func Rank(cands []Matched, req Request, sc *Scoring) map[int64][]Scored {
 			c.Score = s.Pack()
 			c.ScoreDetail = detail
 			c.Disqualified = s.Disqualified != ""
+			c.Possible = m.Match.Possible
 			out[id] = append(out[id], Scored{Candidate: c, Detail: s})
 		}
 	}
@@ -287,6 +295,8 @@ var epoch = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 // Score rates a candidate, given how it matched.
 func (sc *Scoring) Score(c tv.Candidate, m Match, series SeriesRef) Score {
 	s := Score{
+		Strict:        !m.Possible,
+		ExtraWords:    strings.Join(m.Extra, " "),
 		Quality:       series.Quality,
 		SingleEpisode: m.Span == 1,
 		FilenameMatch: m.ByFilename,

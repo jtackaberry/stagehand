@@ -253,6 +253,7 @@ func candidateCounts(c store.CandidateSummary) string {
 	}{
 		{c.Active, "active"}, {c.Retrieved, "retrieved"}, {c.Excluded, "excluded"}, {c.Rejected, "rejected"},
 		{c.Exhausted, "out of attempts"}, {c.Disqualified, "disqualified"}, {c.Unavailable, "unavailable"},
+		{c.Possible, "possible"},
 	} {
 		if n.n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n.n, n.what))

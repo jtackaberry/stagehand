@@ -16,7 +16,9 @@ import (
 )
 
 // selectable is the condition for a candidate a claim may take. Its one parameter is the
-// attempt limit.
+// attempt limit. A possible match is only taken once the user has pinned it. This one
+// condition is what the claim, the queue, the unfound list and partial cleanup all use, so
+// "could this download without the user" has a single answer.
 var selectable = selectableAs("")
 
 // selectableAs is the selectable condition over the candidate table aliased as alias, for
@@ -25,8 +27,15 @@ func selectableAs(alias string) string {
 	if alias != "" {
 		alias += "."
 	}
-	return alias + `available = 1 AND ` + alias + `disqualified = 0 AND ` + alias +
-		`disposition IN ('pending', 'failed') AND ` + alias + `attempts < ?`
+	return selectableByNameAs(alias) + ` AND (` + alias + `possible = 0 OR ` + alias + `pinned = 1)`
+}
+
+// selectableByNameAs is the condition for a candidate a claim that names it may take, over the
+// table with prefix (an alias and a dot, or empty). It's selectable, except that a possible
+// match is allowed: naming it is the user's choice, as pinning it would be.
+func selectableByNameAs(prefix string) string {
+	return prefix + `available = 1 AND ` + prefix + `disqualified = 0 AND ` + prefix +
+		`disposition IN ('pending', 'failed') AND ` + prefix + `attempts < ?`
 }
 
 // A claim's candidates are the active ones sharing its temp path. Every candidate in a claim
@@ -114,13 +123,13 @@ func hasActive(ctx context.Context, tx *sql.Tx, episodeID int64) (bool, error) {
 }
 
 // pickCandidate chooses the candidate to claim: the one asked for, if it's still selectable,
-// or the best.
+// or the best. Only the one asked for may be a possible match the user hasn't pinned.
 func pickCandidate(ctx context.Context, tx *sql.Tx, episodeID int64, o store.ClaimOptions) (int64, error) {
 	var id int64
 	var err error
 	if o.CandidateID != 0 {
 		err = tx.QueryRowContext(ctx, `SELECT id FROM episode_candidates
-			WHERE id = ? AND episode_id = ? AND `+selectable, o.CandidateID, episodeID, o.MaxAttempts).Scan(&id)
+			WHERE id = ? AND episode_id = ? AND `+selectableByNameAs(""), o.CandidateID, episodeID, o.MaxAttempts).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, fmt.Errorf("candidate %d isn't a selectable candidate of episode %d: %w",
 				o.CandidateID, episodeID, store.ErrNoCandidate)
@@ -157,8 +166,7 @@ type sibling struct {
 func siblingRun(ctx context.Context, tx *sql.Tx, candidateID int64, maxAttempts int) ([]sibling, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT c.id, c.episode_id, e.episode,
-			e.status IN (?, ?) AND c.available = 1 AND c.disqualified = 0
-				AND c.disposition IN ('pending', 'failed') AND c.attempts < ?
+			e.status IN (?, ?) AND `+selectableAs("c")+`
 				AND NOT EXISTS (SELECT 1 FROM episode_candidates a
 					WHERE a.episode_id = c.episode_id AND a.disposition = 'active')
 		FROM episode_candidates p

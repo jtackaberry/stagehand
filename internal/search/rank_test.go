@@ -234,6 +234,11 @@ func TestRank(t *testing.T) {
 		cand("Show.S01E02.1080p.WEB.x264.v2.mkv", 2<<30+1<<20, 2),
 		cand("Show.S01E01.1080p.WEB.x264.mkv", 2<<30, 1),
 	}
+	// A possible match scores better than all but one of the strict ones on every other
+	// field, and still comes last.
+	loose := cand("Show.Extra.S01E01.1080p.WEB.x264.mkv", 2<<30, 1)
+	loose.Match.Possible, loose.Match.Extra = true, []string{"extra"}
+	cands = append(cands, loose)
 	want := map[int64][]string{
 		1: {
 			"Show.S01E01.1080p.WEB.x264.mkv",
@@ -241,6 +246,7 @@ func TestRank(t *testing.T) {
 			"Show.S01E01.1080p.BluRay.x264.DTS.mkv",
 			"Show.S01E01.1080p.WEB.x264.rar", // disqualified, but still ranked where it scores
 			"Show.S01E01E02.1080p.WEB.x264.mkv",
+			"Show.Extra.S01E01.1080p.WEB.x264.mkv",
 		},
 		2: {"Show.S01E02.1080p.WEB.x264.v2.mkv", "Show.S01E02.1080p.WEB.x264.mkv", "Show.S01E01E02.1080p.WEB.x264.mkv"},
 	}
@@ -251,7 +257,8 @@ func TestRank(t *testing.T) {
 			var have []string
 			for _, s := range got[id] {
 				have = append(have, s.Filename)
-				if s.EpisodeID != id || s.Score != s.Detail.Pack() || s.Disqualified != (s.Detail.Disqualified != "") {
+				if s.EpisodeID != id || s.Score != s.Detail.Pack() || s.Disqualified != (s.Detail.Disqualified != "") ||
+					s.Possible == s.Detail.Strict {
 					t.Fatalf("episode %d: inconsistent candidate %+v", id, s.Candidate)
 				}
 			}

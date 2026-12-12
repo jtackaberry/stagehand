@@ -591,3 +591,162 @@ func testChooseCandidate(t *testing.T, name string, new backendFunc) {
 		t.Error("queued again by an overtaken pin")
 	}
 }
+
+// A possible match is never downloaded unless the user pins it: no claim takes it, the queue
+// doesn't list it, and its episode counts as found nothing usable, so the unfound list keeps
+// it. Pinned, it's an ordinary choice.
+func testPossibleMatches(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+	eps := candidateEpisodes(t, st, 3)
+	loose, strict, named := eps[0], eps[1], eps[2]
+	possible := func(key string, score int64) tv.Candidate {
+		c := cand(key, score)
+		c.Possible = true
+		return c
+	}
+	if _, err := st.ReplaceCandidates(ctx, []store.CandidateSet{
+		{EpisodeID: loose, Searcher: "easynews", Candidates: []tv.Candidate{possible("p1", 50), possible("p2", 40)}},
+		{EpisodeID: strict, Searcher: "easynews", Candidates: []tv.Candidate{possible("p3", 50), cand("s1", 10)}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	queued := func() []int64 {
+		t.Helper()
+		items, err := st.Queue(ctx, 3, time.Now().Add(-time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []int64
+		for _, it := range items {
+			ids = append(ids, it.EpisodeID)
+		}
+		return ids
+	}
+	unfound := func() []int64 {
+		t.Helper()
+		list, err := st.ListUnqueued(ctx, store.UnqueuedFilter{MaxAttempts: 3, AiredBy: "2030-01-01"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []int64
+		for _, e := range list {
+			ids = append(ids, e.ID)
+		}
+		return ids
+	}
+
+	if _, err := st.ClaimCandidate(ctx, loose, claimOpts(3)); !errors.Is(err, store.ErrNoCandidate) {
+		t.Errorf("claiming an episode with only possible matches = %v, want ErrNoCandidate", err)
+	}
+	if q := queued(); !slices.Equal(q, []int64{strict}) {
+		t.Errorf("queue = %v, want only the episode with a strict match (%d)", q, strict)
+	}
+	if u := unfound(); !slices.Contains(u, loose) || slices.Contains(u, strict) {
+		t.Errorf("unfound = %v, want the episode with only possible matches (%d) and not %d", u, loose, strict)
+	}
+	sums, err := st.CandidateSummaries(ctx, eps, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := sums[loose]; s.Possible != 2 || s.Selectable != 0 {
+		t.Errorf("summary = %+v, want 2 possible and nothing selectable", s)
+	}
+	// The strict match is claimed though the possible one scores better.
+	claim, err := st.ClaimCandidate(ctx, strict, claimOpts(3))
+	if err != nil || claim.Primary().DedupKey != "s1" {
+		t.Errorf("claim = %+v, %v, want s1", claim, err)
+	}
+
+	// Pinned, the second-best possible match is claimable, and queues its episode.
+	if err := st.PinCandidate(ctx, byKey(t, st, loose, "p2").ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if q := queued(); !slices.Contains(q, loose) || slices.Contains(unfound(), loose) {
+		t.Errorf("pinned: queue %v, unfound %v, want %d queued", q, unfound(), loose)
+	}
+	if c := byKey(t, st, loose, "p2"); !c.Selectable(3) {
+		t.Errorf("a pinned possible match should be selectable: %+v", c)
+	}
+	claim, err = st.ClaimCandidate(ctx, loose, claimOpts(3))
+	if err != nil || claim.Primary().DedupKey != "p2" {
+		t.Fatalf("claim of the pinned possible match = %+v, %v", claim, err)
+	}
+
+	// A claim that names a possible match takes it unpinned: that's download --candidate,
+	// the user's choice made directly.
+	if _, err := st.ReplaceCandidates(ctx, []store.CandidateSet{{EpisodeID: named, Searcher: "easynews",
+		Candidates: []tv.Candidate{possible("p4", 50)}}}); err != nil {
+		t.Fatal(err)
+	}
+	opts := claimOpts(3)
+	opts.CandidateID = byKey(t, st, named, "p4").ID
+	if claim, err := st.ClaimCandidate(ctx, named, opts); err != nil || claim.Primary().DedupKey != "p4" {
+		t.Errorf("claim naming a possible match = %+v, %v", claim, err)
+	}
+
+	// A later search that matches it strictly takes the flag away.
+	if _, err := st.ReplaceCandidates(ctx, []store.CandidateSet{{EpisodeID: loose, Searcher: "easynews",
+		Candidates: []tv.Candidate{cand("p1", 50), possible("p2", 40)}}}); err != nil {
+		t.Fatal(err)
+	}
+	if c := byKey(t, st, loose, "p1"); c.Possible {
+		t.Errorf("p1 matched strictly but is still possible")
+	}
+}
+
+// Each episode keeps the best store.MaxPossible possible matches, and any pinned one besides,
+// however it scores. Strict matches aren't counted.
+func testPossibleCap(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+	ep := candidateEpisodes(t, st, 1)[0]
+	possible := func(key string, score int64) tv.Candidate {
+		c := cand(key, score)
+		c.Possible = true
+		return c
+	}
+	// p00 to p24, scoring 100 to 124, and one strict match scoring least of all.
+	set := func(extra ...tv.Candidate) []tv.Candidate {
+		out := append([]tv.Candidate{cand("strict", 1)}, extra...)
+		for i := range store.MaxPossible + 5 {
+			out = append(out, possible(fmt.Sprintf("p%02d", i), int64(100+i)))
+		}
+		return out
+	}
+	replace := func(cs []tv.Candidate) {
+		t.Helper()
+		if _, err := st.ReplaceCandidates(ctx, []store.CandidateSet{{EpisodeID: ep, Searcher: "easynews", Candidates: cs}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// kept lists the available candidates' keys.
+	kept := func() map[string]bool {
+		t.Helper()
+		cs, err := st.ListCandidates(ctx, ep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, c := range cs {
+			if c.Available {
+				out[c.DedupKey] = true
+			}
+		}
+		return out
+	}
+
+	replace(set())
+	if k := kept(); len(k) != store.MaxPossible+1 || !k["strict"] || k["p04"] || !k["p05"] {
+		t.Errorf("first search kept %v; want the strict match and p05 to p24", k)
+	}
+	// p05, the worst of those kept, is pinned. A better one arriving makes it 21st, which
+	// would push it out, but a pin doesn't count against the cap.
+	if err := st.PinCandidate(ctx, byKey(t, st, ep, "p05").ID, true); err != nil {
+		t.Fatal(err)
+	}
+	replace(set(possible("p99", 1000)))
+	if k := kept(); len(k) != store.MaxPossible+2 || !k["p99"] || !k["p05"] || !k["p06"] || k["p04"] {
+		t.Errorf("second search kept %v; want the strict match, p99, p06 to p24, and p05 (pinned)", k)
+	}
+}

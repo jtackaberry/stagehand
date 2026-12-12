@@ -256,6 +256,9 @@ type Store interface {
 	// candidates from that searcher that weren't returned become unavailable, and those that
 	// are also still pending and unpinned are deleted. Anything with a history is kept, so a
 	// known-bad file isn't taken again if it reappears.
+	//
+	// An episode keeps at most MaxPossible possible matches from the sets given, the best
+	// scored, plus any already pinned. The rest are dropped as if they hadn't been returned.
 	ReplaceCandidates(ctx context.Context, sets []CandidateSet) (CandidateStats, error)
 
 	// SearchedAt returns, for each of the episodes, when each searcher last answered about it
@@ -469,6 +472,11 @@ type CandidateSet struct {
 	Candidates []tv.Candidate
 }
 
+// MaxPossible is the most possible matches ReplaceCandidates keeps for an episode, pinned ones
+// aside. They're never downloaded unless chosen, so a long tail of them is only clutter, and a
+// vague title can bring back hundreds.
+const MaxPossible = 20
+
 // CandidateStats counts what ReplaceCandidates did.
 type CandidateStats struct {
 	Inserted    int `json:"inserted"`
@@ -491,8 +499,8 @@ type ProviderState struct {
 // CandidateSummary counts an episode's candidates. Selectable are those a claim could take.
 // Each of the rest is counted once, under the first of these that applies: active (being
 // downloaded), retrieved, excluded by the user, rejected by verification, out of attempts,
-// disqualified by ranking, and no longer available. A reserved disposition counts in Total
-// alone.
+// disqualified by ranking, no longer available, and a possible match the user hasn't chosen. A
+// reserved disposition counts in Total alone.
 type CandidateSummary struct {
 	Total        int `json:"total"`
 	Selectable   int `json:"selectable"`
@@ -503,6 +511,7 @@ type CandidateSummary struct {
 	Exhausted    int `json:"exhausted,omitempty"`
 	Disqualified int `json:"disqualified,omitempty"`
 	Unavailable  int `json:"unavailable,omitempty"`
+	Possible     int `json:"possible,omitempty"`
 }
 
 // UnqueuedFilter bounds ListUnqueued.

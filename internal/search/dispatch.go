@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"go.urandom.ca/stagehand/internal/log"
@@ -69,9 +70,11 @@ func Search(ctx context.Context, searchers []Searcher, req Request, sc *Scoring)
 		log.Debug("searcher answered", "searcher", name, "series", req.Series.Name, "episodes", len(remaining),
 			"results", len(cands), "matched", len(matched), "elapsed", time.Since(started).Round(time.Millisecond))
 
+		// An episode found only as possible matches is still asked of the next searcher, since
+		// nothing it has would download without the user.
 		ranked := Rank(pool, req, sc)
 		remaining = slices.DeleteFunc(slices.Clone(remaining), func(e EpisodeRef) bool {
-			return slices.ContainsFunc(ranked[e.ID], func(s Scored) bool { return !s.Disqualified })
+			return slices.ContainsFunc(ranked[e.ID], func(s Scored) bool { return !s.Disqualified && !s.Possible })
 		})
 		if len(remaining) > 0 {
 			log.Debug("episodes left for the next searcher", "series", req.Series.Name, "episodes", len(remaining))
@@ -127,8 +130,13 @@ func matchAll(searcher string, series SeriesRef, eps []EpisodeRef, cands []tv.Ca
 			log.Trace("result matches no requested episode", "searcher", searcher, "filename", c.Filename, "subject", c.Subject)
 			continue
 		}
-		log.Info("result matches", "searcher", searcher, "filename", c.Filename, "episodes", codes(eps, m.Episodes),
-			"by", matchedBy(m))
+		if m.Possible {
+			log.Info("result is a possible match", "searcher", searcher, "filename", c.Filename,
+				"episodes", codes(eps, m.Episodes), "by", matchedBy(m), "extra", strings.Join(m.Extra, " "))
+		} else {
+			log.Info("result matches", "searcher", searcher, "filename", c.Filename, "episodes", codes(eps, m.Episodes),
+				"by", matchedBy(m))
+		}
 		out = append(out, Matched{Candidate: c, Match: m})
 	}
 	return out

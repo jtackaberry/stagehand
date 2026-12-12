@@ -268,9 +268,9 @@
   }
 }
 
-/* The versions dialog lists every version of an episode but shows only those that can be had
-   until its toggle is pressed. As with "Not found yet", the stylesheet does the hiding, so a
-   row that turns unusable between pushes disappears without client code noticing. */
-.versions-list.is-collapsed > li[data-unusable] {
+/* The versions dialog lists the versions that can't be had apart from the rest, hidden until its
+   toggle is pressed. As with "Not found yet", the stylesheet does the hiding, so a row that
+   becomes unusable between pushes moves into the hidden list without client code noticing. */
+.versions-list.is-collapsed > li {
   display: none;
 }

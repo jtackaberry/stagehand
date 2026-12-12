@@ -116,10 +116,11 @@ templ emptyVersions(v versionsView) {
 // then): name, size, resolution, audio, state and the action. Below that a row is a card.
 const versionsColumns = "lg:grid-cols-[minmax(0,1fr)_4.5rem_3.5rem_6rem_minmax(0,14rem)_5.5rem]"
 
-// versionsList is the rows, with the heading of their columns and the toggle for the rows
-// that can't be had. Which of them show is one Alpine flag, kept by the morphs, and the
-// stylesheet does the hiding: a row that turns usable between pushes appears without anything
-// on the client noticing.
+// versionsList is the rows, with the heading of their columns: those that can be had, then the
+// possible matches in a section of their own, then the toggle for the rows that can't be had.
+// Which rows go where is decided here on every push, and the morph moves a row whose standing
+// changed. Whether the rest are shown is one Alpine flag, kept by the morphs, and the
+// stylesheet does the hiding.
 templ versionsList(v versionsView) {
 	<div id="versions-list" x-data="{ all: false }" class="flex min-h-0 flex-col gap-2 overflow-y-auto">
 		<div class={ "hidden gap-x-3 px-3 text-xs text-muted-foreground lg:grid", versionsColumns } aria-hidden="true">
@@ -130,9 +131,21 @@ templ versionsList(v versionsView) {
 			<span>State</span>
 			<span></span>
 		</div>
-		<ul id="versions-rows" class="versions-list is-collapsed flex flex-col gap-2" :class="{ 'is-collapsed': !all }" aria-label="Versions">
+		<ul id="versions-rows" class="flex flex-col gap-2" aria-label="Versions">
 			for _, r := range v.Rows {
-				@versionItem(v, r)
+				if r.Status.Usable {
+					@versionItem(v, r)
+				}
+			}
+		</ul>
+		if v.Possible > 0 {
+			@possibleVersions(v)
+		}
+		<ul id="versions-more" class="versions-list is-collapsed flex flex-col gap-2" :class="{ 'is-collapsed': !all }" aria-label="Versions that can't be downloaded">
+			for _, r := range v.Rows {
+				if !r.Status.Usable && !r.Status.Possible {
+					@versionItem(v, r)
+				}
 			}
 		</ul>
 		if v.Hidden > 0 {
@@ -144,7 +157,7 @@ templ versionsList(v versionsView) {
 					type="button"
 					class="text-sm text-primary underline-offset-4 hover:underline"
 					x-on:click="all = !all"
-					aria-controls="versions-rows"
+					aria-controls="versions-more"
 					aria-expanded="false"
 					x-bind:aria-expanded="all"
 				>
@@ -154,6 +167,49 @@ templ versionsList(v versionsView) {
 			</div>
 		}
 	</div>
+}
+
+// possibleVersions is the possible matches: versions whose names don't match the series title
+// exactly, which are only downloaded if chosen. The section is open to begin with when there's
+// nothing else to download, and shows only its count otherwise. That default is read once, from
+// data-default-open, so a push doesn't undo the user opening or closing it.
+templ possibleVersions(v versionsView) {
+	<section
+		id="versions-possible"
+		class="flex flex-col gap-2"
+		data-default-open={ strconv.FormatBool(v.Usable() == 0) }
+		x-data="{ open: $el.dataset.defaultOpen === 'true' }"
+	>
+		<button
+			type="button"
+			class="flex items-center gap-1.5 self-start text-sm font-medium"
+			x-on:click="open = !open"
+			aria-controls="versions-possible-rows"
+			aria-expanded={ strconv.FormatBool(v.Usable() == 0) }
+			x-bind:aria-expanded="open"
+		>
+			// Object syntax, so Alpine can take off the class the server rendered.
+			@icon.ChevronRight(icon.Props{Size: 14, Class: "transition-transform text-muted-foreground", Attributes: templ.Attributes{
+				"aria-hidden": "true", ":class": "{ 'rotate-90': open }"}})
+			{ "Possible matches (" + strconv.Itoa(v.Possible) + ")" }
+		</button>
+		<p class="text-xs text-foreground/80">
+			These aren't downloaded automatically, because the name doesn't match the series title exactly.
+		</p>
+		<ul
+			id="versions-possible-rows"
+			class="flex flex-col gap-2"
+			x-cloak?={ v.Usable() > 0 }
+			x-show="open"
+			aria-label="Possible matches"
+		>
+			for _, r := range v.Rows {
+				if r.Status.Possible {
+					@versionItem(v, r)
+				}
+			}
+		</ul>
+	</section>
 }
 
 // versionEdge is the stripe down a row's left edge for the versions that matter at a glance:
@@ -173,7 +229,6 @@ templ versionItem(v versionsView, r versionRow) {
 	<li
 		id={ "v-" + id }
 		x-data="{ open: false }"
-		data-unusable?={ !r.Status.Usable }
 		class={ "rounded-lg border border-border bg-background/40 px-3 py-2.5", versionEdge(r) }
 	>
 		<div class={ "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1.5 lg:items-center", versionsColumns }>

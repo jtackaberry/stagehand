@@ -53,7 +53,7 @@ func (w *Web) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", w.handleDownloads)
 	mux.HandleFunc("POST /check", w.handleCheck)
 	mux.HandleFunc("GET /queue", w.handleQueue)
-	mux.HandleFunc("POST /queue/cancel", w.action("Couldn't ignore", w.handleCancel))
+	mux.HandleFunc("POST /queue/cancel", w.action("Couldn't ignore", w.handleIgnore))
 	mux.HandleFunc("POST /queue/retry", w.action("Couldn't retry", w.handleRetry))
 	mux.HandleFunc("POST /queue/move", w.action("Couldn't move in the queue", w.handleMove))
 	mux.HandleFunc("POST /queue/resume", w.handleResume)

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go.urandom.ca/stagehand/internal/manager"
+	"go.urandom.ca/stagehand/internal/store"
 )
 
 func TestRelTime(t *testing.T) {
@@ -70,6 +71,24 @@ func TestFormatETA(t *testing.T) {
 	for _, c := range cases {
 		if got := formatETA(c.p); got != c.want {
 			t.Errorf("formatETA(%+v) = %q, want %q", c.p, got, c.want)
+		}
+	}
+}
+
+// No usable version says what's there: possible matches alone, or alongside unusable versions.
+func TestVersionsPhrase(t *testing.T) {
+	cases := []struct {
+		c    store.CandidateSummary
+		want string
+	}{
+		{store.CandidateSummary{Total: 2, Possible: 2}, "2 possible matches"},
+		{store.CandidateSummary{Total: 1, Possible: 1}, "1 possible match"},
+		{store.CandidateSummary{Total: 3, Possible: 1, Exhausted: 2}, "3 versions, none usable: 1 possible match, 2 failed"},
+		{store.CandidateSummary{Total: 2, Rejected: 2}, "2 versions, none usable: 2 rejected"},
+	}
+	for _, c := range cases {
+		if got := versionsPhrase(manager.EpisodeState{Candidates: c.c}); got != c.want {
+			t.Errorf("versionsPhrase(%+v) = %q, want %q", c.c, got, c.want)
 		}
 	}
 }

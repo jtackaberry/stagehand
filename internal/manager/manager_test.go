@@ -1229,7 +1229,7 @@ func TestSkipAndCancel(t *testing.T) {
 		t.Errorf("skipping the last candidate = %v, want ErrInvalid", err)
 	}
 
-	if err := e.m.CancelDownload(ctx, e.eps[0]); err != nil {
+	if err := e.m.IgnoreEpisodes(ctx, e.eps[:1]); err != nil {
 		t.Fatal(err)
 	}
 	if e.status(e.eps[0]) != tv.StatusIgnore || e.candidateByKey(e.eps[0], "b").Pinned {
@@ -1245,7 +1245,7 @@ func TestSkipAndCancel(t *testing.T) {
 	if _, err := e.m.ChooseCandidate(ctx, e.candidateByKey(e.eps[1], "d").ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.m.CancelDownload(ctx, e.eps[1]); err != nil {
+	if err := e.m.IgnoreEpisodes(ctx, e.eps[1:2]); err != nil {
 		t.Fatal(err)
 	}
 	if q, _ := e.m.Queue(ctx); e.status(e.eps[1]) != tv.StatusHave || len(q) != 0 {

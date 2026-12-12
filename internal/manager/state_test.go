@@ -58,6 +58,9 @@ func TestDerive(t *testing.T) {
 			LastSearched: searched}, StateNotFound},
 		{"nothing usable", EpisodeFacts{Episode: ep(tv.StatusNeed, aired), Candidates: unusable,
 			LastSearched: searched}, StateNoUsable},
+		// Found, but only as possible matches, which wait for the user: not "not found".
+		{"only possible matches", EpisodeFacts{Episode: ep(tv.StatusNeed, aired),
+			Candidates: store.CandidateSummary{Total: 2, Possible: 2}, LastSearched: searched}, StateNoUsable},
 		{"waiting", EpisodeFacts{Episode: ep(tv.StatusNeed, aired), Queue: queued(QueueWaiting), QueuePosition: 2,
 			Candidates: selectable}, StateQueued},
 		{"queued beats searching", EpisodeFacts{Episode: ep(tv.StatusNeed, aired), Queue: queued(QueueWaiting),
