@@ -899,6 +899,15 @@ func (s settingsView) providerChoices() []string {
 
 func providerName(name string) string { return provider.Label(name) }
 
+// providerOptions are providerChoices as cards, disabled while a switch runs.
+func (s settingsView) providerOptions() []choice {
+	var out []choice
+	for _, p := range s.providerChoices() {
+		out = append(out, choice{Value: p, Label: providerName(p), Checked: p == s.Series.Preferred, Disabled: s.Switching})
+	}
+	return out
+}
+
 // BulkSearchable says Search again from the bulk bar would mean something for the episode:
 // it's wanted and aired (or forced), and isn't downloading or had. A queued one has versions
 // already, but a search can still find better.

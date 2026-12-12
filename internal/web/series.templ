@@ -257,16 +257,31 @@ templ seriesSettings(s settingsView) {
 		</span>
 		Advanced settings
 	</button>
-	<div id="series-advanced" x-cloak x-show="advanced" class="mt-3 grid gap-4 rounded-lg border border-border bg-card p-4">
-		@settingField(s, "identifier")
-		@settingField(s, "provider")
-		@settingField(s, "search_string")
-		@settingField(s, "path")
-		@settingField(s, "flat")
-		@settingField(s, "warn_conflicts")
-		@settingField(s, "ordering")
-		@alsoKnownAs(s)
+	<div id="series-advanced" x-cloak x-show="advanced" class="mt-3 grid gap-5 rounded-lg border border-border bg-card p-4">
+		@settingSection("series-advanced-search", "Search", false) {
+			@settingField(s, "identifier")
+			@settingField(s, "search_string")
+			@alsoKnownAs(s)
+		}
+		@settingSection("series-advanced-files", "Files", true) {
+			@settingField(s, "path")
+			@settingField(s, "flat")
+		}
+		@settingSection("series-advanced-episodes", "Episodes", true) {
+			@settingField(s, "provider")
+			@settingField(s, "ordering")
+			@settingField(s, "warn_conflicts")
+		}
 	</div>
+}
+
+// settingSection is a heading and the settings under it, which groups the advanced settings by
+// what they're about. Every section after the first has a rule above it.
+templ settingSection(id, heading string, rule bool) {
+	<section aria-labelledby={ id } class={ "grid gap-4", templ.KV("border-t border-border pt-4", rule) }>
+		<h3 id={ id } class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{ heading }</h3>
+		{ children... }
+	</section>
 }
 
 // alsoKnownAs is the series' alternative titles, from the providers, which releases may use
@@ -327,15 +342,14 @@ const researches = "Changing this searches the series again."
 templ settingField(s settingsView, field string) {
 	switch field {
 		case "quality":
-			@selectSetting(s, field, "Quality", []settingOption{
-				{string(tv.QualityUHD), "UHD"}, {string(tv.QualityHD), "HD"}, {string(tv.QualitySD), "SD"}, {string(tv.QualityAny), "Any"},
-			}, researches)
+			@choiceSetting(s, field, "Quality", choiceSegmented, markChosen(qualityChoices, s.value(field)), researches)
 		case "identifier":
-			@selectSetting(s, field, "Releases name episodes by", []settingOption{
-				{string(tv.IdentifierEpcode), "Episode numbers"}, {string(tv.IdentifierDate), "Air dates"},
-			}, researches)
+			@choiceSetting(s, field, "Releases name episodes by", choiceSegmented, markChosen(identifierChoices, s.value(field)), researches)
 		case "paused":
-			@switchSetting(s, field, "Paused", s.Series.Paused, "Nothing is searched for or downloaded while it's paused.")
+			@choiceSetting(s, field, "Downloads", choiceStacked, []choice{
+				{Value: "false", Label: "Active", Hint: "New episodes are automatically downloaded when available", Checked: !s.Series.Paused},
+				{Value: "true", Label: "Paused", Hint: "Nothing is downloaded automatically", Checked: s.Series.Paused},
+			}, "")
 		case "flat":
 			@switchSetting(s, field, "All seasons in one directory", s.Series.Flat, "Without season subdirectories.")
 		case "warn_conflicts":
@@ -358,14 +372,28 @@ templ settingField(s settingsView, field string) {
 // settingOption is one choice of a select setting: its value and how it's shown.
 type settingOption struct{ Value, Label string }
 
+// identifierChoices are what a series' releases can name an episode by. They carry no hints:
+// the labels say it all.
+var identifierChoices = []choice{
+	{Value: string(tv.IdentifierEpcode), Label: "Episode numbers"},
+	{Value: string(tv.IdentifierDate), Label: "Air dates"},
+}
+
 // settingForm is the form around one setting. It saves on change, and Enter in a text field
 // ends the edit, which saves it the same way. While the save runs the field is busy.
 templ settingForm(s settingsView, field string) {
+	@settingFormOn(s, field, "change") {
+		{ children... }
+	}
+}
+
+// settingFormOn is settingForm saving on another trigger.
+templ settingFormOn(s settingsView, field, trigger string) {
 	<form
 		id={ settingID(field) }
 		class="group/setting"
 		hx-post={ string(href(ctx, "/series/"+strconv.FormatInt(s.ID, 10)+"/settings")) }
-		hx-trigger="change"
+		hx-trigger={ trigger }
 		hx-swap="none"
 		x-on:submit.prevent="$el.querySelector('input[type=text]')?.blur()"
 	>
@@ -405,20 +433,39 @@ func settingDescribedBy(s settingsView, field string, hint bool) string {
 
 const settingBusy = "group-[.htmx-request]/setting:pointer-events-none group-[.htmx-request]/setting:opacity-70"
 
-templ selectSetting(s settingsView, field, label string, options []settingOption, hint string) {
-	@settingForm(s, field) {
-		@settingLabel(field, label)
-		<select
-			id={ settingID(field) + "-input" }
-			name={ field }
-			data-setting
-			class={ inputClass, settingBusy }
+// choiceTrigger is when a choice's form saves: on change, but only once it's gone quiet. Arrow
+// keys move a radio group's choice at every press, and the one the user comes to rest on is
+// the one worth saving (and searching the series again for).
+const choiceTrigger = "change delay:400ms"
+
+// settingTitle names a group of radios, which have no one field for a label to point at, with
+// the spinner that shows while it saves. busy keeps the spinner going, for a change that
+// outlasts its request.
+templ settingTitle(field, label string, busy bool) {
+	<span id={ settingID(field) + "-label" } class="mb-1 flex items-center gap-2 text-sm font-medium">
+		{ label }
+		if busy {
+			@icon.LoaderCircle(icon.Props{Size: 14, Class: "animate-spin text-muted-foreground", Attributes: templ.Attributes{"aria-hidden": "true"}})
+		} else {
+			@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+		}
+	</span>
+}
+
+// choiceSetting is a setting chosen from a few cards. Each radio is marked as the setting's
+// field (data-setting), which is how pushes know to leave one being used alone and to show
+// the saved choice once it's done.
+templ choiceSetting(s settingsView, field, label string, layout choiceLayout, options []choice, hint string) {
+	@settingFormOn(s, field, choiceTrigger) {
+		<div
+			role="radiogroup"
+			aria-labelledby={ settingID(field) + "-label" }
 			aria-describedby={ settingDescribedBy(s, field, hint != "") }
+			class={ settingBusy }
 		>
-			for _, o := range options {
-				<option value={ o.Value } selected?={ strings.EqualFold(s.value(field), o.Value) }>{ o.Label }</option>
-			}
-		</select>
+			@settingTitle(field, label, false)
+			@choiceCards(field, layout, options, templ.Attributes{"data-setting": true})
+		</div>
 		@settingNotes(s, field, hint)
 	}
 }
@@ -493,34 +540,25 @@ templ providerSetting(s settingsView) {
 		id={ settingID("provider") }
 		class="group/setting"
 		hx-post={ string(href(ctx, "/series/"+strconv.FormatInt(s.ID, 10)+"/provider")) }
-		hx-trigger="change"
+		hx-trigger={ choiceTrigger }
 		hx-swap="none"
 		hx-confirm="Switch provider?"
 		data-confirm-text="Its episodes are fetched again from there, and their numbers may change. Files already downloaded keep their names."
 		data-confirm-label="Switch"
 		data-confirm-reset
 	>
-		<label for={ settingID("provider") + "-input" } class="mb-1 flex items-center gap-2 text-sm font-medium">
-			Episode numbers from
-			if s.Switching {
-				@icon.LoaderCircle(icon.Props{Size: 14, Class: "animate-spin text-muted-foreground", Attributes: templ.Attributes{"aria-hidden": "true"}})
-			} else {
-				@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
-			}
-		</label>
-		<select
-			id={ settingID("provider") + "-input" }
-			name="provider"
-			data-setting
-			disabled?={ s.Switching }
-			class={ inputClass, settingBusy }
+		<div
+			role="radiogroup"
+			aria-labelledby={ settingID("provider") + "-label" }
 			aria-busy={ strconv.FormatBool(s.Switching) }
-			x-on:change="$el.form?.setAttribute('hx-confirm', 'Switch to ' + $el.selectedOptions[0].text + '?')"
+			class={ settingBusy }
 		>
-			for _, p := range s.providerChoices() {
-				<option value={ p } selected?={ p == s.Series.Preferred }>{ providerName(p) }</option>
-			}
-		</select>
+			@settingTitle("provider", "Episode numbers from", s.Switching)
+			@choiceCards("provider", choiceSegmented, s.providerOptions(), templ.Attributes{
+				"data-setting": true,
+				"x-on:change":  "$el.form?.setAttribute('hx-confirm', 'Switch to ' + $el.dataset.label + '?')",
+			})
+		</div>
 		if s.Switching {
 			<p class="mt-1 text-xs text-state-active">Switching, and fetching the episodes again...</p>
 		} else {

@@ -1,0 +1,113 @@
+package web
+
+import (
+	"strings"
+
+	"go.urandom.ca/stagehand/internal/tv"
+)
+
+// choiceLayout is how a choice's cards sit.
+type choiceLayout int
+
+const (
+	// choiceSegmented is a row of equal cards with their radios hidden, for short labels, with
+	// a hint under each at most a word or two long.
+	choiceSegmented choiceLayout = iota
+	// choiceStacked is a column of cards with their radios showing, for choices that need a
+	// sentence each to say what they mean.
+	choiceStacked
+)
+
+// choice is one card of a choice: a value the form sends, and how it's shown.
+type choice struct {
+	Value string
+	Label string
+	// Hint says more about the choice, under its label.
+	Hint     string
+	Checked  bool
+	Disabled bool
+}
+
+// qualityChoices are the qualities a series can want, with the resolution each is about.
+var qualityChoices = []choice{
+	{Value: string(tv.QualityUHD), Label: "UHD", Hint: "2160p"},
+	{Value: string(tv.QualityHD), Label: "HD", Hint: "1080p"},
+	{Value: string(tv.QualitySD), Label: "SD", Hint: "480p"},
+	{Value: string(tv.QualityAny), Label: "Any", Hint: "Best found"},
+}
+
+// markChosen has the choice whose value is current checked, ignoring case, since a quality
+// is stored as UHD and may be typed as uhd.
+func markChosen(options []choice, current string) []choice {
+	out := make([]choice, len(options))
+	for i, o := range options {
+		o.Checked = strings.EqualFold(o.Value, current)
+		out[i] = o
+	}
+	return out
+}
+
+// choiceColumns is the grid a segmented choice's cards sit in: a column each when there are a
+// few, which fits the drawer's width, and as many as fit when there are more.
+func choiceColumns(n int) string {
+	switch n {
+	case 2:
+		return "grid-cols-2"
+	case 3:
+		return "grid-cols-3"
+	case 4:
+		return "grid-cols-4"
+	}
+	return "grid-cols-[repeat(auto-fit,minmax(5rem,1fr))]"
+}
+
+// choiceCards are the radios of one choice, each in a card that shows which is chosen. The
+// radio is what the form sends and the keyboard moves between (arrows within the group), so
+// the cards are labels around real radios, not buttons made to act like them. attrs go on
+// every radio, which is where a setting puts what its save and its focus handling look for.
+templ choiceCards(name string, layout choiceLayout, options []choice, attrs templ.Attributes) {
+	if layout == choiceStacked {
+		<div class="flex flex-col gap-2">
+			for _, o := range options {
+				<label class="flex cursor-pointer items-start gap-3 rounded-lg border border-border px-3 py-2 has-checked:border-primary/40 has-checked:bg-accent/60 has-focus-visible:ring-2 has-focus-visible:ring-ring has-disabled:cursor-not-allowed has-disabled:opacity-60">
+					<input
+						type="radio"
+						name={ name }
+						value={ o.Value }
+						checked?={ o.Checked }
+						disabled?={ o.Disabled }
+						class="mt-1 accent-primary"
+						{ attrs... }
+					/>
+					<span>
+						<span class="block text-sm font-medium">{ o.Label }</span>
+						if o.Hint != "" {
+							<span class="block text-xs text-foreground/80">{ o.Hint }</span>
+						}
+					</span>
+				</label>
+			}
+		</div>
+	} else {
+		<div class={ "grid gap-2", choiceColumns(len(options)) }>
+			for _, o := range options {
+				<label class="flex min-w-0 cursor-pointer flex-col items-center justify-center rounded-lg border border-border px-1.5 py-2 text-center transition-colors hover:bg-accent/40 has-checked:border-primary/40 has-checked:bg-accent/60 has-focus-visible:ring-2 has-focus-visible:ring-ring has-disabled:cursor-not-allowed has-disabled:opacity-60">
+					<input
+						type="radio"
+						name={ name }
+						value={ o.Value }
+						checked?={ o.Checked }
+						disabled?={ o.Disabled }
+						data-label={ o.Label }
+						class="sr-only"
+						{ attrs... }
+					/>
+					<span class="text-sm font-medium">{ o.Label }</span>
+					if o.Hint != "" {
+						<span class="text-xs text-foreground/70">{ o.Hint }</span>
+					}
+				</label>
+			}
+		</div>
+	}
+}

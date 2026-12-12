@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"net/url"
 	"strconv"
@@ -256,12 +257,36 @@ func audioHint(f addForm) string {
 	return hint + "."
 }
 
-// identifierAuto says what automatic means for this series.
-func identifierAuto(f addForm) string {
+// identifierChoicesFor are what an added series' releases can name episodes by. Automatic
+// comes first, which the library settles from the series' genres, and says which it'll be.
+func identifierChoicesFor(f addForm) []choice {
+	auto := "Episode numbers"
 	if f.Auto == string(tv.IdentifierDate) {
-		return "Automatic (air dates, since it's a talk show or news)"
+		auto = "Air dates"
 	}
-	return "Automatic (episode numbers)"
+	out := []choice{{Value: "", Label: "Automatic", Hint: auto}}
+	for _, c := range identifierChoices {
+		out = append(out, c)
+	}
+	return markChosen(out, f.Identifier)
+}
+
+// identifierAutoNote explains an automatic choice that came to air dates, which is a surprise
+// to anyone expecting episode numbers.
+func identifierAutoNote(f addForm) string {
+	if f.Auto == string(tv.IdentifierDate) {
+		return "Automatic picks air dates here, since it's a talk show or news."
+	}
+	return ""
+}
+
+// catalogueChoices are what to do about the episodes that have aired already.
+func catalogueChoices(f addForm) []choice {
+	chosen := cmp.Or(f.Catalogue, string(library.CatalogueNone))
+	return markChosen([]choice{
+		{Value: string(library.CatalogueNone), Label: "Only new episodes", Hint: "What aired before now is ignored. What airs from now on is wanted."},
+		{Value: string(library.CatalogueAired), Label: "The whole back catalogue", Hint: "Wants every episode aired so far, apart from specials."},
+	}, chosen)
 }
 
 // addFormFields is the options for subscribing and the button that does it. The whole form is
@@ -281,46 +306,22 @@ templ addFormFields(f addForm) {
 		<input type="hidden" name="default_audio" value={ f.DefaultAudio }/>
 		<fieldset class="flex flex-col gap-2">
 			<legend class="mb-1 text-sm font-medium">Episodes that have aired already</legend>
-			@catalogueOption(f, string(library.CatalogueNone), "Only new episodes", "What aired before now is ignored. What airs from now on is wanted.")
-			@catalogueOption(f, string(library.CatalogueAired), "The whole back catalogue", "Wants every episode aired so far, apart from specials.")
+			@choiceCards("catalogue", choiceStacked, catalogueChoices(f), nil)
 			@fieldError(f, "catalogue")
 		</fieldset>
-		<div class="grid gap-4 sm:grid-cols-2">
-			<div>
-				<label for="add-quality" class="mb-1 block text-sm font-medium">Quality</label>
-				<select
-					id="add-quality"
-					name="quality"
-					class={ inputClass }
-					aria-invalid={ invalid(f, "quality") }
-					if describedBy(f, "quality") != "" {
-						aria-describedby={ describedBy(f, "quality") }
-					}
-				>
-					for _, q := range []tv.Quality{tv.QualityUHD, tv.QualityHD, tv.QualitySD, tv.QualityAny} {
-						<option value={ string(q) } selected?={ strings.EqualFold(f.Quality, string(q)) }>{ string(q) }</option>
-					}
-				</select>
-				@fieldError(f, "quality")
-			</div>
-			<div>
-				<label for="add-identifier" class="mb-1 block text-sm font-medium">Releases name episodes by</label>
-				<select
-					id="add-identifier"
-					name="identifier"
-					class={ inputClass }
-					aria-invalid={ invalid(f, "identifier") }
-					if describedBy(f, "identifier") != "" {
-						aria-describedby={ describedBy(f, "identifier") }
-					}
-				>
-					<option value="" selected?={ f.Identifier == "" }>{ identifierAuto(f) }</option>
-					<option value={ string(tv.IdentifierEpcode) } selected?={ f.Identifier == string(tv.IdentifierEpcode) }>Episode numbers</option>
-					<option value={ string(tv.IdentifierDate) } selected?={ f.Identifier == string(tv.IdentifierDate) }>Air dates</option>
-				</select>
-				@fieldError(f, "identifier")
-			</div>
-		</div>
+		<fieldset aria-describedby={ describedBy(f, "quality") }>
+			<legend class="mb-1 text-sm font-medium">Quality</legend>
+			@choiceCards("quality", choiceSegmented, markChosen(qualityChoices, f.Quality), nil)
+			@fieldError(f, "quality")
+		</fieldset>
+		<fieldset aria-describedby={ describedBy(f, "identifier") }>
+			<legend class="mb-1 text-sm font-medium">Releases name episodes by</legend>
+			@choiceCards("identifier", choiceSegmented, identifierChoicesFor(f), nil)
+			if note := identifierAutoNote(f); note != "" {
+				<p class="mt-1 text-xs text-foreground/80">{ note }</p>
+			}
+			@fieldError(f, "identifier")
+		</fieldset>
 		<div>
 			<label for="add-audio" class="mb-1 block text-sm font-medium">Audio languages</label>
 			<input
@@ -341,22 +342,6 @@ templ addFormFields(f addForm) {
 			@addSubmitButton(false)
 		</div>
 	</form>
-}
-
-templ catalogueOption(f addForm, value, label, hint string) {
-	<label class="flex cursor-pointer items-start gap-3 rounded-lg border border-border px-3 py-2 has-checked:border-primary/40 has-checked:bg-accent/60 has-focus-visible:ring-2 has-focus-visible:ring-ring">
-		<input
-			type="radio"
-			name="catalogue"
-			value={ value }
-			checked?={ f.Catalogue == value || (f.Catalogue == "" && value == string(library.CatalogueNone)) }
-			class="mt-1 accent-primary"
-		/>
-		<span>
-			<span class="block text-sm font-medium">{ label }</span>
-			<span class="block text-xs text-foreground/80">{ hint }</span>
-		</span>
-	</label>
 }
 
 // addSubmitButton is the button that adds the series, busy while the add runs. It's busy
