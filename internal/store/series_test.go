@@ -417,3 +417,40 @@ func testSeriesEpisodeCounts(t *testing.T, name string, new backendFunc) {
 		t.Errorf("counts %v, want %v", got, want)
 	}
 }
+
+// Alternative titles are every provider's, tidied, and a refresh replaces them: one a
+// provider drops is gone.
+func testSeriesAltTitles(t *testing.T, name string, new backendFunc) {
+	st := open(t, name, new)
+	ctx := context.Background()
+	withAlts := func(a, b []string) tv.SeriesRefresh {
+		r := refresh("Dark Matter (2024)")
+		r.Sources[0].Info.AltTitles = a
+		r.Sources = append(r.Sources, tv.SeriesSource{Provider: "b", ID: "7",
+			Info: tv.SeriesInfo{Name: "Dark Matter", AltTitles: b}})
+		return r
+	}
+	id, err := st.AddSeries(ctx, subscription(), withAlts(
+		[]string{"Dark Matter - Der Zeitenläufer", " dark matter (2024) ", "Materia oscura"},
+		[]string{"materia oscura", "Mroczna materia"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	alts := func() string {
+		t.Helper()
+		s, err := st.Series(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(s.AltTitles)
+	}
+	if got := alts(); got != "[Dark Matter - Der Zeitenläufer Materia oscura Mroczna materia]" {
+		t.Errorf("after add: %s, want both providers', without the name or repeats", got)
+	}
+	if _, err := st.ApplyRefresh(ctx, id, withAlts([]string{"Mroczna materia"}, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if got := alts(); got != "[Mroczna materia]" {
+		t.Errorf("after refresh: %s, want only what the providers list now", got)
+	}
+}

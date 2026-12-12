@@ -188,9 +188,9 @@ func TestMatchTier(t *testing.T) {
 	}{
 		{"German title", darkMatter, "dark.matter.der.zeitenlaeufer.s02e01.german.dl.1080p.web.h264-wayne.mkv", "",
 			possible, "der zeitenlaeufer", true},
-		// The ä read as UTF-8 decoded as Latin-1, twice. Its pieces are just more extra words.
+		// The ä read as UTF-8 decoded as Latin-1, twice, which repair undoes.
 		{"mis-encoded German title", darkMatter, "Dark Matter - Der ZeitenlÃÂ¤ufer_S02E01_Ein ruhiges Leben.mkv", "",
-			possible, "der zeitenlãâ ufer", true},
+			possible, "der zeitenlaufer", true},
 		{"the title rule still wins", darkMatter, "Dark.Matter.2024.S02E01.1080p.mkv", "", strict, "", true},
 		{"agreeing year before the extra words", darkMatter, "Dark.Matter.2024.Der.Zeitenlaeufer.S02E01.mkv", "",
 			possible, "der zeitenlaeufer", true},
@@ -199,6 +199,10 @@ func TestMatchTier(t *testing.T) {
 		{"subject as the fallback", darkMatter, "a1b2c3d4.mkv", `"dark.matter.der.zeitenlaeufer.s02e01.mkv" yEnc`,
 			possible, "der zeitenlaeufer", false},
 		{"title not at the start", SeriesRef{Name: "House"}, "The.Haunting.of.Hill.House.S01E01.mkv", "", none, "", false},
+		// Extra words starting with a joiner are another show's title.
+		{"House of Cards", SeriesRef{Name: "House"}, "House.of.Cards.S01E01.720p.mkv", "", none, "", false},
+		{"Lost in Space", SeriesRef{Name: "Lost"}, "Lost.in.Space.2018.S01E01.mkv", "", none, "", false},
+		{"House M.D. is still possible", SeriesRef{Name: "House"}, "House.M.D.S01E01.720p.mkv", "", possible, "md", true},
 		{"longer title starting with this one", SeriesRef{Name: "Lost"}, "Lost.Girl.S01E01.720p.mkv", "",
 			possible, "girl", true},
 		{"year conflict after the title", SeriesRef{Name: "Doctor Who (2005)"}, "Doctor.Who.2024.Special.S01E01.mkv", "",
@@ -241,6 +245,83 @@ func TestMatchTier(t *testing.T) {
 				t.Errorf("got %+v, want extra %q, byFilename %v, episode 1", m, tt.extra, tt.byName)
 			}
 		})
+	}
+}
+
+// Alternative titles are accepted under the title rule, in any spelling of their accents, and
+// with names mis-encoded on the way. They don't loosen it: the House, Lost and Office UK
+// rejections hold with them present, a generic one included.
+func TestMatchAltTitles(t *testing.T) {
+	darkMatter := SeriesRef{Name: "Dark Matter (2024)", AltTitles: []string{"Dark Matter - Der Zeitenläufer", "Mroczna materia"}}
+	eps := []EpisodeRef{{ID: 1, Season: 2, Episode: 1}}
+	tests := []struct {
+		name     string
+		series   SeriesRef
+		filename string
+		want     int // 0 no match, 1 possible, 2 strict
+	}{
+		{"the wayne release, through a stored translation", darkMatter,
+			"dark.matter.der.zeitenlaeufer.s02e01.german.dl.1080p.web.h264-wayne.mkv", 2},
+		{"mis-encoded", darkMatter, "Dark Matter - Der ZeitenlÃÂ¤ufer_S02E01_Ein ruhiges Leben.mkv", 2},
+		{"mis-encoded once", darkMatter, "Dark Matter - Der ZeitenlÃ¤ufer_S02E01.mkv", 2},
+		{"accent dropped", darkMatter, "Dark.Matter.Der.Zeitenlaufer.S02E01.mkv", 2},
+		{"accent kept", darkMatter, "Dark Matter - Der Zeitenläufer - S02E01.mkv", 2},
+		{"another translation", darkMatter, "Mroczna.Materia.S02E01.PL.mkv", 2},
+		{"still the right episode only", darkMatter, "dark.matter.der.zeitenlaeufer.s02e02.mkv", 0},
+		// An alias with no year borrows the name's, so the 2015 show isn't let in by one.
+		{"generic alias borrows the year", SeriesRef{Name: "Dark Matter (2024)", AltTitles: []string{"Dark Matter"}},
+			"Dark.Matter.2015.S02E01.mkv", 0},
+		{"House with aliases", SeriesRef{Name: "House", AltTitles: []string{"House M.D.", "Dr House"}},
+			"The.Haunting.of.Hill.House.S02E01.mkv", 0},
+		{"an alias is a title", SeriesRef{Name: "House", AltTitles: []string{"House M.D.", "Dr House"}},
+			"House.M.D.S02E01.720p.mkv", 2},
+		{"Lost with a generic alias", SeriesRef{Name: "Lost", AltTitles: []string{"Lost"}},
+			"Lost.Girl.S02E01.mkv", 1},
+		{"The Office UK with a generic alias", SeriesRef{Name: "The Office (US)", AltTitles: []string{"The Office", "Office"}},
+			"The.Office.UK.S02E01.mkv", 0},
+		{"The Office US through the alias", SeriesRef{Name: "The Office (US)", AltTitles: []string{"Office"}},
+			"Office.S02E01.mkv", 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, ok := MatchCandidate(tt.series, eps, tv.Candidate{Filename: tt.filename})
+			got := 0
+			switch {
+			case ok && m.Possible:
+				got = 1
+			case ok:
+				got = 2
+			}
+			if got != tt.want {
+				t.Errorf("tier %d (%+v), want %d", got, m, tt.want)
+			}
+		})
+	}
+}
+
+// Accents read the same however a release spells them, and a mis-encoded name is repaired.
+func TestFolding(t *testing.T) {
+	for in, want := range map[string]string{
+		"Zeitenläufer":     "zeitenlaufer",
+		"ZeitenlÃ¤ufer":    "zeitenlaufer",
+		"ZeitenlÃÂ¤ufer":   "zeitenlaufer",
+		"Straße":           "strasse",
+		"Pokémon":          "pokemon",
+		"Señor Ávila":      "senor avila",
+		"葬送のフリーレン":         "葬送のフリーレン",
+		"Ã alone":          "a alone",
+		"plain ascii name": "plain ascii name",
+	} {
+		var words []string
+		for _, tok := range tokenize(in) {
+			words = append(words, tok.text)
+		}
+		if got := strings.Join(words, " "); got != want {
+			t.Errorf("tokenize(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if g := germanSpelling("Dark Matter - Der Zeitenläufer"); g != "Dark Matter - Der Zeitenlaeufer" {
+		t.Errorf("germanSpelling = %q", g)
 	}
 }
 

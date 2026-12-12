@@ -1,6 +1,7 @@
 package search
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strconv"
@@ -35,16 +36,19 @@ type Match struct {
 // MatchCandidate works out which of the requested episodes a candidate holds, from its filename
 // or, failing that, its post subject. It reports false when neither names one of them.
 //
+// The title rule accepts every title the series has: its name, the user's spellings and the
+// providers' alternative titles. The looser rule for possible matches tries only the name and
+// spellings. An alternative title is a name the series is known by, so a release that needs a
+// detour from it is no likelier to be this series than one that detours from the name.
+//
 // The title rule is tried first, on the filename and then the subject. Only a name it finds no
 // code in at all is tried under the rule for possible matches, the same way round. So a
 // possible match is a release that fails the title rule on the title alone: one whose name
 // the title rule reads as naming some episode, right or wrong, is settled by it.
 func MatchCandidate(s SeriesRef, eps []EpisodeRef, c tv.Candidate) (Match, bool) {
-	var titles []titleSpec
-	for _, t := range s.MatchTitles() {
-		titles = append(titles, parseTitle(t))
-	}
-	if m, ok, found := matchTier(titles, s, eps, c, matchName); found {
+	titles := s.titleSpecs()
+	strict := append(slices.Clone(titles), s.altTitleSpecs()...)
+	if m, ok, found := matchTier(strict, s, eps, c, matchName); found {
 		return m, ok
 	}
 	m, ok, _ := matchTier(titles, s, eps, c, matchPossible)
@@ -110,6 +114,12 @@ func matchName(titles []titleSpec, s SeriesRef, eps []EpisodeRef, name string) (
 // than that and the title is more likely the start of some other show's name.
 const maxExtra = 4
 
+// joiners are words that, starting the extra words, make them another show's title rather
+// than a detour from this one's: "House of Cards", "Lost in Space", "Sherlock vs ...". Over
+// the series measured, every extra-words run starting with one was another show.
+var joiners = map[string]bool{"of": true, "in": true, "with": true, "on": true, "and": true, "to": true,
+	"for": true, "at": true, "from": true, "vs": true}
+
 // matchPossible is matchName under the looser rule for possible matches: the title (with any
 // year or country after it) where the title rule wants it at the start of the name, then one
 // to maxExtra words that aren't an episode code, then the code. A year or country among the
@@ -129,6 +139,9 @@ func matchPossible(titles []titleSpec, s SeriesRef, eps []EpisodeRef, name strin
 		// The fewest extra words that put a title at the start, so the title takes all it can.
 		for n := 1; n <= maxExtra && n <= i; n++ {
 			extra := toks[i-n : i]
+			if joiners[extra[0].text] {
+				continue
+			}
 			if !slices.ContainsFunc(titles, func(t titleSpec) bool { return t.agrees(extra) && t.names(toks[:i-n]) }) {
 				continue
 			}
@@ -189,7 +202,11 @@ func isApostrophe(r rune) bool {
 	return r == '\'' || r == '\u2019' || r == '\u2018' || r == '\u02bc'
 }
 
+// tokenize splits a release name or title into tokens, after repairing a mis-encoded name and
+// folding away accents (see fold.go). Ranking reads tags from the same tokens, so the index a
+// match hands it still lines up.
 func tokenize(s string) []token {
+	s = foldAccents(repairEncoding(s))
 	var toks []token
 	var b strings.Builder
 	var sep rune
@@ -283,6 +300,42 @@ type titleSpec struct {
 	words         []string
 	joined        string
 	year, country string
+}
+
+// titleSpecs are the name and the user's spellings, each in its German spelling too.
+func (s SeriesRef) titleSpecs() []titleSpec {
+	var out []titleSpec
+	for _, t := range s.MatchTitles() {
+		out = append(out, spellings(t)...)
+	}
+	return out
+}
+
+// altTitleSpecs are the providers' alternative titles, each borrowing the name's year and
+// country where it has none of that kind. Otherwise a translation like "Dark Matter", listed for
+// Dark Matter (2024), would accept the 2015 show's releases, which the name rejects. The user's
+// spellings don't borrow, since the user wrote them to mean exactly what they say.
+func (s SeriesRef) altTitleSpecs() []titleSpec {
+	name := parseTitle(s.Name)
+	var out []titleSpec
+	for _, a := range s.AltTitles {
+		for _, t := range spellings(a) {
+			t.year, t.country = cmp.Or(t.year, name.year), cmp.Or(t.country, name.country)
+			if t.joined != "" {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// spellings is a title as matching reads it, and in its German spelling when that differs.
+func spellings(title string) []titleSpec {
+	out := []titleSpec{parseTitle(title)}
+	if g := germanSpelling(title); g != "" {
+		out = append(out, parseTitle(g))
+	}
+	return out
 }
 
 func parseTitle(title string) titleSpec {

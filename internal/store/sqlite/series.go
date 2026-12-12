@@ -18,7 +18,7 @@ import (
 // seriesColumns is what every series read selects, in the order scanSeries expects.
 const seriesColumns = `id, preferred, ordering, quality, path, flat, paused, upgrade, identifier,
 	search_string, audio, warn_conflicts, name, overview, status, started, runtime, airtime,
-	imdb_id, genres, original_language, poster_url, banner_url, conflict_ratio, conflict_acked, added_at, refreshed_at`
+	imdb_id, genres, original_language, poster_url, banner_url, alt_titles, conflict_ratio, conflict_acked, added_at, refreshed_at`
 
 // AddSeries subscribes to a series and applies its first refresh in one transaction.
 func (s *Store) AddSeries(ctx context.Context, sub tv.Subscription, r tv.SeriesRefresh) (int64, error) {
@@ -154,16 +154,21 @@ func applyRefresh(ctx context.Context, tx *sql.Tx, seriesID int64, preferred str
 	if err != nil {
 		return tv.EpisodePlan{}, err
 	}
+	alt, err := json.Marshal(info.AltTitles)
+	if err != nil {
+		return tv.EpisodePlan{}, err
+	}
 	// Path is deliberately absent. It was fixed when the series was added, and a provider
 	// renaming the series must not relocate it.
 	_, err = tx.ExecContext(ctx, `
 		UPDATE series SET name = ?, overview = ?, status = ?, started = ?, runtime = ?, airtime = ?,
-			imdb_id = ?, genres = ?, original_language = ?, poster_url = ?, banner_url = ?, refreshed_at = ?
+			imdb_id = ?, genres = ?, original_language = ?, poster_url = ?, banner_url = ?, alt_titles = ?,
+			refreshed_at = ?
 		WHERE id = ?`,
 		info.Name, nullString(info.Overview), int(info.Status), nullString(info.Started), nullInt(info.Runtime),
 		nullString(info.Airtime), nullString(info.IMDBID), string(genres), nullString(info.OriginalLanguage),
 		nullString(info.Poster),
-		nullString(info.Banner), formatTime(time.Now()), seriesID)
+		nullString(info.Banner), string(alt), formatTime(time.Now()), seriesID)
 	if err != nil {
 		return tv.EpisodePlan{}, fmt.Errorf("updating series %d: %w", seriesID, err)
 	}
@@ -443,6 +448,7 @@ func scanSeries(rows *sql.Rows) (*tv.Series, error) {
 		sr                                              tv.Series
 		ordering, search, audio, overview, started      sql.NullString
 		airtime, imdb, genres, original, poster, banner sql.NullString
+		alt                                             sql.NullString
 		refreshed                                       sql.NullString
 		quality, identifier, added                      string
 		runtime                                         sql.NullInt64
@@ -450,7 +456,7 @@ func scanSeries(rows *sql.Rows) (*tv.Series, error) {
 	)
 	err := rows.Scan(&sr.ID, &sr.Preferred, &ordering, &quality, &sr.Path, &sr.Flat, &sr.Paused, &sr.Upgrade,
 		&identifier, &search, &audio, &sr.WarnConflicts, &sr.Name, &overview, &status, &started, &runtime,
-		&airtime, &imdb, &genres, &original, &poster, &banner, &sr.ConflictRatio, &sr.ConflictAcked, &added, &refreshed)
+		&airtime, &imdb, &genres, &original, &poster, &banner, &alt, &sr.ConflictRatio, &sr.ConflictAcked, &added, &refreshed)
 	if err != nil {
 		return nil, fmt.Errorf("reading series: %w", err)
 	}
@@ -462,6 +468,11 @@ func scanSeries(rows *sql.Rows) (*tv.Series, error) {
 	if genres.Valid && genres.String != "" {
 		if err := json.Unmarshal([]byte(genres.String), &sr.Genres); err != nil {
 			return nil, fmt.Errorf("series %d: genres: %w", sr.ID, err)
+		}
+	}
+	if alt.Valid && alt.String != "" {
+		if err := json.Unmarshal([]byte(alt.String), &sr.AltTitles); err != nil {
+			return nil, fmt.Errorf("series %d: alt_titles: %w", sr.ID, err)
 		}
 	}
 	if audio.Valid && audio.String != "" {

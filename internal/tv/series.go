@@ -41,6 +41,10 @@ type SeriesInfo struct {
 	OriginalLanguage string `json:"original_language,omitempty"`
 	Poster           string `json:"poster,omitempty"`
 	Banner           string `json:"banner,omitempty"`
+	// AltTitles are the other titles the providers list the series under: aliases, and the
+	// name in other languages. Matching accepts them, as it does the user's spellings, but
+	// they're never queried.
+	AltTitles []string `json:"alt_titles,omitempty"`
 }
 
 // Series is a subscribed series: the user's settings alongside the provider content. There's

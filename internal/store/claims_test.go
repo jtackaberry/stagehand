@@ -740,6 +740,20 @@ func testPossibleCap(t *testing.T, name string, new backendFunc) {
 	if k := kept(); len(k) != store.MaxPossible+1 || !k["strict"] || k["p04"] || !k["p05"] {
 		t.Errorf("first search kept %v; want the strict match and p05 to p24", k)
 	}
+	// Fewer extra words beat a better score: a low-scoring one-word detour is kept over the
+	// best-scoring two-word ones.
+	near := possible("near", 1)
+	near.ExtraWords = 1
+	far := set()
+	for i := range far {
+		far[i].ExtraWords = 2
+	}
+	replace(append(far, near))
+	if k := kept(); !k["near"] || k["p05"] {
+		t.Errorf("with a one-word detour, kept %v; want near, and p05 pushed out", k)
+	}
+	replace(set())
+
 	// p05, the worst of those kept, is pinned. A better one arriving makes it 21st, which
 	// would push it out, but a pin doesn't count against the cap.
 	if err := st.PinCandidate(ctx, byKey(t, st, ep, "p05").ID, true); err != nil {

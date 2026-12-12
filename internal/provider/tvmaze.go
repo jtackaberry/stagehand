@@ -54,6 +54,10 @@ type tvmazeShow struct {
 	} `json:"externals"`
 	Embedded struct {
 		Episodes []tvmazeEpisode `json:"episodes"`
+		// Akas are the show's titles in other countries, which come in the same request.
+		Akas []struct {
+			Name string `json:"name"`
+		} `json:"akas"`
 	} `json:"_embedded"`
 }
 
@@ -250,8 +254,9 @@ func (t *TVmaze) Series(ctx context.Context, id, ordering string) (*Series, erro
 	// specials in one season, and inventing numbers would invent facts.
 	//
 	// So the embed is used, which returns the numbered episodes and nothing else, in one request.
+	// The show's other titles are embedded alongside, at no extra request.
 	var show tvmazeShow
-	path := "/shows/" + url.PathEscape(id) + "?embed=episodes"
+	path := "/shows/" + url.PathEscape(id) + "?embed[]=episodes&embed[]=akas"
 	if err := t.get(ctx, path, &show); err != nil {
 		if strings.Contains(err.Error(), ErrNotFound.Error()) {
 			return nil, fmt.Errorf("%w: tvmaze has no series %s", ErrNotFound, id)
@@ -286,6 +291,9 @@ func (t *TVmaze) Series(ctx context.Context, id, ordering string) (*Series, erro
 	}
 	for kind, id := range show.refs() {
 		series.Refs[kind] = id
+	}
+	for _, a := range show.Embedded.Akas {
+		series.AltTitles = append(series.AltTitles, a.Name)
 	}
 
 	for _, episode := range show.Embedded.Episodes {

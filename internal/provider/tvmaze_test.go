@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +61,7 @@ func TestSeriesEmbedsEpisodesWithoutSpecials(t *testing.T) {
 			"_embedded": map[string]any{"episodes": []any{
 				map[string]any{"id": 1, "season": 0, "number": 1, "name": "Special"},
 				map[string]any{"id": 2, "season": 1, "number": 1, "name": "Winter Is Coming"},
-			}},
+			}, "akas": []any{map[string]any{"name": "Taht Oyunları", "country": map[string]any{"code": "TR"}}}},
 		})
 	}
 
@@ -67,8 +69,12 @@ func TestSeriesEmbedsEpisodesWithoutSpecials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(asked, "embed=episodes") {
-		t.Errorf("the show was fetched with %q, which does not embed episodes", asked)
+	if q, _ := url.ParseQuery(asked); !slices.Contains(q["embed[]"], "episodes") || !slices.Contains(q["embed[]"], "akas") {
+		t.Errorf("the show was fetched with %q, which does not embed episodes and akas", asked)
+	}
+	// The other titles come in the same request.
+	if !slices.Equal(series.AltTitles, []string{"Taht Oyunları"}) {
+		t.Errorf("alt titles = %q, want the aka", series.AltTitles)
 	}
 	if strings.Contains(asked, "specials") {
 		t.Errorf("the show was fetched with %q, which asks for episodes that have no number", asked)

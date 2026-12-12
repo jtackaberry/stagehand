@@ -257,8 +257,8 @@ type Store interface {
 	// are also still pending and unpinned are deleted. Anything with a history is kept, so a
 	// known-bad file isn't taken again if it reappears.
 	//
-	// An episode keeps at most MaxPossible possible matches from the sets given, the best
-	// scored, plus any already pinned. The rest are dropped as if they hadn't been returned.
+	// An episode keeps at most MaxPossible possible matches from the sets given, those with
+	// the fewest extra words and then the best scored, plus any already pinned. The rest are dropped as if they hadn't been returned.
 	ReplaceCandidates(ctx context.Context, sets []CandidateSet) (CandidateStats, error)
 
 	// SearchedAt returns, for each of the episodes, when each searcher last answered about it

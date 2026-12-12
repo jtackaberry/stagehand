@@ -38,6 +38,9 @@ type SeriesRef struct {
 	// SearchString is the user's own spellings of the title, comma-separated. When set, they
 	// replace Name for querying, and are accepted alongside it for matching; see Spellings.
 	SearchString string
+	// AltTitles are the providers' other titles for the series. Matching accepts them under
+	// the title rule, but they're never queried.
+	AltTitles []string
 	// Runtime is in minutes.
 	Runtime int
 	Quality tv.Quality

@@ -170,6 +170,7 @@ func (m *Manager) search(ctx context.Context, st store.Store, s *tv.Series, all,
 
 	audio, original := s.AudioLanguages(cfg.Misc.Audio, cfg.Misc.Language)
 	req := search.Request{Series: search.SeriesRef{
+		AltTitles:    s.AltTitles,
 		Name:         s.Name,
 		SearchString: s.SearchString,
 		Runtime:      s.Runtime,

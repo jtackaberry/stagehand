@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"go.urandom.ca/stagehand/internal/log"
 )
@@ -239,8 +240,26 @@ func MergeSeriesInfo(sources []SeriesSource, preferred string, order []string) S
 		if len(info.Genres) == 0 {
 			info.Genres = in.Genres
 		}
+		// Every provider's, since each knows names the other doesn't.
+		info.AltTitles = append(info.AltTitles, in.AltTitles...)
 	}
+	info.AltTitles = AltTitles(info.Name, info.AltTitles)
 	return info
+}
+
+// AltTitles tidies a series' alternative titles: trimmed, without the name itself, and without
+// duplicates, ignoring case. The order is kept, so the first provider's come first.
+func AltTitles(name string, titles []string) []string {
+	seen := map[string]bool{strings.ToLower(strings.TrimSpace(name)): true}
+	var out []string
+	for _, t := range titles {
+		t = strings.TrimSpace(t)
+		if k := strings.ToLower(t); t != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 type slot struct{ season, episode int }

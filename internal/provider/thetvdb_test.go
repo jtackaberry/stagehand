@@ -293,6 +293,9 @@ func TestSeriesMapsTheExtendedRecord(t *testing.T) {
 		if r.URL.Query().Get("short") != "true" {
 			t.Error("the extended record was fetched without short=true, which pulls in artwork nobody asked for")
 		}
+		if r.URL.Query().Get("meta") != "translations" {
+			t.Error("the extended record was fetched without meta=translations, so the other names are missing")
+		}
 		writeData(w, map[string]any{
 			"id":             121361,
 			"name":           "Game of Thrones",
@@ -311,6 +314,14 @@ func TestSeriesMapsTheExtendedRecord(t *testing.T) {
 				map[string]any{"id": "82", "sourceName": "TV Maze"},
 				map[string]any{"id": "1399", "sourceName": "TheMovieDB.com"},
 				map[string]any{"id": "x", "sourceName": "Fandom"},
+			},
+			"aliases": []any{map[string]any{"language": "deu", "name": "Das Lied von Eis und Feuer"}},
+			"translations": map[string]any{
+				"nameTranslations": []any{
+					map[string]any{"language": "spa", "name": "Juego de tronos"},
+					map[string]any{"language": "deu", "name": "Das Lied von Eis und Feuer", "isAlias": true},
+				},
+				"overviewTranslations": []any{map[string]any{"language": "spa", "overview": "Nueve familias."}},
 			},
 		})
 	}
@@ -343,6 +354,10 @@ func TestSeriesMapsTheExtendedRecord(t *testing.T) {
 	}
 	if got := series.Refs[tv.RefKindTMDB]; got != "1399" {
 		t.Errorf("tmdb ref = %q", got)
+	}
+	// Aliases first, then the translations. Duplicates are left for the merge to tidy.
+	if got := fmt.Sprint(series.AltTitles); got != "[Das Lied von Eis und Feuer Juego de tronos Das Lied von Eis und Feuer]" {
+		t.Errorf("alt titles = %v", got)
 	}
 	if _, present := series.Refs["fandom"]; present {
 		t.Error("an unrecognised source was kept as a reference kind")

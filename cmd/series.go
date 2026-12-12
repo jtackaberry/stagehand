@@ -354,6 +354,10 @@ func printSeries(cmd *cobra.Command, s *tv.Series, misc config.Misc) {
 	ref := search.SeriesRef{Name: s.Name, SearchString: s.SearchString}
 	row("queried as", strings.Join(ref.QueryTitles(), "; "))
 	row("matched as", strings.Join(ref.MatchTitles(), "; "))
+	if len(s.AltTitles) > 0 {
+		row("also known as", strings.Join(s.AltTitles, "; "))
+		row("", "from the providers; matched under the title rule, never queried")
+	}
 	langs, original := s.AudioLanguages(misc.Audio, misc.Language)
 	audio := strings.Join(s.Audio, ",")
 	if audio == "" {

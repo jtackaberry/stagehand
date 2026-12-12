@@ -55,19 +55,22 @@ type candidateKey struct {
 }
 
 // excessPossible picks the possible matches beyond each episode's store.MaxPossible, judging
-// by score across the sets, and never one that's pinned. Those are dropped from the sets, so
+// by fewest extra words and then score across the sets, and never one that's pinned. Score
+// says nothing about whether the title is right, and a shorter detour from it is likelier to be
+// the same show. Those are dropped from the sets, so
 // they're treated as not returned: deleted if they have no history, otherwise kept as
 // unavailable.
 func excessPossible(ctx context.Context, tx *sql.Tx, sets []store.CandidateSet) (map[candidateKey]bool, error) {
 	byEpisode := map[int64][]candidateKey{}
 	scores := map[candidateKey]int64{}
+	extra := map[candidateKey]int{}
 	for _, set := range sets {
 		for _, c := range set.Candidates {
 			k := candidateKey{set.EpisodeID, set.Searcher, c.DedupKey}
 			if !c.Possible || scores[k] != 0 {
 				continue
 			}
-			scores[k] = c.Score
+			scores[k], extra[k] = c.Score, c.ExtraWords
 			byEpisode[set.EpisodeID] = append(byEpisode[set.EpisodeID], k)
 		}
 	}
@@ -95,7 +98,8 @@ func excessPossible(ctx context.Context, tx *sql.Tx, sets []store.CandidateSet) 
 			return nil, err
 		}
 		slices.SortStableFunc(keys, func(a, b candidateKey) int {
-			return cmp.Or(cmp.Compare(scores[b], scores[a]), strings.Compare(a.dedupKey, b.dedupKey))
+			return cmp.Or(cmp.Compare(extra[a], extra[b]), cmp.Compare(scores[b], scores[a]),
+				strings.Compare(a.dedupKey, b.dedupKey))
 		})
 		kept := 0
 		for _, k := range keys {

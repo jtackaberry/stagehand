@@ -88,6 +88,10 @@ type Candidate struct {
 	// Possible says the release matched only by the looser rule for possible matches, so it's
 	// never taken unless the user pins it.
 	Possible bool `json:"possible,omitempty"`
+	// ExtraWords is how many words a possible match has between the title and the code, which
+	// decides which possible matches the store keeps. It isn't persisted: only the results of
+	// one search are ever compared by it.
+	ExtraWords int `json:"-"`
 
 	// Filled by the store.
 	ID          int64       `json:"id,omitempty"`

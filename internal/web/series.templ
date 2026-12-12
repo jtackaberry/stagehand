@@ -209,6 +209,28 @@ templ seriesSettings(s settingsView) {
 		@settingField(s, "flat")
 		@settingField(s, "warn_conflicts")
 		@settingField(s, "ordering")
+		@alsoKnownAs(s)
+	</div>
+}
+
+// alsoKnownAs is the series' alternative titles, from the providers, which releases may use
+// in place of its name. They're read-only: a refresh replaces them, and a title they lack goes
+// in Search strings. Shown so a release matched under one of them makes sense.
+templ alsoKnownAs(s settingsView) {
+	<div id="series-aka" class="sm:col-span-2">
+		<h3 class="mb-1 text-sm font-medium">Also known as</h3>
+		if len(s.Series.AltTitles) == 0 {
+			<p class="text-xs text-muted-foreground">No other titles from the providers.</p>
+		} else {
+			<ul class="flex flex-wrap gap-1.5" aria-label="Other titles">
+				for _, t := range s.Series.AltTitles {
+					<li class="rounded-full bg-muted px-2 py-0.5 text-xs text-foreground/90">{ t }</li>
+				}
+			</ul>
+		}
+		<p class="mt-1 text-xs text-foreground/80">
+			From the providers. Releases named with any of these match too. They aren't searched for; add one to Search strings to search under it.
+		</p>
 	</div>
 }
 

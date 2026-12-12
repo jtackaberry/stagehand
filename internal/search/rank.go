@@ -264,6 +264,7 @@ func Rank(cands []Matched, req Request, sc *Scoring) map[int64][]Scored {
 			c.ScoreDetail = detail
 			c.Disqualified = s.Disqualified != ""
 			c.Possible = m.Match.Possible
+			c.ExtraWords = len(m.Match.Extra)
 			out[id] = append(out[id], Scored{Candidate: c, Detail: s})
 		}
 	}

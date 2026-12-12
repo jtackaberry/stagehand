@@ -102,6 +102,31 @@ type tvdbSeriesExtended struct {
 	OriginalLanguage     string   `json:"originalLanguage"`
 	NameTranslations     []string `json:"nameTranslations"`
 	OverviewTranslations []string `json:"overviewTranslations"`
+	// Aliases are other titles, each in a language. Translations, asked for with
+	// meta=translations, has the name in every language it's translated into, aliases among
+	// them. Only the names are decoded: the overviews that come with them are discarded.
+	Aliases      []tvdbAlias `json:"aliases"`
+	Translations struct {
+		NameTranslations []tvdbAlias `json:"nameTranslations"`
+	} `json:"translations"`
+}
+
+// tvdbAlias is a title in a language.
+type tvdbAlias struct {
+	Language string `json:"language"`
+	Name     string `json:"name"`
+}
+
+// altTitles is every other title the record lists, aliases first.
+func (r *tvdbSeriesExtended) altTitles() []string {
+	var out []string
+	for _, a := range r.Aliases {
+		out = append(out, a.Name)
+	}
+	for _, a := range r.Translations.NameTranslations {
+		out = append(out, a.Name)
+	}
+	return out
 }
 
 // tvdbStatus is where a series is in its life, as TheTVDB words it.
@@ -430,6 +455,7 @@ func (t *TheTVDB) Series(ctx context.Context, id, ordering string) (*Series, err
 		Poster:           record.Image,
 		Refs:             map[tv.RefKind]string{},
 		OriginalLanguage: theTVDBOriginalLanguage(record.OriginalLanguage),
+		AltTitles:        record.altTitles(),
 	}
 	for _, genre := range record.Genres {
 		if name := strings.ToLower(strings.TrimSpace(genre.Name)); name != "" {
@@ -468,9 +494,11 @@ func (t *TheTVDB) Series(ctx context.Context, id, ordering string) (*Series, err
 //
 // short=true omits the artwork and character lists, which are large and unused. Without it a
 // popular series is a multi-megabyte response answering a question nobody asked.
+// meta=translations adds the name in every language, which matching accepts as titles: about
+// double the bytes, where asking for each language would be twenty or forty requests.
 func (t *TheTVDB) extended(ctx context.Context, id string) (*tvdbSeriesExtended, error) {
 	var record tvdbSeriesExtended
-	_, err := t.get(ctx, "/series/"+url.PathEscape(id)+"/extended?short=true", &record)
+	_, err := t.get(ctx, "/series/"+url.PathEscape(id)+"/extended?short=true&meta=translations", &record)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		// Reworded around the series rather than the URL that failed to find it, since the

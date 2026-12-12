@@ -59,6 +59,7 @@ func TestContract(t *testing.T) {
 			t.Run("close", func(t *testing.T) { testClose(t, name, new) })
 			t.Run("series refresh", func(t *testing.T) { testSeriesRefresh(t, name, new) })
 			t.Run("series audio", func(t *testing.T) { testSeriesAudio(t, name, new) })
+			t.Run("series alt titles", func(t *testing.T) { testSeriesAltTitles(t, name, new) })
 			t.Run("series episode counts", func(t *testing.T) { testSeriesEpisodeCounts(t, name, new) })
 			t.Run("refresh refusals", func(t *testing.T) { testRefreshRefusals(t, name, new) })
 			t.Run("path in use", func(t *testing.T) { testPathInUse(t, name, new) })
