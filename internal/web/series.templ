@@ -287,8 +287,7 @@ templ settingSection(id, heading string, rule bool) {
 // alsoKnownAs is the series' alternative titles, from the providers, which releases may use
 // in place of its name. They're read-only: a refresh replaces them, and a title they lack goes
 // in Search strings. Shown so a release matched under one of them makes sense, and left out
-// when there are none. What they're for is behind the info icon, as a tooltip, whose id is
-// fixed so a push of the settings doesn't give it a new one each time. Past akaShown the rest
+// when there are none. What they're for is behind the info icon. Past akaShown the rest
 // fold away behind "Show all": the flag is Alpine's, constant x-data so morphs keep it, and the
 // stylesheet hides them, as it does for Not found yet.
 templ alsoKnownAs(s settingsView) {
@@ -297,20 +296,8 @@ templ alsoKnownAs(s settingsView) {
 		<div id="series-aka" x-data="{ all: false }">
 			<h3 class="mb-1 flex items-center gap-1.5 text-sm font-medium">
 				Also known as
-				@tooltip.Tooltip(tooltip.Props{ID: "series-aka-tip"}) {
-					<button
-						type="button"
-						class="inline-flex rounded-full text-foreground/50 outline-none hover:text-foreground/80 focus-visible:ring-2 focus-visible:ring-ring"
-						aria-label="About these titles"
-						aria-describedby="series-aka-tip"
-						{ tooltip.Trigger(ctx)... }
-					>
-						@icon.Info(icon.Props{Size: 14, Attributes: templ.Attributes{"aria-hidden": "true"}})
-					</button>
-					@tooltip.Content() {
-						From the providers. Releases named with any of these match too. They aren't searched for; add one to Search strings to search under it.
-					}
-				}
+				@settingInfo("series-aka-tip", "About these titles",
+					"From the providers. Releases named with any of these match too. They aren't searched for; add one to Search strings to search under it.")
 			</h3>
 			<ul id="series-aka-list" class="aka-list is-collapsed flex flex-wrap gap-1.5" :class="{ 'is-collapsed': !all }" aria-label="Other titles">
 				for _, t := range titles {
@@ -334,17 +321,13 @@ templ alsoKnownAs(s settingsView) {
 	}
 }
 
-// researches is the line under a setting whose change makes the manager search the series
-// again, so the activity that follows isn't a surprise.
-const researches = "Changing this searches the series again."
-
 // settingField is one setting, as its own small form, which is what a save answers with.
 templ settingField(s settingsView, field string) {
 	switch field {
 		case "quality":
-			@choiceSetting(s, field, "Quality", choiceSegmented, markChosen(qualityChoices, s.value(field)), researches)
+			@choiceSetting(s, field, "Quality", choiceSegmented, markChosen(qualityChoices, s.value(field)), "")
 		case "identifier":
-			@choiceSetting(s, field, "Releases name episodes by", choiceSegmented, markChosen(identifierChoices, s.value(field)), researches)
+			@choiceSetting(s, field, "Releases name episodes by", choiceSegmented, markChosen(identifierChoices, s.value(field)), "")
 		case "paused":
 			@choiceSetting(s, field, "Downloads", choiceStacked, []choice{
 				{Value: "false", Label: "Active", Hint: "New episodes are automatically downloaded when available", Checked: !s.Series.Paused},
@@ -356,9 +339,9 @@ templ settingField(s settingsView, field string) {
 			@switchSetting(s, field, "Warn of conflicts", s.Series.WarnConflicts, "Say so when the providers disagree about its episodes.")
 		case "audio":
 			@textSetting(s, field, "Audio languages", strings.Join(s.Detail.DefaultAudio, ", "),
-				"Most preferred first, comma-separated, such as en, original. Empty uses your default.", s.audioResolved()+" "+researches)
+				"Most preferred first, comma-separated, such as en, original. Empty uses your default.", s.audioResolved())
 		case "search_string":
-			@textSetting(s, field, "Search strings", "", "Other names to search under, comma-separated.", s.searchedAs()+" "+researches)
+			@textSetting(s, field, "Search strings", "Other names, comma-separated", "Other names to search under, comma-separated.", s.searchedAs())
 		case "path":
 			@textSetting(s, field, "Directory", "", "Relative to the library unless absolute. Files already there aren't moved.",
 				"Files go in "+s.Detail.Dir+".")
@@ -401,12 +384,38 @@ templ settingFormOn(s settingsView, field, trigger string) {
 	</form>
 }
 
-// settingLabel is a setting's label, with the spinner that shows while it saves.
-templ settingLabel(field, label string) {
-	<label for={ settingID(field) + "-input" } class="mb-1 flex items-center gap-2 text-sm font-medium">
-		{ label }
+// settingInfo is an info icon with a tooltip, for what a setting is but isn't needed to fill
+// it in: touch screens have no hover, so anything the field can't be used without belongs in
+// its placeholder or a visible line instead. The id is fixed, so a push of the settings
+// doesn't give the tooltip a new one each time. Nothing is shown without text.
+templ settingInfo(id, about, text string) {
+	if text != "" {
+		@tooltip.Tooltip(tooltip.Props{ID: id}) {
+			<button
+				type="button"
+				class="inline-flex rounded-full text-foreground/50 outline-none hover:text-foreground/80 focus-visible:ring-2 focus-visible:ring-ring"
+				aria-label={ about }
+				aria-describedby={ id }
+				{ tooltip.Trigger(ctx)... }
+			>
+				@icon.Info(icon.Props{Size: 14, Attributes: templ.Attributes{"aria-hidden": "true"}})
+			</button>
+			@tooltip.Content() {
+				{ text }
+			}
+		}
+	}
+}
+
+// settingLabel is a setting's label, with its info icon and the spinner that shows while it
+// saves. The icon sits beside the label, not inside it, so it doesn't count toward the name
+// the label gives the field.
+templ settingLabel(field, label, info string) {
+	<div class="mb-1 flex items-center gap-1.5 text-sm font-medium">
+		<label for={ settingID(field) + "-input" }>{ label }</label>
+		@settingInfo(settingID(field)+"-tip", "About "+label, info)
 		@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
-	</label>
+	</div>
 }
 
 // settingNotes are a setting's hint and its error, under the field.
@@ -439,17 +448,18 @@ const settingBusy = "group-[.htmx-request]/setting:pointer-events-none group-[.h
 const choiceTrigger = "change delay:400ms"
 
 // settingTitle names a group of radios, which have no one field for a label to point at, with
-// the spinner that shows while it saves. busy keeps the spinner going, for a change that
-// outlasts its request.
-templ settingTitle(field, label string, busy bool) {
-	<span id={ settingID(field) + "-label" } class="mb-1 flex items-center gap-2 text-sm font-medium">
-		{ label }
+// its info icon and the spinner that shows while it saves. busy keeps the spinner going, for a
+// change that outlasts its request. Only the text is the group's name.
+templ settingTitle(field, label, info string, busy bool) {
+	<div class="mb-1 flex items-center gap-1.5 text-sm font-medium">
+		<span id={ settingID(field) + "-label" }>{ label }</span>
+		@settingInfo(settingID(field)+"-tip", "About "+label, info)
 		if busy {
 			@icon.LoaderCircle(icon.Props{Size: 14, Class: "animate-spin text-muted-foreground", Attributes: templ.Attributes{"aria-hidden": "true"}})
 		} else {
 			@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
 		}
-	</span>
+	</div>
 }
 
 // choiceSetting is a setting chosen from a few cards. Each radio is marked as the setting's
@@ -463,7 +473,7 @@ templ choiceSetting(s settingsView, field, label string, layout choiceLayout, op
 			aria-describedby={ settingDescribedBy(s, field, hint != "") }
 			class={ settingBusy }
 		>
-			@settingTitle(field, label, false)
+			@settingTitle(field, label, "", false)
 			@choiceCards(field, layout, options, templ.Attributes{"data-setting": true})
 		</div>
 		@settingNotes(s, field, hint)
@@ -502,10 +512,11 @@ templ switchSetting(s settingsView, field, label string, on bool, hint string) {
 	}
 }
 
-// textSetting is a setting typed in. help says what it takes, and hint what it comes to.
+// textSetting is a setting typed in. help says what it takes, in a tooltip, so the placeholder
+// has to show the shape of an entry, and hint what it comes to.
 templ textSetting(s settingsView, field, label, placeholder, help, hint string) {
 	@settingForm(s, field) {
-		@settingLabel(field, label)
+		@settingLabel(field, label, help)
 		<input
 			id={ settingID(field) + "-input" }
 			type="text"
@@ -517,9 +528,8 @@ templ textSetting(s settingsView, field, label, placeholder, help, hint string) 
 			data-setting
 			class={ inputClass, settingBusy }
 			aria-invalid={ invalidSetting(s, field) }
-			aria-describedby={ settingID(field) + "-help " + settingDescribedBy(s, field, hint != "") }
+			aria-describedby={ settingDescribedBy(s, field, hint != "") }
 		/>
-		<p id={ settingID(field) + "-help" } class="mt-1 text-xs text-muted-foreground">{ help }</p>
 		@settingNotes(s, field, hint)
 	}
 }
@@ -553,7 +563,7 @@ templ providerSetting(s settingsView) {
 			aria-busy={ strconv.FormatBool(s.Switching) }
 			class={ settingBusy }
 		>
-			@settingTitle("provider", "Episode numbers from", s.Switching)
+			@settingTitle("provider", "Episode numbers from", "Switching fetches the episodes again, and may renumber them.", s.Switching)
 			@choiceCards("provider", choiceSegmented, s.providerOptions(), templ.Attributes{
 				"data-setting": true,
 				"x-on:change":  "$el.form?.setAttribute('hx-confirm', 'Switch to ' + $el.dataset.label + '?')",
@@ -561,8 +571,6 @@ templ providerSetting(s settingsView) {
 		</div>
 		if s.Switching {
 			<p class="mt-1 text-xs text-state-active">Switching, and fetching the episodes again...</p>
-		} else {
-			<p class="mt-1 text-xs text-foreground/80">Switching fetches the episodes again, and may renumber them.</p>
 		}
 	</form>
 }
@@ -587,14 +595,16 @@ templ orderingSetting(s settingsView) {
 			data-confirm-label="Switch"
 			data-confirm-reset
 		>
-			<label for={ settingID("ordering") + "-input" } class="mb-1 flex items-center gap-2 text-sm font-medium">
-				Episode ordering
+			<div class="mb-1 flex items-center gap-1.5 text-sm font-medium">
+				<label for={ settingID("ordering") + "-input" }>Episode ordering</label>
+				@settingInfo("setting-ordering-tip", "About the episode ordering",
+					"The order "+providerName(s.Series.Preferred)+" numbers the episodes in. Switching fetches them again, and may renumber them.")
 				if s.Refreshing {
 					@icon.LoaderCircle(icon.Props{Size: 14, Class: "animate-spin text-muted-foreground", Attributes: templ.Attributes{"aria-hidden": "true"}})
 				} else {
 					@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
 				}
-			</label>
+			</div>
 			<select
 				id={ settingID("ordering") + "-input" }
 				name="ordering"
@@ -610,8 +620,6 @@ templ orderingSetting(s settingsView) {
 			</select>
 			if s.Refreshing {
 				<p class="mt-1 text-xs text-state-active">Fetching the episodes again...</p>
-			} else {
-				<p class="mt-1 text-xs text-foreground/80">{ "The order " + providerName(s.Series.Preferred) + " numbers the episodes in. Switching fetches them again, and may renumber them." }</p>
 			}
 		</form>
 	}
