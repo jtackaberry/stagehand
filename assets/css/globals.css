@@ -204,6 +204,13 @@
   display: none !important;
 }
 
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
 /* The progress component renders a visually hidden screen-reader span with an inline
    position:fixed at the viewport's top-left. Chrome sizes a native drag image to cover every
    positioned descendant of the dragged element, so in a draggable row with a progress bar
