@@ -64,7 +64,18 @@
             
             // skip cloneNode for template children that will have errors as they can not have reactive content 
             if (!oldNode.isConnected) return;
-            
+
+            // Stagehand patch: skip cloneNode when the component that owns oldNode hasn't
+            // started yet. When new content holds ids that are already elsewhere on the page,
+            // the morph builds it from empty placeholders, and a placeholder has no Alpine state
+            // of its own. closestDataStack then finds the parent's, so cloneNode evaluated the new
+            // component's bindings in the parent's scope, where an unknown name throws a
+            // ReferenceError and `open` reaches window.open ("Illegal invocation"). Alpine starts
+            // the component itself once it's in the page. Drop this when upstream fixes it.
+            // Upstream issue: not filed yet (put its URL here).
+            let owner = newNode.hasAttribute?.('x-data') ? oldNode : oldNode.closest?.('[x-data]');
+            if (owner && !owner._x_dataStack) return;
+
             window.Alpine.cloneNode(oldNode, newNode);
             
             // If both have _x_teleport, morph the teleport target
