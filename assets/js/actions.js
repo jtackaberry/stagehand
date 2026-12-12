@@ -29,16 +29,58 @@ const toastKey = 'stagehand-toast';
 let pending = null;
 
 /**
+ * What the dialog was opened from, for focus to go back to.
+ *
+ * @type {HTMLElement|null}
+ */
+let pendingTrigger = null;
+
+/** How long focus is watched for after a confirmed request, in milliseconds. */
+const refocusFor = 3000;
+
+/**
+ * Puts focus back on el once it can take it, for as long as focus is still in the dialog or
+ * fallen to the page. Neither the end of the request nor the dialog's closing comes with an
+ * event that the other has happened too, so this looks every frame, which is cheap for the
+ * second or so it lasts.
+ *
+ * @param {HTMLElement} el
+ */
+function refocus(el) {
+  const until = performance.now() + refocusFor;
+  const dialog = document.getElementById(dialogID);
+  const step = () => {
+    const a = document.activeElement;
+    const waiting = !a || a === document.body || (dialog !== null && dialog.contains(a));
+    if (!waiting || !el.isConnected || performance.now() > until) return;
+    if (a !== document.body || el.matches(':disabled')) {
+      requestAnimationFrame(step);
+      return;
+    }
+    el.focus();
+  };
+  requestAnimationFrame(step);
+}
+
+/**
  * Answers the request waiting on the dialog, once.
  *
  * @param {boolean} go
  */
 function settle(go) {
   const p = pending;
+  const back = pendingTrigger;
   pending = null;
+  pendingTrigger = null;
   if (!p) return;
   if (go) {
     p.issueRequest();
+    // A field that asked on change is disabled while its request runs, which is when the
+    // dialog hands focus back to it, so focus falls to the page instead (and out of the
+    // settings drawer). So focus goes back to the field once both are over, the dialog gone
+    // and the field enabled again, unless the user has put it somewhere since.
+    const source = p.ctx.sourceElement;
+    if (back && back !== source) refocus(back);
     return;
   }
   p.dropRequest();
@@ -72,8 +114,13 @@ function onConfirm(ev) {
   text.hidden = !text.textContent;
   ok.textContent = source.getAttribute('data-confirm-label') || 'OK';
   ok.toggleAttribute('data-destructive', source.hasAttribute('data-confirm-destructive'));
-  // Opened with the button as its trigger, so focus goes back to it when the dialog closes.
-  window.templ.dialog.open(dialogID, source);
+  // Opened with the button as its trigger, so focus goes back to it when the dialog closes. A
+  // form that asks on change hands over the field that changed, since the form itself can't
+  // take focus back: focus would fall to the page, and out of the settings drawer it's in.
+  const focused = document.activeElement;
+  const trigger = focused instanceof HTMLElement && focused !== source && source.contains(focused) ? focused : source;
+  pendingTrigger = trigger instanceof HTMLElement ? trigger : null;
+  window.templ.dialog.open(dialogID, trigger);
 }
 
 /**

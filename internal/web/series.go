@@ -624,6 +624,34 @@ func (s settingsView) audioResolved() string {
 	return out + "."
 }
 
+// summary is the common settings in a line, as the header shows them: quality, the audio
+// preference as it's set (or inherited), and whether it's paused. The audio keeps "original"
+// as a word, since what it stands for is in the drawer.
+func (s settingsView) summary() string {
+	parts := []string{string(s.Series.Quality)}
+	audio := s.Series.Audio
+	if len(audio) == 0 {
+		audio = s.Detail.DefaultAudio
+	}
+	names := make([]string, len(audio))
+	for i, a := range audio {
+		if strings.EqualFold(a, tv.AudioOriginal) {
+			names[i] = tv.AudioOriginal
+		} else {
+			names[i] = languageName(a)
+		}
+	}
+	if len(names) == 0 {
+		parts = append(parts, "any audio")
+	} else {
+		parts = append(parts, strings.Join(names, ", "))
+	}
+	if s.Series.Paused {
+		parts = append(parts, "Paused")
+	}
+	return strings.Join(parts, " · ")
+}
+
 // searchedAs says the names a series is searched for under.
 func (s settingsView) searchedAs() string {
 	ref := search.SeriesRef{Name: s.Series.Name, SearchString: s.Series.SearchString}

@@ -107,3 +107,27 @@ func TestAlsoKnownAs(t *testing.T) {
 		t.Errorf("alsoKnownAs =\n%s\nwant\n%s", got, want)
 	}
 }
+
+// The summary beside the series facts names the quality and the audio the series' downloads
+// prefer: its own preference, or the default when it has none, keeping "original" as the
+// word. Paused comes last, and only when it is.
+func TestSettingsSummary(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		sub      tv.Subscription
+		defaults []string
+		want     string
+	}{
+		{"own audio", tv.Subscription{Quality: tv.QualityHD, Audio: []string{"en", "Original"}}, []string{"jpn"}, "HD · English, original"},
+		{"default audio, paused", tv.Subscription{Quality: tv.QualityUHD, Paused: true}, []string{"original"}, "UHD · original · Paused"},
+		{"no preference", tv.Subscription{Quality: tv.QualityHD}, nil, "HD · any audio"},
+	} {
+		s := newSettingsView(seriesView{
+			Series: &tv.Series{Subscription: tc.sub},
+			Detail: &manager.SeriesDetail{DefaultAudio: tc.defaults},
+		})
+		if got := s.summary(); got != tc.want {
+			t.Errorf("%s: summary = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

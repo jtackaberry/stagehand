@@ -7,6 +7,7 @@ import (
 	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/tv"
 	"go.urandom.ca/stagehand/internal/web/components/button"
+	"go.urandom.ca/stagehand/internal/web/components/drawer"
 	"go.urandom.ca/stagehand/internal/web/components/icon"
 	"go.urandom.ca/stagehand/internal/web/components/tooltip"
 )
@@ -41,18 +42,7 @@ templ seriesPage(p page, id int64, content map[string]templ.Component) {
 			<div id="series-actions" class="mt-4 flex flex-wrap items-center gap-2">
 				@content["series-actions"]
 			</div>
-			// The advanced settings' disclosure is the page's, so a push of the settings never
-			// closes it. A field being edited is left alone by pushes (seriesPage marks it).
-			<section
-				class="mt-8"
-				x-data="{ advanced: false }"
-				x-on:focusin="editing($event, true)"
-				x-on:focusout="editing($event, false)"
-			>
-				<div id="series-settings">
-					@content["series-settings"]
-				</div>
-			</section>
+			@settingsDrawer(content["series-settings"])
 			<section class="mt-8" aria-label="Episodes">
 				<div id="series-seasons">
 					@content["series-seasons"]
@@ -92,7 +82,15 @@ templ seriesHeader(sv seriesView) {
 						<span class="tabular-nums">{ sv.Years }</span>
 					}
 					<span class={ "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", familyTone(sv.StatusFamily) }>{ sv.Status }</span>
-					<span>{ string(sv.Series.Quality) }</span>
+					// The common settings at a glance, which open the drawer to change them.
+					<button
+						id="series-settings-summary"
+						class="rounded-sm text-left underline decoration-foreground/30 underline-offset-4 outline-none hover:text-foreground hover:decoration-foreground/60 focus-visible:ring-2 focus-visible:ring-ring"
+						aria-label={ "Settings: " + newSettingsView(sv).summary() }
+						{ drawer.TriggerFor(settingsDrawerID)... }
+					>
+						{ newSettingsView(sv).summary() }
+					</button>
 				</p>
 			</div>
 			<dl class="flex flex-wrap gap-2 text-xs" aria-label="Episodes">
@@ -118,6 +116,7 @@ templ seriesCount(label string, n int, f stateFamily) {
 // as long as their operations run, in every tab, from the task events.
 templ seriesActions(sv seriesView) {
 	{{ base := "/series/" + strconv.FormatInt(sv.ID, 10) }}
+	@settingsOpener()
 	@taskButton(taskButtonProps{ID: "series-refresh", URL: string(href(ctx, base+"/refresh")), Busy: sv.Refreshing,
 		Icon: icon.RefreshCw, Label: "Refresh episode info", BusyLabel: "Refreshing episode info",
 		Tip: "Fetch the series and its episodes from the providers again"})
@@ -176,16 +175,74 @@ templ taskButton(p taskButtonProps) {
 	}
 }
 
+// settingsDrawerID is the settings drawer's popup, which its openers name.
+const settingsDrawerID = "series-settings-drawer"
+
+// settingsDrawer holds the series' settings, sliding in from the right edge: the whole width
+// on phones and about 420px from sm up. It's declared outside every region a push morphs,
+// because opening it moves its popup to the end of <body> (the component's portal), where it
+// stays once closed. A morph of a region around the declaration would otherwise put a second
+// copy back, or drop the moved one. The settings region keeps its id inside it, so pushes
+// land there whether it's open or closed, and opening never shows stale settings.
+//
+// The wrapper around the region is its own component (seriesSettings): once the popup has
+// moved it's outside the page component, so nothing inside may rely on that one.
+templ settingsDrawer(settings templ.Component) {
+	@drawer.Drawer(drawer.Props{ID: settingsDrawerID, SwipeDirection: drawer.SwipeDirectionRight}) {
+		@drawer.Content(drawer.ContentProps{
+			Class: "data-[swipe-axis=x]:[--drawer-content-width:100%] data-[swipe-axis=x]:sm:[--drawer-content-width:26.25rem] max-sm:rounded-none max-sm:border-l-0",
+		}) {
+			<div class="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3">
+				@drawer.Title(drawer.TitleProps{Class: "text-lg"}) {
+					Settings
+				}
+				@button.Button(button.Props{
+					ID:         "series-settings-close",
+					Variant:    button.VariantGhost,
+					Size:       button.SizeIconSm,
+					Class:      "text-foreground/80 hover:text-foreground",
+					Attributes: mergeAttrs(drawer.CloseFor(settingsDrawerID), templ.Attributes{"aria-label": "Close"}),
+				}) {
+					@icon.X(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
+				}
+			</div>
+			<div
+				class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))]"
+				x-data="seriesSettings"
+				x-on:focusin="editing($event, true)"
+				x-on:focusout="editing($event, false)"
+				x-on:touchstart.passive="touchStart($event)"
+			>
+				<div id="series-settings">
+					@settings
+				</div>
+			</div>
+		}
+	}
+}
+
+// settingsOpener is a button that opens the settings drawer.
+templ settingsOpener() {
+	@button.Button(button.Props{
+		ID:      "series-settings-open",
+		//Variant: button.VariantSecondary,
+		Attributes: mergeAttrs(drawer.TriggerFor(settingsDrawerID), templ.Attributes{
+			"title": "The series' quality, audio, and where its files go",
+		}),
+	}) {
+		@icon.SlidersHorizontal(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
+		// The label is only for screen readers on phones, where the button is just its icon.
+		<span class="max-sm">Settings</span>
+	}
+}
+
 // seriesSettings is the series' settings: the common ones, and the rest behind a disclosure.
 // Each field saves itself when it changes, so there's no Save button.
 templ seriesSettings(s settingsView) {
-	<h2 class="text-lg font-medium">Settings</h2>
-	<div class="mt-3 grid gap-4 rounded-lg border border-border bg-card p-4 sm:grid-cols-2">
+	<div class="grid gap-4 rounded-lg border border-border bg-card p-4">
 		@settingField(s, "quality")
 		@settingField(s, "paused")
-		<div class="sm:col-span-2">
-			@settingField(s, "audio")
-		</div>
+		@settingField(s, "audio")
 	</div>
 	<button
 		type="button"
@@ -200,12 +257,10 @@ templ seriesSettings(s settingsView) {
 		</span>
 		Advanced settings
 	</button>
-	<div id="series-advanced" x-cloak x-show="advanced" class="mt-3 grid gap-4 rounded-lg border border-border bg-card p-4 sm:grid-cols-2">
+	<div id="series-advanced" x-cloak x-show="advanced" class="mt-3 grid gap-4 rounded-lg border border-border bg-card p-4">
 		@settingField(s, "identifier")
 		@settingField(s, "provider")
-		<div class="sm:col-span-2">
-			@settingField(s, "search_string")
-		</div>
+		@settingField(s, "search_string")
 		@settingField(s, "path")
 		@settingField(s, "flat")
 		@settingField(s, "warn_conflicts")
@@ -224,7 +279,7 @@ templ seriesSettings(s settingsView) {
 templ alsoKnownAs(s settingsView) {
 	{{ titles := s.alsoKnownAs() }}
 	if len(titles) > 0 {
-		<div id="series-aka" class="sm:col-span-2" x-data="{ all: false }">
+		<div id="series-aka" x-data="{ all: false }">
 			<h3 class="mb-1 flex items-center gap-1.5 text-sm font-medium">
 				Also known as
 				@tooltip.Tooltip(tooltip.Props{ID: "series-aka-tip"}) {

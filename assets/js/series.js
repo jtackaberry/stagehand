@@ -1,6 +1,6 @@
 // The series page's client state, at three levels: the page (seriesPage: the selection and
 // the bulk bar's rules), each season (season: whether it's open), and each episode row
-// (epRow: whether its details are open).
+// (epRow: whether its details are open), and the settings drawer (seriesSettings).
 //
 // Seasons and rows are morphed by every push, so they carry only what the server knows, as
 // data attributes, and constant x-data expressions, so their components survive. The page
@@ -25,6 +25,47 @@ const rowSelector = '#series-seasons li[data-id]';
 // an attribute the server never renders, so the morph is told not to strip it either.
 htmx.config.morphSkip += ', [data-editing]';
 htmx.config.morphIgnore = [...htmx.config.morphIgnore, 'data-editing'];
+
+/** The settings drawer's openers: the Settings button and the summary of the settings. */
+const settingsOpeners = '[data-templ-controls="series-settings-drawer"]';
+
+/**
+ * The opener the settings drawer was last opened from.
+ *
+ * @type {HTMLElement|null}
+ */
+let settingsOpener = null;
+
+// The drawer gives focus back to its first opener in the page (the summary) however it was
+// opened, where it should go back to the one that opened it. So the page remembers which that
+// was, and when the drawer's closing puts focus on the other one, moves it along. A keyboard
+// press on a button arrives as a click too.
+document.addEventListener('click', (ev) => {
+  const t = ev.target instanceof Element ? ev.target.closest(settingsOpeners) : null;
+  if (t instanceof HTMLElement) settingsOpener = t;
+}, true);
+
+document.addEventListener('drawer-open-change', (ev) => {
+  const detail = /** @type {CustomEvent<{open: boolean}>} */ (ev).detail;
+  const opener = settingsOpener;
+  if (detail.open || !opener || !(ev.target instanceof Element)
+    || !ev.target.querySelector('#series-settings-drawer')) return;
+  /**
+   * Moves the returning focus to the opener, once.
+   *
+   * @param {FocusEvent} fe
+   */
+  const onFocus = (fe) => {
+    document.removeEventListener('focusin', onFocus, true);
+    if (fe.target !== opener && fe.target instanceof Element && fe.target.matches(settingsOpeners)) {
+      opener.focus();
+    }
+  };
+  document.addEventListener('focusin', onFocus, true);
+  // Focus comes back once the drawer has slid away. If it goes nowhere (a click outside took
+  // it), the listener mustn't wait for some later, unrelated focus.
+  setTimeout(() => document.removeEventListener('focusin', onFocus, true), 2000);
+});
 
 /**
  * What the page knows about a row, from its data attributes.
@@ -459,6 +500,16 @@ document.addEventListener('alpine:init', () => {
         ev.preventDefault();
       }
     },
+  }));
+
+  // The settings, inside their drawer. The drawer's popup moves to the end of <body> when it
+  // first opens, outside the page component, so this is a component of its own and holds the
+  // settings' client state: whether the advanced settings are open (which a push of the
+  // settings never closes, since this element is outside the region), and which field is
+  // being edited.
+  Utils.getAlpine().data('seriesSettings', () => Utils.$alpine({
+    /** Whether the advanced settings show. */
+    advanced: false,
 
     /**
      * Marks a settings field as being edited while it has focus, so pushes leave it alone.
@@ -471,6 +522,19 @@ document.addEventListener('alpine:init', () => {
       if (!(t instanceof HTMLElement) || !t.hasAttribute('data-setting')) return;
       if (on) t.setAttribute('data-editing', '');
       else t.removeAttribute('data-editing');
+    },
+
+    /**
+     * Keeps a touch that starts on a field from reaching the drawer, which would otherwise
+     * take a sideways drag (moving the caret, say) as a swipe to close it. The drawer only
+     * spares range inputs from touch swipes, and its listener is on its viewport, outside this
+     * element, so stopping the event here is enough. Scrolling is the browser's, and carries
+     * on as usual.
+     *
+     * @param {TouchEvent} ev
+     */
+    touchStart(ev) {
+      if (ev.target instanceof Element && ev.target.closest('input, select, textarea')) ev.stopPropagation();
     },
   }));
 
