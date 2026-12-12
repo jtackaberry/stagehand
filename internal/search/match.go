@@ -2,6 +2,7 @@ package search
 
 import (
 	"cmp"
+	"golang.org/x/text/language"
 	"regexp"
 	"slices"
 	"strconv"
@@ -142,7 +143,9 @@ func matchPossible(titles []titleSpec, s SeriesRef, eps []EpisodeRef, name strin
 			if joiners[extra[0].text] {
 				continue
 			}
-			if !slices.ContainsFunc(titles, func(t titleSpec) bool { return t.agrees(extra) && t.names(toks[:i-n]) }) {
+			if !slices.ContainsFunc(titles, func(t titleSpec) bool {
+				return t.agrees(extra) && !t.otherCountry(extra) && t.names(toks[:i-n])
+			}) {
 				continue
 			}
 			m := Match{Span: code.span(), TagsFrom: i + 1}
@@ -161,6 +164,19 @@ func matchPossible(titles []titleSpec, s SeriesRef, eps []EpisodeRef, name strin
 		return Match{}, false
 	}
 	return Match{}, false
+}
+
+// otherCountry reports whether, for a title with a country qualifier, the extra words are just
+// another country's code: "The.Office.PL" is the Polish version, not The Office (US). Only in
+// the possible tier, and only for a qualified title. Widening countryTags instead would loosen
+// strict matching, which accepts any country tag after an unqualified title. A language name
+// ("Hindi") isn't a country, and may well be this show dubbed.
+func (t titleSpec) otherCountry(extra []token) bool {
+	if t.country == "" || len(extra) != 1 || len(extra[0].text) != 2 || extra[0].text == t.country {
+		return false
+	}
+	r, err := language.ParseRegion(extra[0].text)
+	return err == nil && r.IsCountry()
 }
 
 // agrees reports whether the year and country tags among toks agree with the title's own,

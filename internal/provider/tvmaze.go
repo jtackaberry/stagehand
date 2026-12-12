@@ -293,7 +293,8 @@ func (t *TVmaze) Series(ctx context.Context, id, ordering string) (*Series, erro
 		series.Refs[kind] = id
 	}
 	for _, a := range show.Embedded.Akas {
-		series.AltTitles = append(series.AltTitles, a.Name)
+		// An aka is for a country, not a language, so it has none.
+		series.AltTitles = append(series.AltTitles, tv.AltTitle{Name: a.Name})
 	}
 
 	for _, episode := range show.Embedded.Episodes {

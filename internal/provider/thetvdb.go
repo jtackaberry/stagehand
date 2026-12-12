@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -117,14 +118,11 @@ type tvdbAlias struct {
 	Name     string `json:"name"`
 }
 
-// altTitles is every other title the record lists, aliases first.
-func (r *tvdbSeriesExtended) altTitles() []string {
-	var out []string
-	for _, a := range r.Aliases {
-		out = append(out, a.Name)
-	}
-	for _, a := range r.Translations.NameTranslations {
-		out = append(out, a.Name)
+// altTitles is every other title the record lists, aliases first, with its language.
+func (r *tvdbSeriesExtended) altTitles() []tv.AltTitle {
+	var out []tv.AltTitle
+	for _, a := range append(slices.Clone(r.Aliases), r.Translations.NameTranslations...) {
+		out = append(out, tv.AltTitle{Name: a.Name, Language: theTVDBOriginalLanguage(a.Language)})
 	}
 	return out
 }

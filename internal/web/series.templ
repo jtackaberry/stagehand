@@ -218,10 +218,13 @@ templ seriesSettings(s settingsView) {
 // in place of its name. They're read-only: a refresh replaces them, and a title they lack goes
 // in Search strings. Shown so a release matched under one of them makes sense, and left out
 // when there are none. What they're for is behind the info icon, as a tooltip, whose id is
-// fixed so a push of the settings doesn't give it a new one each time.
+// fixed so a push of the settings doesn't give it a new one each time. Past akaShown the rest
+// fold away behind "Show all": the flag is Alpine's, constant x-data so morphs keep it, and the
+// stylesheet hides them, as it does for Not found yet.
 templ alsoKnownAs(s settingsView) {
-	if len(s.Series.AltTitles) > 0 {
-		<div id="series-aka" class="sm:col-span-2">
+	{{ titles := s.alsoKnownAs() }}
+	if len(titles) > 0 {
+		<div id="series-aka" class="sm:col-span-2" x-data="{ all: false }">
 			<h3 class="mb-1 flex items-center gap-1.5 text-sm font-medium">
 				Also known as
 				@tooltip.Tooltip(tooltip.Props{ID: "series-aka-tip"}) {
@@ -239,11 +242,24 @@ templ alsoKnownAs(s settingsView) {
 					}
 				}
 			</h3>
-			<ul class="flex flex-wrap gap-1.5" aria-label="Other titles">
-				for _, t := range s.Series.AltTitles {
+			<ul id="series-aka-list" class="aka-list is-collapsed flex flex-wrap gap-1.5" :class="{ 'is-collapsed': !all }" aria-label="Other titles">
+				for _, t := range titles {
 					<li class="rounded-full bg-muted px-2 py-0.5 text-xs text-foreground/90">{ t }</li>
 				}
 			</ul>
+			if len(titles) > akaShown {
+				<button
+					type="button"
+					class="mt-1.5 text-xs text-primary underline-offset-4 hover:underline"
+					x-on:click="all = !all"
+					aria-controls="series-aka-list"
+					aria-expanded="false"
+					x-bind:aria-expanded="all"
+				>
+					<span x-show="!all">{ "Show all " + strconv.Itoa(len(titles)) }</span>
+					<span x-show="all" x-cloak>Show fewer</span>
+				</button>
+			}
 		</div>
 	}
 }

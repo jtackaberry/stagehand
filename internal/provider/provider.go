@@ -121,7 +121,7 @@ type Series struct {
 	Poster           string `json:"poster,omitempty"`
 	// AltTitles are other titles the provider lists the series under: aliases and the name in
 	// other languages, in no particular order, perhaps repeating the name.
-	AltTitles []string `json:"alt_titles,omitempty"`
+	AltTitles []tv.AltTitle `json:"alt_titles,omitempty"`
 
 	// Refs holds the cross-references this provider published. Worth storing: they make
 	// working out that two providers mean the same series a lookup rather than a guess.

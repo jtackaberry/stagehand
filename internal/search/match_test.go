@@ -210,6 +210,11 @@ func TestMatchTier(t *testing.T) {
 		{"year conflict among the extra words", SeriesRef{Name: "Doctor Who (2005)"}, "Doctor.Who.Special.2024.S01E01.mkv", "",
 			none, "", false},
 		{"country conflict", SeriesRef{Name: "The Office (US)"}, "The.Office.Christmas.UK.S01E01.mkv", "", none, "", false},
+		// Another country's code alone is another country's version of a qualified show, but a
+		// language may be this one dubbed, and an unqualified show has no country to differ from.
+		{"another country's version", SeriesRef{Name: "The Office (US)"}, "The.Office.PL.S01E01.POLISH.WEB.mkv", "", none, "", false},
+		{"a dub may be this show", SeriesRef{Name: "The Office (US)"}, "The.Office.Hindi.S01E01.mkv", "", possible, "hindi", true},
+		{"two letters that aren't a country", SeriesRef{Name: "The Office (US)"}, "The.Office.XX.S01E01.mkv", "", possible, "xx", true},
 		{"four extra words", darkMatter, "Dark.Matter.One.Two.Three.Four.S02E01.mkv", "", possible, "one two three four", true},
 		{"five extra words", darkMatter, "Dark.Matter.One.Two.Three.Four.Five.S02E01.mkv", "", none, "", false},
 		{"wrong episode, title rule", darkMatter, "Dark.Matter.S02E02.mkv", "", none, "", false},

@@ -423,16 +423,17 @@ func testSeriesEpisodeCounts(t *testing.T, name string, new backendFunc) {
 func testSeriesAltTitles(t *testing.T, name string, new backendFunc) {
 	st := open(t, name, new)
 	ctx := context.Background()
-	withAlts := func(a, b []string) tv.SeriesRefresh {
+	withAlts := func(a, b []tv.AltTitle) tv.SeriesRefresh {
 		r := refresh("Dark Matter (2024)")
 		r.Sources[0].Info.AltTitles = a
 		r.Sources = append(r.Sources, tv.SeriesSource{Provider: "b", ID: "7",
 			Info: tv.SeriesInfo{Name: "Dark Matter", AltTitles: b}})
 		return r
 	}
+	// The second provider knows Materia oscura's language, which the first didn't say.
 	id, err := st.AddSeries(ctx, subscription(), withAlts(
-		[]string{"Dark Matter - Der Zeitenläufer", " dark matter (2024) ", "Materia oscura"},
-		[]string{"materia oscura", "Mroczna materia"}))
+		[]tv.AltTitle{{Name: "Dark Matter - Der Zeitenläufer", Language: "deu"}, {Name: " dark matter (2024) "}, {Name: "Materia oscura"}},
+		[]tv.AltTitle{{Name: "materia oscura", Language: "spa"}, {Name: "Mroczna materia"}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,13 +445,13 @@ func testSeriesAltTitles(t *testing.T, name string, new backendFunc) {
 		}
 		return fmt.Sprint(s.AltTitles)
 	}
-	if got := alts(); got != "[Dark Matter - Der Zeitenläufer Materia oscura Mroczna materia]" {
+	if got := alts(); got != "[{Dark Matter - Der Zeitenläufer deu} {Materia oscura spa} {Mroczna materia }]" {
 		t.Errorf("after add: %s, want both providers', without the name or repeats", got)
 	}
-	if _, err := st.ApplyRefresh(ctx, id, withAlts([]string{"Mroczna materia"}, nil)); err != nil {
+	if _, err := st.ApplyRefresh(ctx, id, withAlts([]tv.AltTitle{{Name: "Mroczna materia"}}, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if got := alts(); got != "[Mroczna materia]" {
+	if got := alts(); got != "[{Mroczna materia }]" {
 		t.Errorf("after refresh: %s, want only what the providers list now", got)
 	}
 }

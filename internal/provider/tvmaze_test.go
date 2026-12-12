@@ -73,7 +73,7 @@ func TestSeriesEmbedsEpisodesWithoutSpecials(t *testing.T) {
 		t.Errorf("the show was fetched with %q, which does not embed episodes and akas", asked)
 	}
 	// The other titles come in the same request.
-	if !slices.Equal(series.AltTitles, []string{"Taht Oyunları"}) {
+	if !slices.Equal(series.AltTitles, []tv.AltTitle{{Name: "Taht Oyunları"}}) {
 		t.Errorf("alt titles = %q, want the aka", series.AltTitles)
 	}
 	if strings.Contains(asked, "specials") {

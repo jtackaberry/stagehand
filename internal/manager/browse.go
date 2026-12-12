@@ -367,6 +367,9 @@ type SeriesDetail struct {
 	Audio        []string
 	Original     string
 	DefaultAudio []string
+	// Language is the metadata language (misc.language) as an ISO 639-2 code, empty when it
+	// isn't one.
+	Language string
 	// Dir is the series' directory, resolved against misc.tvdir.
 	Dir string
 	// Providers are the providers enabled, in preference order, which the series can be
@@ -422,6 +425,9 @@ func (m *Manager) SeriesDetail(ctx context.Context, seriesID int64) (*SeriesDeta
 	cfg := m.config(ctx)
 	out.DefaultAudio = cfg.Misc.Audio
 	out.Audio, out.Original = s.AudioLanguages(cfg.Misc.Audio, cfg.Misc.Language)
+	if lang := tv.NormalizeLanguage(cfg.Misc.Language); lang != tv.Undetermined {
+		out.Language = lang
+	}
 	out.Dir = download.SeriesDir(cfg, s)
 	out.Orderings, out.OrderingsKnown, out.OrderingsErr = m.CachedOrderings(s)
 	if reg, err := m.Providers(ctx); err == nil {

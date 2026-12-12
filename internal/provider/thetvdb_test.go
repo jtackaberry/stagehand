@@ -356,7 +356,7 @@ func TestSeriesMapsTheExtendedRecord(t *testing.T) {
 		t.Errorf("tmdb ref = %q", got)
 	}
 	// Aliases first, then the translations. Duplicates are left for the merge to tidy.
-	if got := fmt.Sprint(series.AltTitles); got != "[Das Lied von Eis und Feuer Juego de tronos Das Lied von Eis und Feuer]" {
+	if got := fmt.Sprint(series.AltTitles); got != "[{Das Lied von Eis und Feuer deu} {Juego de tronos spa} {Das Lied von Eis und Feuer deu}]" {
 		t.Errorf("alt titles = %v", got)
 	}
 	if _, present := series.Refs["fandom"]; present {

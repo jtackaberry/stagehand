@@ -44,7 +44,23 @@ type SeriesInfo struct {
 	// AltTitles are the other titles the providers list the series under: aliases, and the
 	// name in other languages. Matching accepts them, as it does the user's spellings, but
 	// they're never queried.
-	AltTitles []string `json:"alt_titles,omitempty"`
+	AltTitles []AltTitle `json:"alt_titles,omitempty"`
+}
+
+// AltTitle is one of a series' other titles, and the ISO 639-2 language it's in when the
+// provider says, which decides the order they're shown in.
+type AltTitle struct {
+	Name     string `json:"name"`
+	Language string `json:"language,omitempty"`
+}
+
+// AltTitleNames are the titles alone, which is all matching needs.
+func (s *SeriesInfo) AltTitleNames() []string {
+	out := make([]string, len(s.AltTitles))
+	for i, t := range s.AltTitles {
+		out[i] = t.Name
+	}
+	return out
 }
 
 // Series is a subscribed series: the user's settings alongside the provider content. There's

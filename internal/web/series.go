@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/a-h/templ"
 	"golang.org/x/text/language"
@@ -119,8 +120,8 @@ type seriesView struct {
 	// searched for and found nothing at all, and found only versions that can't be had (No
 	// usable version). The last two are the season pills' words too.
 	Have, Wanted, NotFound, Unusable int
-	Seasons                []seasonView
-	Now                    time.Time
+	Seasons                          []seasonView
+	Now                              time.Time
 	// Refreshing, Checking and Switching say this series is being refreshed, checked, or
 	// switched to another provider.
 	Refreshing, Checking, Switching bool
@@ -968,4 +969,64 @@ func (w *Web) handleSeriesOrdering(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.answerSetting(rw, r, id, "ordering")
+}
+
+// akaShown is how many alternative titles show before "Show all".
+const akaShown = 8
+
+// alsoKnownAs is the series' alternative titles as the page lists them: one per title as
+// matching reads it (the first spelling of those that fold to the same words, and none that
+// reads as the name), titles in the user's languages first, then those in Latin script, then
+// the rest, each group in the providers' order. Matching uses every title regardless.
+func (s settingsView) alsoKnownAs() []string {
+	key := func(t string) string { return strings.Join(search.TitleTokens(t), " ") }
+	mine := map[string]bool{s.Detail.Language: true}
+	for _, l := range s.Detail.Audio {
+		mine[l] = true
+	}
+	delete(mine, "")
+	type entry struct {
+		name  string
+		group int
+	}
+	var list []entry
+	at := map[string]int{key(s.Series.Name): -1}
+	for _, t := range s.Series.AltTitles {
+		group := 2
+		switch {
+		case mine[t.Language]:
+			group = 0
+		case latinScript(t.Name):
+			group = 1
+		}
+		k := key(t.Name)
+		if k == "" {
+			continue
+		}
+		if i, seen := at[k]; seen {
+			// A duplicate in the user's language promotes the spelling already listed.
+			if i >= 0 {
+				list[i].group = min(list[i].group, group)
+			}
+			continue
+		}
+		at[k] = len(list)
+		list = append(list, entry{t.Name, group})
+	}
+	slices.SortStableFunc(list, func(a, b entry) int { return cmp.Compare(a.group, b.group) })
+	out := make([]string, len(list))
+	for i, e := range list {
+		out[i] = e.name
+	}
+	return out
+}
+
+// latinScript reports whether every letter of s is in the Latin script, accented or not.
+func latinScript(s string) bool {
+	for _, r := range s {
+		if unicode.IsLetter(r) && !unicode.Is(unicode.Latin, r) {
+			return false
+		}
+	}
+	return true
 }

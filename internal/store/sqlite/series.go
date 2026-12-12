@@ -471,7 +471,7 @@ func scanSeries(rows *sql.Rows) (*tv.Series, error) {
 		}
 	}
 	if alt.Valid && alt.String != "" {
-		if err := json.Unmarshal([]byte(alt.String), &sr.AltTitles); err != nil {
+		if err := unmarshalAltTitles(alt.String, &sr.AltTitles); err != nil {
 			return nil, fmt.Errorf("series %d: alt_titles: %w", sr.ID, err)
 		}
 	}
@@ -553,4 +553,22 @@ func audioJSON(prefs []string) any {
 	}
 	b, _ := json.Marshal(prefs) // A []string can't fail to marshal.
 	return string(b)
+}
+
+// unmarshalAltTitles reads the alt_titles column. A series refreshed before titles carried
+// their language has a plain list of names, which reads as titles of no known language until
+// its next refresh replaces it.
+func unmarshalAltTitles(s string, out *[]tv.AltTitle) error {
+	if err := json.Unmarshal([]byte(s), out); err == nil {
+		return nil
+	}
+	var names []string
+	if err := json.Unmarshal([]byte(s), &names); err != nil {
+		return err
+	}
+	*out = nil
+	for _, n := range names {
+		*out = append(*out, tv.AltTitle{Name: n})
+	}
+	return nil
 }

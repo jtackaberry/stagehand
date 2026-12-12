@@ -237,6 +237,12 @@
   display: none;
 }
 
+/* Also known as on the series page shows its first eight titles (akaShown in series.go) until
+   "Show all", the same way. */
+.aka-list.is-collapsed > li:nth-child(n + 9) {
+  display: none;
+}
+
 /* The toast component draws every type the same. A tint on the icon says which it is, using
    the state colours so a failure reads like a failure everywhere else in the app. */
 [data-slot="toast"][data-type="success"] [data-slot="toast-icon"] {

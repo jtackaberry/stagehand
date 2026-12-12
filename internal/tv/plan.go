@@ -248,15 +248,22 @@ func MergeSeriesInfo(sources []SeriesSource, preferred string, order []string) S
 }
 
 // AltTitles tidies a series' alternative titles: trimmed, without the name itself, and without
-// duplicates, ignoring case. The order is kept, so the first provider's come first.
-func AltTitles(name string, titles []string) []string {
-	seen := map[string]bool{strings.ToLower(strings.TrimSpace(name)): true}
-	var out []string
+// duplicates, ignoring case. The order is kept, so the first provider's come first, and a
+// duplicate that knows its language lends it to the first.
+func AltTitles(name string, titles []AltTitle) []AltTitle {
+	index := map[string]int{strings.ToLower(strings.TrimSpace(name)): -1}
+	var out []AltTitle
 	for _, t := range titles {
-		t = strings.TrimSpace(t)
-		if k := strings.ToLower(t); t != "" && !seen[k] {
-			seen[k] = true
+		t.Name = strings.TrimSpace(t.Name)
+		k := strings.ToLower(t.Name)
+		i, seen := index[k]
+		switch {
+		case t.Name == "":
+		case !seen:
+			index[k] = len(out)
 			out = append(out, t)
+		case i >= 0 && out[i].Language == "":
+			out[i].Language = t.Language
 		}
 	}
 	return out
