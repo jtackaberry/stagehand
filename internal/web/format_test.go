@@ -81,10 +81,11 @@ func TestVersionsPhrase(t *testing.T) {
 		c    store.CandidateSummary
 		want string
 	}{
-		{store.CandidateSummary{Total: 2, Possible: 2}, "2 possible matches"},
-		{store.CandidateSummary{Total: 1, Possible: 1}, "1 possible match"},
-		{store.CandidateSummary{Total: 3, Possible: 1, Exhausted: 2}, "3 versions, none usable: 1 possible match, 2 failed"},
-		{store.CandidateSummary{Total: 2, Rejected: 2}, "2 versions, none usable: 2 rejected"},
+		// The Dark Matter card: possible matches beside disqualified samples.
+		{store.CandidateSummary{Total: 4, Possible: 2, Disqualified: 2}, "No exact match, 2 possible"},
+		{store.CandidateSummary{Total: 1, Possible: 1}, "No exact match, 1 possible"},
+		{store.CandidateSummary{Total: 3, Exhausted: 2, Rejected: 1}, "2 failed, 1 rejected"},
+		{store.CandidateSummary{Total: 1}, "1 version, none usable"},
 	}
 	for _, c := range cases {
 		if got := versionsPhrase(manager.EpisodeState{Candidates: c.c}); got != c.want {

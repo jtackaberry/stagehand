@@ -98,6 +98,7 @@ templ seriesHeader(sv seriesView) {
 				@seriesCount("have", sv.Have, familyDone)
 				@seriesCount("wanted", sv.Wanted, familyWaiting)
 				@seriesCount("not found", sv.NotFound, familyNotFound)
+				@seriesCount("unusable", sv.Unusable, familyFailed)
 			</dl>
 		</div>
 	</div>
@@ -551,7 +552,7 @@ templ seasonContent(sv seriesView, s seasonView) {
 			</span>
 			<span class="flex flex-wrap gap-1.5">
 				for _, c := range s.Counts {
-					<span class={ "rounded-full px-2 py-0.5 text-xs tabular-nums", familyTone(c.Family) }>{ strconv.Itoa(c.N) } { familyWord(c.Family) }</span>
+					<span class={ "rounded-full px-2 py-0.5 text-xs tabular-nums", familyTone(c.Family) }>{ strconv.Itoa(c.N) } { c.Word }</span>
 				}
 			</span>
 		</button>

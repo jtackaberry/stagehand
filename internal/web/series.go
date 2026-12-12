@@ -115,9 +115,10 @@ type seriesView struct {
 	Status       string
 	StatusFamily stateFamily
 	Years        string
-	// Have, Wanted and NotFound are episode counts: had, wanted (need or forced), and wanted,
-	// aired, searched for and with nothing to download.
-	Have, Wanted, NotFound int
+	// Have, Wanted, NotFound and Unusable are episode counts: had, wanted (need or forced),
+	// searched for and found nothing at all, and found only versions that can't be had (No
+	// usable version). The last two are the season pills' words too.
+	Have, Wanted, NotFound, Unusable int
 	Seasons                []seasonView
 	Now                    time.Time
 	// Refreshing, Checking and Switching say this series is being refreshed, checked, or
@@ -146,15 +147,21 @@ func (s seasonView) Label() string {
 	return "Season " + strconv.Itoa(s.Number)
 }
 
-// familyCount is how many of a season's episodes are in one state family.
+// familyCount is how many of a season's episodes a pill counts, in its badge colour.
 type familyCount struct {
+	Word   string
 	Family stateFamily
 	N      int
 }
 
-// familyWord is what a season's count of a family says.
-func familyWord(f stateFamily) string {
-	switch f {
+// countWord is the pill an episode counts under in its season's header: its state family's
+// word, except that No usable version has its own, the header's "unusable". It shares the
+// red of a failed download, but "failed" would say the download itself went wrong.
+func countWord(st manager.EpisodeState) string {
+	if st.State == manager.StateNoUsable {
+		return "unusable"
+	}
+	switch familyOf(st) {
 	case familyActive:
 		return "active"
 	case familyWaiting:
@@ -169,9 +176,9 @@ func familyWord(f stateFamily) string {
 	return "ignored"
 }
 
-// familyOrder is the order a season's counts are listed in: what's had first, then what
-// needs a look, and what's ignored last.
-var familyOrder = []stateFamily{familyDone, familyActive, familyFailed, familyNotFound, familyWaiting, familyInert}
+// countOrder is the order a season's counts are listed in: what's had first, then what needs
+// a look, and what's ignored last.
+var countOrder = []string{"have", "active", "failed", "unusable", "not found", "waiting", "ignored"}
 
 // seriesRow is one episode of a series.
 type seriesRow struct {
@@ -275,8 +282,11 @@ func newSeriesView(m *manager.Manager, id int64, d *manager.SeriesDetail) series
 		}
 		// Not searched yet is waiting, not missing, so only what was looked for and not had
 		// counts.
-		if st := states[i].State; st == manager.StateNotFound || st == manager.StateNoUsable {
+		switch states[i].State {
+		case manager.StateNotFound:
 			v.NotFound++
+		case manager.StateNoUsable:
+			v.Unusable++
 		}
 		if name := f.Episode.Filename; name != "" {
 			byFile[name] = append(byFile[name], i)
@@ -406,13 +416,16 @@ func groupSeasons(rows []seriesRow, current int) []seasonView {
 		return cmp.Compare(b.Number, a.Number)
 	})
 	for i := range seasons {
-		n := map[stateFamily]int{}
+		n := map[string]int{}
+		family := map[string]stateFamily{}
 		for _, r := range seasons[i].Rows {
-			n[familyOf(r.State)]++
+			w := countWord(r.State)
+			n[w]++
+			family[w] = familyOf(r.State)
 		}
-		for _, f := range familyOrder {
-			if n[f] > 0 {
-				seasons[i].Counts = append(seasons[i].Counts, familyCount{f, n[f]})
+		for _, w := range countOrder {
+			if n[w] > 0 {
+				seasons[i].Counts = append(seasons[i].Counts, familyCount{w, family[w], n[w]})
 			}
 		}
 	}
