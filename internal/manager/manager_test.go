@@ -20,6 +20,7 @@ import (
 	"go.urandom.ca/stagehand/internal/app"
 	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/download"
+	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/retrieve"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
@@ -1405,16 +1406,63 @@ func TestSwitchOrderingValidates(t *testing.T) {
 	if _, err := e.m.SwitchOrdering(ctx, id, "official"); !errors.Is(err, ErrInvalid) {
 		t.Errorf("switching to the default while on it = %v, want ErrInvalid", err)
 	}
-	// The refresh it starts fails without a provider to fetch from, which isn't what's tested.
-	if _, err := e.m.SwitchOrdering(ctx, id, "absolute"); err != nil || ordering() != "absolute" {
-		t.Errorf("switching to absolute = %v, ordering %q", err, ordering())
+	s, err := e.st.Series(ctx, id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := e.m.SwitchOrdering(ctx, id, "official"); err != nil || ordering() != "" {
+	s.Subscription.Ordering = "absolute"
+	if err := e.st.UpdateSubscription(ctx, id, s.Subscription); err != nil {
+		t.Fatal(err)
+	}
+	// Read at once, since the refresh the switch starts fails (there's no provider "a" to
+	// fetch from) and puts absolute back.
+	f, err := e.m.SwitchOrdering(ctx, id, "official")
+	if err != nil || ordering() != "" {
 		t.Errorf("switching back to the default = %v, ordering %q, want it stored as empty", err, ordering())
+	}
+	if f != nil {
+		f.Wait(ctx)
 	}
 	if _, err := e.m.UpdateSubscription(ctx, id, map[string]string{"ordering": "absolute"}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("ordering as a plain setting = %v, want ErrInvalid", err)
 	}
+}
+
+// A switch whose refresh fails puts the previous ordering back before the switch ends, and
+// tells the tab that asked that it failed and nothing changed. The test environment's series
+// prefers provider "a", which isn't enabled, so every refresh of it fails.
+func TestSwitchOrderingRestoresOnFailure(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	id := e.series()
+	ordering := func() string {
+		s, err := e.st.Series(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Ordering
+	}
+	ch := toasts(t, e.m)
+
+	f, err := e.m.SwitchOrdering(events.WithAudience(ctx, "tab-a"), id, "absolute")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Value(ctx); err == nil {
+		t.Fatal("the switch succeeded without a provider to refresh from")
+	}
+	if got := ordering(); got != "" {
+		t.Errorf("ordering after a failed switch = %q, want the previous one (empty)", got)
+	}
+	select {
+	case got := <-ch:
+		if got.Audience != "tab-a" || got.Type != events.ToastError || !strings.HasPrefix(got.Description, "The ordering is unchanged.") {
+			t.Errorf("toast = %+v, want an error for tab-a saying the ordering is unchanged", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no toast for the failed switch")
+	}
+	quiet(t, ch, "one toast for one switch")
 }
 
 // Try another works while another process is downloading the episode: the choice is made at
