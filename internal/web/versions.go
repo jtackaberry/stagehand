@@ -537,7 +537,7 @@ func (w *Web) handleSearchVersions(rw http.ResponseWriter, r *http.Request) {
 		}
 	case <-time.After(searchFailureWait):
 		// A search that fails later has nobody waiting for its answer, so it says so itself.
-		go w.toastSearchFailure(fut, ev.Facts.Series+" "+displayCode(ev.Facts))
+		go w.toastSearchFailure(fut, events.AudienceFrom(r.Context()), ev.Facts.Series+" "+displayCode(ev.Facts))
 	case <-r.Context().Done():
 		return
 	}
@@ -552,14 +552,18 @@ func (w *Web) handleSearchVersions(rw http.ResponseWriter, r *http.Request) {
 	partial("#versions-footer", "innerMorph").Render(templ.WithChildren(ctx, versionsFooter(newVersionsView(ev))), rw)
 }
 
-// toastSearchFailure tells every open page a search failed, once it has.
-func (w *Web) toastSearchFailure(fut *task.Future[manager.SearchResult], what string) {
+// toastSearchFailure tells the tab that asked for a search that it failed, once it has. tab
+// is read from the request before it ends, since this outlives it.
+func (w *Web) toastSearchFailure(fut *task.Future[manager.SearchResult], tab, what string) {
 	_, err := fut.Value(context.Background())
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
 	log.Info("search from the web UI failed", "episode", what, "error", err)
+	if tab == "" {
+		return
+	}
 	w.manager.Events().Publish(events.Event{Topic: events.TopicToast, Toast: &events.Toast{
-		Type: events.ToastError, Title: "Search for " + what + " failed", Description: err.Error(),
+		Type: events.ToastError, Title: "Search for " + what + " failed", Description: err.Error(), Audience: tab,
 	}})
 }

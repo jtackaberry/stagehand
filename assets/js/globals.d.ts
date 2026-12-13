@@ -9,6 +9,8 @@ declare global {
     /** The response body, once it has arrived. */
     text?: string;
     response?: { status: number; headers: Headers };
+    /** The request as it will be sent, which htmx:config:request may still change. */
+    request?: { headers: Record<string, string> };
   }
 
   interface HtmxAjaxOptions {

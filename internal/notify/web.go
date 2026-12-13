@@ -11,7 +11,8 @@ import (
 // WebName is the web notifier's name.
 const WebName = "web"
 
-// Web shows a toast in every open web UI page, one per event.
+// Web shows a toast in the open web UI pages, one per event: every page for downloads that
+// arrived, and only the asking tab for a test.
 type Web struct {
 	bus *events.Bus
 }
@@ -25,9 +26,16 @@ func (w *Web) Name() string { return WebName }
 // isn't something a notifier can know, or needs to.
 func (w *Web) Notify(ctx context.Context, ev Event) error {
 	t, ok := webToast(ev)
-	if ok {
-		w.bus.Publish(events.Event{Topic: events.TopicToast, Toast: &t})
+	if !ok {
+		return nil
 	}
+	if ev.Kind == KindTest {
+		// A test is someone checking the toasts work, so it's for the tab that sent it. Only
+		// a test takes its audience from ctx, so news for everyone can't be narrowed by
+		// whatever context happens to deliver it.
+		t.Audience = events.AudienceFrom(ctx)
+	}
+	w.bus.Publish(events.Event{Topic: events.TopicToast, Toast: &t})
 	return nil
 }
 

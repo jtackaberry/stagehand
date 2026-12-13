@@ -17,6 +17,7 @@ import (
 	"github.com/a-h/templ"
 
 	"go.urandom.ca/stagehand/assets"
+	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/notify"
@@ -50,43 +51,44 @@ func (w *Web) Shutdown() {
 // Routes registers the UI's pages on mux. It claims "/" as a catch-all, so unknown paths get
 // the UI's 404 page, and anything else the server serves needs a more specific pattern.
 func (w *Web) Routes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /{$}", w.handleDownloads)
-	mux.HandleFunc("POST /check", w.handleCheck)
-	mux.HandleFunc("GET /queue", w.handleQueue)
-	mux.HandleFunc("POST /queue/cancel", w.action("Couldn't ignore", w.handleIgnore))
-	mux.HandleFunc("POST /queue/retry", w.action("Couldn't retry", w.handleRetry))
-	mux.HandleFunc("POST /queue/move", w.action("Couldn't move in the queue", w.handleMove))
-	mux.HandleFunc("POST /queue/resume", w.handleResume)
-	mux.HandleFunc("POST /episodes/delete", w.action("Couldn't delete", w.handleDelete))
-	mux.HandleFunc("GET /episodes/{id}/versions", w.handleVersions)
-	mux.HandleFunc("POST /episodes/{id}/versions/skip", w.handleSkipVersion)
-	mux.HandleFunc("POST /episodes/{id}/versions/unchoose", w.handleUnchooseVersion)
-	mux.HandleFunc("POST /episodes/{id}/versions/search", w.handleSearchVersions)
-	mux.HandleFunc("GET /versions/closed", w.handleVersionsClosed)
-	mux.HandleFunc("POST /candidates/{id}/use", w.handleUseVersion)
-	mux.HandleFunc("GET /library", w.handleLibrary)
-	mux.HandleFunc("GET /library/add", w.handleAddPage)
-	mux.HandleFunc("POST /library/add/search", w.handleAddSearch)
-	mux.HandleFunc("GET /library/add/preview", w.handleAddPreview)
-	mux.HandleFunc("GET /library/add/banner", w.handleAddBanner)
-	mux.HandleFunc("POST /library/add", w.handleAdd)
-	mux.HandleFunc("GET /series/{id}", w.handleSeries)
-	mux.HandleFunc("POST /series/{id}/settings", w.handleSeriesSetting)
-	mux.HandleFunc("POST /series/{id}/settings/done", w.handleSeriesSettingsDone)
-	mux.HandleFunc("POST /series/{id}/provider", w.handleSeriesProvider)
-	mux.HandleFunc("POST /series/{id}/ordering", w.handleSeriesOrdering)
-	mux.HandleFunc("POST /series/{id}/refresh", w.handleSeriesRefresh)
-	mux.HandleFunc("POST /series/{id}/check", w.handleSeriesCheck)
-	mux.HandleFunc("POST /series/{id}/remove", w.handleSeriesRemove)
-	mux.HandleFunc("POST /series/{id}/search", w.action("Couldn't search again", w.handleSeriesSearch))
-	mux.HandleFunc("POST /episodes/status", w.action("Couldn't change what's wanted", w.handleEpisodeStatus))
-	mux.HandleFunc("GET /upcoming", w.page(page{Title: "Upcoming", Section: sectionUpcoming}))
-	mux.HandleFunc("GET /settings", w.handleSettings)
-	mux.HandleFunc("POST /settings/test-toast", w.handleTestToast)
-	mux.HandleFunc("GET /img/series/{id}/{kind}", w.handleSeriesImage)
-	mux.HandleFunc("GET /events", w.handleEvents)
-	mux.HandleFunc("GET /log", w.page(page{Title: "Log", Section: sectionLog}))
-	mux.HandleFunc("/", w.handleNotFound)
+	handle := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, withTab(h)) }
+	handle("GET /{$}", w.handleDownloads)
+	handle("POST /check", w.handleCheck)
+	handle("GET /queue", w.handleQueue)
+	handle("POST /queue/cancel", w.action("Couldn't ignore", w.handleIgnore))
+	handle("POST /queue/retry", w.action("Couldn't retry", w.handleRetry))
+	handle("POST /queue/move", w.action("Couldn't move in the queue", w.handleMove))
+	handle("POST /queue/resume", w.handleResume)
+	handle("POST /episodes/delete", w.action("Couldn't delete", w.handleDelete))
+	handle("GET /episodes/{id}/versions", w.handleVersions)
+	handle("POST /episodes/{id}/versions/skip", w.handleSkipVersion)
+	handle("POST /episodes/{id}/versions/unchoose", w.handleUnchooseVersion)
+	handle("POST /episodes/{id}/versions/search", w.handleSearchVersions)
+	handle("GET /versions/closed", w.handleVersionsClosed)
+	handle("POST /candidates/{id}/use", w.handleUseVersion)
+	handle("GET /library", w.handleLibrary)
+	handle("GET /library/add", w.handleAddPage)
+	handle("POST /library/add/search", w.handleAddSearch)
+	handle("GET /library/add/preview", w.handleAddPreview)
+	handle("GET /library/add/banner", w.handleAddBanner)
+	handle("POST /library/add", w.handleAdd)
+	handle("GET /series/{id}", w.handleSeries)
+	handle("POST /series/{id}/settings", w.handleSeriesSetting)
+	handle("POST /series/{id}/settings/done", w.handleSeriesSettingsDone)
+	handle("POST /series/{id}/provider", w.handleSeriesProvider)
+	handle("POST /series/{id}/ordering", w.handleSeriesOrdering)
+	handle("POST /series/{id}/refresh", w.handleSeriesRefresh)
+	handle("POST /series/{id}/check", w.handleSeriesCheck)
+	handle("POST /series/{id}/remove", w.handleSeriesRemove)
+	handle("POST /series/{id}/search", w.action("Couldn't search again", w.handleSeriesSearch))
+	handle("POST /episodes/status", w.action("Couldn't change what's wanted", w.handleEpisodeStatus))
+	handle("GET /upcoming", w.page(page{Title: "Upcoming", Section: sectionUpcoming}))
+	handle("GET /settings", w.handleSettings)
+	handle("POST /settings/test-toast", w.handleTestToast)
+	handle("GET /img/series/{id}/{kind}", w.handleSeriesImage)
+	handle("GET /events", w.handleEvents)
+	handle("GET /log", w.page(page{Title: "Log", Section: sectionLog}))
+	handle("/", w.handleNotFound)
 }
 
 // page returns a handler for a page with nothing on it yet but its heading.
@@ -123,6 +125,26 @@ type (
 	pathKey  struct{}
 	queryKey struct{}
 )
+
+// tabHeader carries the browser tab's id on every request the page makes, its live update
+// stream included, so the result of an action can be toasted to the tab that took it.
+const tabHeader = "X-Stagehand-Tab"
+
+// withTab puts the requesting tab's id, when the request has a valid one, on the request's
+// context, where the manager finds it for the toasts the request's work ends in. A request
+// with none or a malformed one carries on without, and its results simply aren't toasted.
+func withTab(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if tab := r.Header.Get(tabHeader); tab != "" {
+			if events.ValidAudience(tab) {
+				r = r.WithContext(events.WithAudience(r.Context(), tab))
+			} else {
+				log.Debug("ignoring a malformed tab id", "path", r.URL.Path, "length", len(tab))
+			}
+		}
+		next.ServeHTTP(rw, r)
+	})
+}
 
 // currentPath is the path of the page being rendered, without the base path, which the page's
 // live update stream names to say which page it's for.
@@ -181,7 +203,7 @@ func (w *Web) handleSettings(rw http.ResponseWriter, r *http.Request) {
 }
 
 // handleTestToast sends a test notification through the web notifier only, so it shows a
-// toast in every open page and never reaches Kodi or email.
+// toast in the tab that asked and never reaches Kodi or email.
 func (w *Web) handleTestToast(rw http.ResponseWriter, r *http.Request) {
 	notifiers, err := w.manager.Notifiers(r.Context(), notify.WebName)
 	if err == nil {

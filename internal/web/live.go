@@ -185,7 +185,7 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 	page := query.Get("page")
 	query.Del("page")
 	s := &stream{w: w, rw: rw, fl: fl, ctx: withBase(r.Context(), w.base), regions: regionsFor(page, query),
-		last: map[string]string{}, shapes: map[string]string{}}
+		tab: events.AudienceFrom(r.Context()), last: map[string]string{}, shapes: map[string]string{}}
 	fresh := func() *view {
 		v := newView(w.manager, query)
 		v.adds = w.adds
@@ -218,7 +218,7 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 	h.Set("X-Accel-Buffering", "no")
 	rw.WriteHeader(http.StatusOK)
 
-	log.Debug("live updates connected", "page", page, "query", query.Encode(), "regions", len(s.regions))
+	log.Debug("live updates connected", "page", page, "query", query.Encode(), "regions", len(s.regions), "tab", s.tab)
 	defer log.Debug("live updates disconnected", "page", page)
 	if !s.push(s.regions, fresh(), false) {
 		return
@@ -306,6 +306,9 @@ type stream struct {
 	fl      http.Flusher
 	ctx     context.Context
 	regions []region
+	// tab is the browser tab the stream belongs to, or empty if it didn't say. It gets the
+	// toasts addressed to it as well as those for everyone.
+	tab string
 	// last is the content each region was last sent with, so progress ticks send only what
 	// changed, and shapes the shape of each region that has one, as last sent.
 	last   map[string]string
@@ -375,9 +378,9 @@ func (s *stream) push(regions []region, v *view, onlyChanged bool) bool {
 	return s.write(sseData(buf.Bytes()))
 }
 
-// toast sends a toast to the page.
+// toast sends a toast to the page, if it's for everyone or for the page's tab.
 func (s *stream) toast(t *events.Toast) bool {
-	if t == nil {
+	if t == nil || (t.Audience != "" && t.Audience != s.tab) {
 		return true
 	}
 	var buf bytes.Buffer

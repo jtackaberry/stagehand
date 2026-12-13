@@ -41,8 +41,8 @@ func invalidf(format string, args ...any) error {
 
 // AddSeries subscribes to a series, as library.Add does, and once it's added asks for a check
 // of it, so a back catalogue it wants is searched for now rather than at the next scheduled
-// check. The future's value is the new series' id. Every open web page is told with a toast
-// when it's added: the page that asked may be long gone, and others want to know.
+// check. The future's value is the new series' id. The tab that asked (events.AudienceFrom)
+// is told with a toast when it's added, as is any tab that joined the add while it ran.
 func (m *Manager) AddSeries(ctx context.Context, req library.AddRequest) (*task.Future[int64], error) {
 	lib, err := m.Library(ctx)
 	if err != nil {
@@ -56,28 +56,34 @@ func (m *Manager) AddSeries(ctx context.Context, req library.AddRequest) (*task.
 			return
 		}
 		m.Check(CheckRequest{SeriesIDs: []int64{id}})
+	}()
+	m.announce(f.Handle, events.AudienceFrom(ctx), func() *events.Toast {
+		// A failed add says so on the add page, which follows it.
+		id, err := f.Value(context.Background())
+		if err != nil {
+			return nil
+		}
 		name := req.Provider + ":" + req.ID
 		if st, err := m.store(); err == nil {
 			if s, err := st.Series(context.Background(), id); err == nil {
 				name = s.Name
 			}
 		}
-		m.events.Publish(events.Event{Topic: events.TopicToast, Toast: &events.Toast{
-			Type: events.ToastSuccess, Title: "Added " + name}})
-	}()
+		return &events.Toast{Type: events.ToastSuccess, Title: "Added " + name}
+	})
 	return f, nil
 }
 
 // RefreshSeries refreshes a series' details and episodes from its providers, as
-// library.Refresh does. Every open web page is told how it went with a toast when it ends: the
-// one that asked may be long gone, and others want to know.
+// library.Refresh does. The tab that asked (events.AudienceFrom), and any that joined the
+// refresh while it ran, is told how it went with a toast when it ends.
 func (m *Manager) RefreshSeries(ctx context.Context, seriesID int64) (*task.Future[library.RefreshResult], error) {
 	lib, err := m.Library(ctx)
 	if err != nil {
 		return nil, err
 	}
 	f := lib.Refresh(seriesID)
-	m.announce(f.Handle, func() *events.Toast {
+	m.announce(f.Handle, events.AudienceFrom(ctx), func() *events.Toast {
 		res, err := f.Value(context.Background())
 		name := m.seriesName(seriesID)
 		if err != nil {
@@ -109,14 +115,14 @@ func newEpisodes(n int) string {
 }
 
 // SwitchPreferred makes another provider the series' preferred one, as
-// library.SwitchPreferred does, and tells every open web page how it went when it ends.
+// library.SwitchPreferred does, and tells the tabs that asked how it went when it ends.
 func (m *Manager) SwitchPreferred(ctx context.Context, req library.SwitchRequest) (*task.Future[tv.EpisodePlan], error) {
 	lib, err := m.Library(ctx)
 	if err != nil {
 		return nil, err
 	}
 	f := lib.SwitchPreferred(req)
-	m.announce(f.Handle, func() *events.Toast {
+	m.announce(f.Handle, events.AudienceFrom(ctx), func() *events.Toast {
 		_, err := f.Value(context.Background())
 		name := m.seriesName(req.SeriesID)
 		if err != nil {
@@ -128,21 +134,52 @@ func (m *Manager) SwitchPreferred(ctx context.Context, req library.SwitchRequest
 	return f, nil
 }
 
-// announce publishes the toast toast returns, which waits for the operation to end, unless
-// the operation is announced already. Operations always end, if only by the manager stopping,
-// so this doesn't leak. One the manager stopped isn't announced, since no page is left to
-// hear it.
-func (m *Manager) announce(h *task.Handle, toast func() *events.Toast) {
-	if _, already := m.announcing.LoadOrStore(h.ID(), struct{}{}); already {
+// announcements are the operations whose ending is to be toasted, by operation id, each with
+// the tabs to toast it to.
+type announcements struct {
+	mu   sync.Mutex
+	tabs map[string][]string
+}
+
+// announce toasts the operation's ending to tab, with the toast toast returns, which waits for
+// the operation to end. An operation already being announced (one this call joined) only gains
+// the tab, so each tab that asked gets one toast. Without a tab there's nobody to tell: the
+// scheduler and the CLI start work whose effects the pages show anyway. Operations always end,
+// if only by the manager stopping, so this doesn't leak. One the manager stopped isn't
+// announced, since no page is left to hear it.
+func (m *Manager) announce(h *task.Handle, tab string, toast func() *events.Toast) {
+	if tab == "" {
 		return
 	}
+	a := &m.announcing
+	a.mu.Lock()
+	if tabs, already := a.tabs[h.ID()]; already {
+		if !slices.Contains(tabs, tab) {
+			a.tabs[h.ID()] = append(tabs, tab)
+		}
+		a.mu.Unlock()
+		return
+	}
+	if a.tabs == nil {
+		a.tabs = map[string][]string{}
+	}
+	a.tabs[h.ID()] = []string{tab}
+	a.mu.Unlock()
 	go func() {
-		defer m.announcing.Delete(h.ID())
 		t := toast()
+		// Taken only once the operation has ended, so a tab that joined meanwhile is included.
+		a.mu.Lock()
+		tabs := a.tabs[h.ID()]
+		delete(a.tabs, h.ID())
+		a.mu.Unlock()
 		if m.ctx.Err() != nil || t == nil {
 			return
 		}
-		m.events.Publish(events.Event{Topic: events.TopicToast, Toast: t})
+		for _, tab := range tabs {
+			addressed := *t
+			addressed.Audience = tab
+			m.events.Publish(events.Event{Topic: events.TopicToast, Toast: &addressed})
+		}
 	}()
 }
 

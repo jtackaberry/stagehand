@@ -79,9 +79,10 @@ type Manager struct {
 	ctx        context.Context
 	background sync.WaitGroup
 	external   externalWatch
-	// announcing holds the ids of the operations whose ending will be announced with a toast,
-	// so that asking for one already running (which joins it) doesn't announce it twice.
-	announcing sync.Map
+	// announcing holds the operations whose ending will be announced with a toast, each with
+	// the tabs that asked for it, so that a tab joining one already running gets its own toast
+	// and none gets two.
+	announcing announcements
 	// deferred holds the checks that changes to subscriptions are holding back, and
 	// deferredWait how long they wait for more changes (zero is the default, which tests
 	// shorten).

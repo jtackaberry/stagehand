@@ -906,7 +906,7 @@ func (w *Web) handleSeriesSearch(ctx context.Context, r *http.Request, ids []int
 		return err
 	case <-time.After(searchFailureWait):
 		what := w.seriesLabel(ctx, id, len(ids))
-		go w.toastSearchFailure(fut, what)
+		go w.toastSearchFailure(fut, events.AudienceFrom(ctx), what)
 	case <-ctx.Done():
 	}
 	return nil

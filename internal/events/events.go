@@ -8,6 +8,7 @@
 package events
 
 import (
+	"context"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -29,7 +30,7 @@ const (
 	TopicLibrary Topic = "library"
 	// TopicTask means an operation started or finished. Task says which.
 	TopicTask Topic = "task"
-	// TopicToast asks every open page to show a toast. Toast says what.
+	// TopicToast asks open pages to show a toast. Toast says what, and to which tab.
 	TopicToast Topic = "toast"
 )
 
@@ -81,6 +82,53 @@ type Toast struct {
 	Title       string
 	Description string
 	Type        ToastType
+	// Audience is the browser tab the toast is for, or empty for every tab. A toast that
+	// reports how someone's action went is only for the tab that took it, while news about
+	// the shared library (downloads arrived, say) is for everyone.
+	Audience string
+}
+
+// A tab id names one browser tab, so that the result of an action reaches only the tab that
+// took it. The browser makes it up and sends it with every request. It's not identity, and
+// must never decide what a request may do or see: it only routes toasts.
+
+// maxAudience bounds a tab id. The browser sends a UUID (36 characters), so anything much
+// longer isn't one of ours.
+const maxAudience = 64
+
+// ValidAudience says whether s can be a tab id: 1 to 64 letters, digits, hyphens or
+// underscores. It's otherwise opaque.
+func ValidAudience(s string) bool {
+	if s == "" || len(s) > maxAudience {
+		return false
+	}
+	for _, c := range []byte(s) {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+type audienceKey struct{}
+
+// WithAudience returns ctx carrying the tab whose request it serves, for whatever toasts the
+// outcome of the work it starts. An empty tab leaves ctx as it is.
+func WithAudience(ctx context.Context, tab string) context.Context {
+	if tab == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, audienceKey{}, tab)
+}
+
+// AudienceFrom returns the tab ctx carries, or empty when the work wasn't asked for from a
+// browser tab (the scheduler, or the CLI). Work started without one doesn't toast its result,
+// since nobody in particular asked, and the pages show its effects anyway.
+func AudienceFrom(ctx context.Context) string {
+	tab, _ := ctx.Value(audienceKey{}).(string)
+	return tab
 }
 
 // Bus delivers events to subscribers. The zero value isn't usable: use New.

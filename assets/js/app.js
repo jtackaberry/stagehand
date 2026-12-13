@@ -22,6 +22,61 @@ const markerDelay = 1500;
  */
 const firstConnectDelays = [1000, 2000, 5000, 10000, 30000];
 
+/** Where the tab's id is kept, in sessionStorage. */
+const tabKey = 'stagehand-tab';
+
+/**
+ * The header that carries the tab's id. The server toasts the result of an action only to
+ * the tab that took it, by this id.
+ */
+const tabHeader = 'X-Stagehand-Tab';
+
+/**
+ * Returns a new random id. crypto.randomUUID only exists in secure contexts (HTTPS or
+ * localhost), and Stagehand is often reached over plain HTTP on the local network, where
+ * getRandomValues still works.
+ *
+ * @returns {string}
+ */
+function newTabID() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Returns this tab's id, making one up the first time. It's kept in sessionStorage, which is
+ * per tab, so it lasts through navigation and the redirect after adding a series, and a new
+ * tab gets a new one. A duplicated tab copies sessionStorage, and with it the id, so the two
+ * share each other's toasts. That's accepted: it's rare, and costs only an extra toast.
+ * Without sessionStorage the id lasts as long as the page.
+ *
+ * @returns {string}
+ */
+function tabID() {
+  try {
+    let id = sessionStorage.getItem(tabKey);
+    if (!id) {
+      id = newTabID();
+      sessionStorage.setItem(tabKey, id);
+    }
+    return id;
+  } catch (err) {
+    console.warn('keeping the tab id:', Utils.errorMessage(err));
+    return newTabID();
+  }
+}
+
+const tab = tabID();
+
+// Every htmx request says which tab made it. That includes the live update stream, which
+// hx-sse opens as an htmx request and reopens with the same headers, so the stream knows its
+// tab without the id being in its URL.
+document.addEventListener('htmx:config:request', (ev) => {
+  const headers = /** @type {CustomEvent<{ctx: HtmxRequestContext}>} */ (ev).detail.ctx.request?.headers;
+  if (headers) headers[tabHeader] = tab;
+});
+
 document.addEventListener('alpine:init', () => {
   Utils.getAlpine().data('connectionStatus', () => Utils.$alpine({
     /** Whether the marker shows. */
