@@ -26,6 +26,13 @@ const rowSelector = '#series-seasons li[data-id]';
 htmx.config.morphSkip += ', [data-editing]';
 htmx.config.morphIgnore = [...htmx.config.morphIgnore, 'data-editing'];
 
+/**
+ * How long after the settings drawer closes the server is told its changes are done, in
+ * milliseconds. It's longer than a field takes to settle before it saves (400ms), so a change
+ * made just before closing is saved by then.
+ */
+const settleWait = 700;
+
 /** The settings drawer's openers: the Settings button and the summary of the settings. */
 const settingsOpeners = '[data-templ-controls="series-settings-drawer"]';
 
@@ -510,6 +517,8 @@ document.addEventListener('alpine:init', () => {
   Utils.getAlpine().data('seriesSettings', () => Utils.$alpine({
     /** Whether the advanced settings show. */
     advanced: false,
+    /** Whether a field has changed since the panel last told the server it was done. */
+    dirty: false,
 
     /**
      * Marks a settings field as being edited while it has focus, so pushes leave it alone.
@@ -522,6 +531,33 @@ document.addEventListener('alpine:init', () => {
       if (!(t instanceof HTMLElement) || !t.hasAttribute('data-setting')) return;
       if (on) t.setAttribute('data-editing', '');
       else t.removeAttribute('data-editing');
+    },
+
+    /**
+     * The drawer opened or closed. Closing says the changes are done, and that's what lets the
+     * server search the series again for them: it holds that back while the panel is open, so
+     * changing several things searches once. A moment is left first, since a field that was
+     * changed just now sends its save a little after (a choice waits to settle, and so does
+     * the audio picker), and the server mustn't hear the panel is done before it has them.
+     *
+     * @param {Event} ev
+     */
+    closed(ev) {
+      const detail = /** @type {CustomEvent<{open: boolean}>} */ (ev).detail;
+      if (detail.open || !this.dirty || !(ev.target instanceof Element)
+        || !ev.target.querySelector('#series-settings-drawer')) return;
+      window.setTimeout(() => this.release(), settleWait);
+    },
+
+    /**
+     * Tells the server the changes are done, if there have been any. It's also what a page
+     * leaving with the panel open does, and the request outlives the page. If it never
+     * arrives the server goes ahead on its own after a while.
+     */
+    release() {
+      if (!this.dirty) return;
+      this.dirty = false;
+      fetch(this.$el.dataset.doneUrl ?? '', { method: 'POST', keepalive: true }).catch(() => {});
     },
 
     /**

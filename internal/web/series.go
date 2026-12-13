@@ -703,7 +703,9 @@ func (w *Web) handleSeriesSetting(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Info("series setting from the web UI", "series", id, "setting", field, "value", value)
-	_, err = w.manager.UpdateSubscription(r.Context(), id, map[string]string{field: value})
+	// The settings panel is open, and more changes may follow. Whatever they make the series
+	// search for waits until it closes.
+	_, err = w.manager.UpdateSubscriptionDeferred(r.Context(), id, map[string]string{field: value})
 	status := http.StatusOK
 	var refused string
 	switch {
@@ -753,6 +755,18 @@ func settingFromForm(r *http.Request) (field, value string, err error) {
 		return "", "", badRequestError{"no setting given"}
 	}
 	return field, value, nil
+}
+
+// handleSeriesSettingsDone is the settings panel closing (or the page going away with it
+// open). It sends off the search the changes made in it held back.
+func (w *Web) handleSeriesSettingsDone(rw http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		rw.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	w.manager.ReleaseDeferredCheck(id)
+	rw.WriteHeader(http.StatusNoContent)
 }
 
 // settingID is the element holding a setting's field.

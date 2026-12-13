@@ -838,6 +838,97 @@ func TestUpdateSubscription(t *testing.T) {
 	}
 }
 
+// Changes made in a panel that's still open save at once but don't search: the check waits
+// for the panel to close, and then asks for one search for all of them, or for none when they
+// left the series searching for what it did before.
+func TestUpdateSubscriptionDeferred(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	id := e.series()
+	pending := func() scope {
+		e.m.loop.mu.Lock()
+		defer e.m.loop.mu.Unlock()
+		sc := e.m.loop.pending
+		e.m.loop.pending = scope{}
+		return sc
+	}
+	change := func(k, v string) {
+		t.Helper()
+		if _, err := e.m.UpdateSubscriptionDeferred(ctx, id, map[string]string{k: v}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	change("quality", "UHD")
+	change("search_string", "Another Name")
+	change("audio", "en,original")
+	if s, _ := e.st.Series(ctx, id); s.Quality != tv.QualityUHD || s.SearchString != "Another Name" {
+		t.Errorf("held changes weren't saved: %+v", s.Subscription)
+	}
+	if sc := pending(); !sc.empty() {
+		t.Fatalf("held changes asked for %+v already", sc)
+	}
+	e.m.ReleaseDeferredCheck(id)
+	if sc := pending(); !sc.forced(id) {
+		t.Errorf("releasing asked for %+v, want a forced check of series %d", sc, id)
+	}
+	e.m.ReleaseDeferredCheck(id)
+	if sc := pending(); !sc.empty() {
+		t.Errorf("releasing twice asked for %+v the second time", sc)
+	}
+
+	// Changed and changed back is what it was.
+	change("quality", "SD")
+	change("quality", "UHD")
+	e.m.ReleaseDeferredCheck(id)
+	if sc := pending(); !sc.empty() {
+		t.Errorf("changing and changing back asked for %+v, want nothing", sc)
+	}
+
+	// Each search setting counts on its own.
+	change("audio", "fr")
+	e.m.ReleaseDeferredCheck(id)
+	if sc := pending(); !sc.forced(id) {
+		t.Errorf("changing only the audio asked for %+v, want a forced check", sc)
+	}
+
+	// Pausing, and unpausing: an ordinary check, as the immediate path asks for.
+	change("paused", "true")
+	e.m.ReleaseDeferredCheck(id)
+	if sc := pending(); !sc.empty() {
+		t.Errorf("pausing asked for %+v", sc)
+	}
+	change("paused", "false")
+	e.m.ReleaseDeferredCheck(id)
+	if sc := pending(); !sc.includes(id) || sc.forced(id) {
+		t.Errorf("unpausing asked for %+v, want an unforced check", sc)
+	}
+
+	// A series paused by the time the changes are released isn't searched.
+	change("quality", "SD")
+	change("paused", "true")
+	e.m.ReleaseDeferredCheck(id)
+	if sc := pending(); !sc.empty() {
+		t.Errorf("a paused series was asked to check: %+v", sc)
+	}
+}
+
+// If nothing says the panel closed, the check goes ahead when the changes have been left alone
+// for a while, so a page closed with the panel open doesn't leave the series unsearched.
+func TestUpdateSubscriptionDeferredTimesOut(t *testing.T) {
+	e := newEnv(t, 1)
+	e.m.deferredWait = 30 * time.Millisecond
+	id := e.series()
+	if _, err := e.m.UpdateSubscriptionDeferred(context.Background(), id, map[string]string{"quality": "UHD"}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("the held check", func() bool {
+		e.m.loop.mu.Lock()
+		defer e.m.loop.mu.Unlock()
+		return e.m.loop.pending.forced(id)
+	})
+}
+
 // serveInBackground runs the queue processor as Run does, until the test ends.
 func (e *env) serveInBackground() {
 	e.t.Helper()

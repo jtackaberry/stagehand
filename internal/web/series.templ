@@ -42,7 +42,7 @@ templ seriesPage(p page, id int64, content map[string]templ.Component) {
 			<div id="series-actions" class="mt-4 flex flex-wrap items-center gap-2">
 				@content["series-actions"]
 			</div>
-			@settingsDrawer(content["series-settings"])
+			@settingsDrawer(id, content["series-settings"])
 			<section class="mt-8" aria-label="Episodes">
 				<div id="series-seasons">
 					@content["series-seasons"]
@@ -187,7 +187,7 @@ const settingsDrawerID = "series-settings-drawer"
 //
 // The wrapper around the region is its own component (seriesSettings): once the popup has
 // moved it's outside the page component, so nothing inside may rely on that one.
-templ settingsDrawer(settings templ.Component) {
+templ settingsDrawer(id int64, settings templ.Component) {
 	@drawer.Drawer(drawer.Props{ID: settingsDrawerID, SwipeDirection: drawer.SwipeDirectionRight}) {
 		@drawer.Content(drawer.ContentProps{
 			Class: "data-[swipe-axis=x]:[--drawer-content-width:100%] data-[swipe-axis=x]:sm:[--drawer-content-width:26.25rem] max-sm:rounded-none max-sm:border-l-0",
@@ -209,6 +209,12 @@ templ settingsDrawer(settings templ.Component) {
 			<div
 				class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))]"
 				x-data="seriesSettings"
+				data-done-url={ string(href(ctx, "/series/"+strconv.FormatInt(id, 10)+"/settings/done")) }
+				x-on:change="dirty = true"
+				x-on:audio-save="dirty = true"
+				x-on:htmx:before:request="dirty = true"
+				x-on:drawer-open-change.document="closed($event)"
+				x-on:pagehide.window="release()"
 				x-on:focusin="editing($event, true)"
 				x-on:focusout="editing($event, false)"
 				x-on:touchstart.passive="touchStart($event)"
@@ -413,7 +419,7 @@ templ settingLabel(field, label, info string) {
 	<div class="mb-1 flex items-center gap-1.5 text-sm font-medium">
 		<label for={ settingID(field) + "-input" }>{ label }</label>
 		@settingInfo(settingID(field)+"-tip", "About "+label, info)
-		@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+		@icon.LoaderCircle(icon.Props{Size: 14, Class: settingSpinner, Attributes: templ.Attributes{"aria-hidden": "true"}})
 	</div>
 }
 
@@ -439,7 +445,13 @@ func settingDescribedBy(s settingsView, field string, hint bool) string {
 	return strings.Join(ids, " ")
 }
 
-const settingBusy = "group-[.htmx-request]/setting:pointer-events-none group-[.htmx-request]/setting:opacity-70"
+// settingBusy dims a setting's field while it saves, but only once the save has taken a
+// moment: one that's quick (nearly all of them) would otherwise make the field blink.
+const settingBusy = "transition-opacity group-[.htmx-request]/setting:pointer-events-none group-[.htmx-request]/setting:opacity-70 group-[.htmx-request]/setting:delay-300"
+
+// settingSpinner is the spinner beside a setting's label, there all the time so the label
+// doesn't move, and shown with the same wait as the dimming.
+const settingSpinner = "animate-spin text-muted-foreground opacity-0 transition-opacity group-[.htmx-request]/setting:opacity-100 group-[.htmx-request]/setting:delay-300"
 
 // choiceTrigger is when a choice's form saves: on change, but only once it's gone quiet. Arrow
 // keys move a radio group's choice at every press, and the one the user comes to rest on is
@@ -456,7 +468,7 @@ templ settingTitle(field, label, info string, busy bool) {
 		if busy {
 			@icon.LoaderCircle(icon.Props{Size: 14, Class: "animate-spin text-muted-foreground", Attributes: templ.Attributes{"aria-hidden": "true"}})
 		} else {
-			@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			@icon.LoaderCircle(icon.Props{Size: 14, Class: settingSpinner, Attributes: templ.Attributes{"aria-hidden": "true"}})
 		}
 	</div>
 }
@@ -534,7 +546,7 @@ templ switchSetting(s settingsView, field, label string, on bool, hint string) {
 			></span>
 			<span class="flex items-center gap-2 text-sm font-medium">
 				{ label }
-				@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+				@icon.LoaderCircle(icon.Props{Size: 14, Class: settingSpinner, Attributes: templ.Attributes{"aria-hidden": "true"}})
 			</span>
 		</label>
 		<div class="pl-12">
@@ -633,7 +645,7 @@ templ orderingSetting(s settingsView) {
 				if s.Refreshing {
 					@icon.LoaderCircle(icon.Props{Size: 14, Class: "animate-spin text-muted-foreground", Attributes: templ.Attributes{"aria-hidden": "true"}})
 				} else {
-					@icon.LoaderCircle(icon.Props{Size: 14, Class: "hidden animate-spin text-muted-foreground group-[.htmx-request]/setting:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+					@icon.LoaderCircle(icon.Props{Size: 14, Class: settingSpinner, Attributes: templ.Attributes{"aria-hidden": "true"}})
 				}
 			</div>
 			<select

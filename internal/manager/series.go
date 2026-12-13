@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"go.urandom.ca/stagehand/internal/config/loader"
@@ -169,6 +171,20 @@ var searchSettings = []string{"quality", "identifier", "search_string", "audio"}
 // while paused, and changing what a search finds asks for a forced one, since the saved
 // candidates are what the old settings found. Pausing leaves a running download alone.
 func (m *Manager) UpdateSubscription(ctx context.Context, seriesID int64, changes map[string]string) (*tv.Series, error) {
+	return m.updateSubscription(ctx, seriesID, changes, false)
+}
+
+// UpdateSubscriptionDeferred is UpdateSubscription for a caller that expects more changes to
+// follow, a settings panel being worked in. The changes are saved at once, but the check they
+// call for waits: nothing searches until ReleaseDeferredCheck says the changes are done, or
+// deferredWait passes without another. Several changes then ask for one check, and only if
+// they left the series searching for something else than it was, so changing quality and
+// changing it back searches nothing.
+func (m *Manager) UpdateSubscriptionDeferred(ctx context.Context, seriesID int64, changes map[string]string) (*tv.Series, error) {
+	return m.updateSubscription(ctx, seriesID, changes, true)
+}
+
+func (m *Manager) updateSubscription(ctx context.Context, seriesID int64, changes map[string]string, held bool) (*tv.Series, error) {
 	st, err := m.store()
 	if err != nil {
 		return nil, err
@@ -204,6 +220,10 @@ func (m *Manager) UpdateSubscription(ctx context.Context, seriesID int64, change
 		return nil, err
 	}
 
+	if held {
+		m.deferCheck(seriesID, s.Subscription)
+		return updated, nil
+	}
 	if !updated.Paused {
 		researched := slices.ContainsFunc(searchSettings, func(k string) bool { _, ok := changes[k]; return ok })
 		switch {
@@ -216,6 +236,90 @@ func (m *Manager) UpdateSubscription(ctx context.Context, seriesID int64, change
 		}
 	}
 	return updated, nil
+}
+
+// deferredWait is how long changes held back for more wait for the caller to say they're done,
+// before the check goes ahead without it. Whoever holds them back may never say: the page was
+// closed, or the phone went to sleep with the panel open.
+const deferredWait = 2 * time.Minute
+
+// deferred is the series whose check is being held back, by series id.
+type deferred struct {
+	mu     sync.Mutex
+	series map[int64]*deferredCheck
+}
+
+// deferredCheck is a check being held back.
+type deferredCheck struct {
+	// before is the subscription as it was ahead of the first change held back. What the check
+	// is for is measured against it, not against each change.
+	before tv.Subscription
+	timer  *time.Timer
+}
+
+// deferCheck holds back the check for a change made to a series that was subscribed as before.
+// Every change starts the wait over.
+func (m *Manager) deferCheck(seriesID int64, before tv.Subscription) {
+	wait := cmp.Or(m.deferredWait, deferredWait)
+	m.deferred.mu.Lock()
+	defer m.deferred.mu.Unlock()
+	if m.deferred.series == nil {
+		m.deferred.series = map[int64]*deferredCheck{}
+	}
+	d := m.deferred.series[seriesID]
+	if d == nil {
+		d = &deferredCheck{before: before}
+		d.timer = time.AfterFunc(wait, func() { m.ReleaseDeferredCheck(seriesID) })
+		m.deferred.series[seriesID] = d
+		return
+	}
+	d.timer.Reset(wait)
+}
+
+// ReleaseDeferredCheck asks for the check that changes made with UpdateSubscriptionDeferred
+// held back, if they left one worth asking for. It does nothing when none are held back, so
+// calling it for every panel that closes is fine.
+//
+// The check is forced if what a search finds or how it ranks it changed, and ordinary if the
+// series was unpaused, as UpdateSubscription would have asked. A series that's paused now
+// is left alone.
+func (m *Manager) ReleaseDeferredCheck(seriesID int64) {
+	m.deferred.mu.Lock()
+	d := m.deferred.series[seriesID]
+	delete(m.deferred.series, seriesID)
+	m.deferred.mu.Unlock()
+	if d == nil {
+		return
+	}
+	d.timer.Stop()
+	if m.ctx.Err() != nil {
+		return
+	}
+	st, err := m.store()
+	if err != nil {
+		return
+	}
+	now, err := st.Series(m.ctx, seriesID)
+	if err != nil {
+		log.Debug("couldn't read the series to check it after its settings changed", "series", seriesID, "error", err)
+		return
+	}
+	switch {
+	case now.Paused:
+	case searchChanged(d.before, now.Subscription):
+		log.Debug("search settings changed, checking again", "series", now.Name)
+		m.Check(CheckRequest{SeriesIDs: []int64{seriesID}, Force: true})
+	case d.before.Paused:
+		log.Debug("series unpaused, checking it", "series", now.Name)
+		m.Check(CheckRequest{SeriesIDs: []int64{seriesID}})
+	}
+}
+
+// searchChanged says whether two subscriptions would search differently. It's the settings in
+// searchSettings.
+func searchChanged(a, b tv.Subscription) bool {
+	return a.Quality != b.Quality || a.Identifier != b.Identifier || a.SearchString != b.SearchString ||
+		!slices.Equal(a.Audio, b.Audio)
 }
 
 // sameSubscription says whether two subscriptions are the same settings.

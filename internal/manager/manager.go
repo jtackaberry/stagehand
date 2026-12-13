@@ -82,6 +82,11 @@ type Manager struct {
 	// announcing holds the ids of the operations whose ending will be announced with a toast,
 	// so that asking for one already running (which joins it) doesn't announce it twice.
 	announcing sync.Map
+	// deferred holds the checks that changes to subscriptions are holding back, and
+	// deferredWait how long they wait for more changes (zero is the default, which tests
+	// shorten).
+	deferred     deferred
+	deferredWait time.Duration
 
 	mu         sync.Mutex
 	providers  *provider.Registry
