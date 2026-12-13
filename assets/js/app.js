@@ -70,11 +70,20 @@ function tabID() {
 const tab = tabID();
 
 // Every htmx request says which tab made it. That includes the live update stream, which
-// hx-sse opens as an htmx request and reopens with the same headers, so the stream knows its
-// tab without the id being in its URL.
+// hx-sse opens as an htmx request and reopens with the same request options, so the stream
+// knows its tab without the id being in its URL.
+//
+// The stream also skips the browser's HTTP cache. Firefox lets a streaming response that
+// hasn't finished hold the cache entry for its URL, and another request for the same URL
+// waits behind it, no-store response or not (Mozilla bug 2022146). Two tabs on the same page
+// ask for the same stream URL, so the second tab's stream sat for twenty seconds or more,
+// and the toasts addressed to it in the meantime were lost. A no-store request never touches
+// the cache, so it never waits.
 document.addEventListener('htmx:config:request', (ev) => {
-  const headers = /** @type {CustomEvent<{ctx: HtmxRequestContext}>} */ (ev).detail.ctx.request?.headers;
-  if (headers) headers[tabHeader] = tab;
+  const ctx = /** @type {CustomEvent<{ctx: HtmxRequestContext}>} */ (ev).detail.ctx;
+  if (!ctx.request) return;
+  ctx.request.headers[tabHeader] = tab;
+  if (ctx.sourceElement.id === 'live') ctx.request.cache = 'no-store';
 });
 
 document.addEventListener('alpine:init', () => {

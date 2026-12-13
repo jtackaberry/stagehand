@@ -10,7 +10,7 @@ declare global {
     text?: string;
     response?: { status: number; headers: Headers };
     /** The request as it will be sent, which htmx:config:request may still change. */
-    request?: { headers: Record<string, string> };
+    request?: { headers: Record<string, string>; cache?: RequestCache };
   }
 
   interface HtmxAjaxOptions {
