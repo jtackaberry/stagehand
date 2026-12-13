@@ -174,9 +174,18 @@ function onRequestError(ev) {
 function onAfterRequest(ev) {
   const ctx = /** @type {CustomEvent<{ctx: HtmxRequestContext}>} */ (ev).detail.ctx;
   const toast = ctx.response?.headers.get(toastHeader);
-  if (!toast) return;
+  if (toast) keepToastForNextPage(decodeURIComponent(toast.replace(/\+/g, ' ')));
+}
+
+/**
+ * Keeps a success toast for the next page this tab loads, which shows it once it's ready.
+ * It's for a page that's about to send the browser on, whose own toast would be gone with it.
+ *
+ * @param {string} title
+ */
+export function keepToastForNextPage(title) {
   try {
-    sessionStorage.setItem(toastKey, decodeURIComponent(toast.replace(/\+/g, ' ')));
+    sessionStorage.setItem(toastKey, title);
   } catch (err) {
     console.warn('keeping a toast for the next page:', Utils.errorMessage(err));
   }

@@ -380,15 +380,15 @@ templ addStatusFailed(err error) {
 	</div>
 }
 
-// addStatusDone has the page move on to the series it added. The address is in a data
-// attribute that x-init reads, so the expression never changes, and arriving here from a push
-// is what runs it.
-templ addStatusDone(seriesID int64) {
+// addStatusDone has the page move on to the series it added, taking the "Added" toast along
+// for the series page to show. The address and the toast are in data attributes the addDone
+// component reads, so its x-data never changes, and arriving here from a push is what starts it.
+templ addStatusDone(seriesID int64, toast string) {
 	<p
 		class="mt-4 flex items-center gap-2 text-sm text-state-done"
-		x-data
-		x-init="window.location.assign($el.dataset.href)"
+		x-data="addDone"
 		data-href={ string(seriesHref(ctx, seriesID)) }
+		data-toast={ toast }
 	>
 		@icon.Check(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-hidden": "true"}})
 		Added. Opening the series...

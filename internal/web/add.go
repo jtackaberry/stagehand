@@ -30,9 +30,20 @@ func init() {
 	// Both follow a task, and a task event is when they most want to change. The progress
 	// interval backs that up for the messages in between, which no event announces.
 	pageRegions["/library/add"] = []region{
-		{id: "add-status", topics: []events.Topic{events.TopicTask}, progress: true, render: renderAddStatus},
+		{id: "add-status", topics: []events.Topic{events.TopicTask}, progress: true, render: renderAddStatus,
+			reports: addReports},
 		{id: "add-submit", topics: []events.Topic{events.TopicTask}, progress: true, parts: renderAddSubmit},
 	}
+}
+
+// addReports is the add the page follows. The page says it's done by moving on to the new
+// series with the "Added" toast in hand, so the toast the add announces would be a second one.
+// A tab that left the add page before the add ended isn't following it, and gets that toast.
+func addReports(v *view) string {
+	if _, a := v.addAttempt(); a != nil {
+		return a.future.ID()
+	}
+	return ""
 }
 
 // addParam is the live stream's query parameter naming the series being added, as
@@ -157,7 +168,7 @@ func renderAddStatus(ctx context.Context, v *view) (templ.Component, error) {
 	case err != nil:
 		return addStatusFailed(err), nil
 	}
-	return addStatusDone(id), nil
+	return addStatusDone(id, v.m.AddedTitle(id)), nil
 }
 
 // renderAddSubmit renders the submit button of the form for the series being added, busy while

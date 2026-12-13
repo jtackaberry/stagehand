@@ -63,15 +63,14 @@ func (m *Manager) AddSeries(ctx context.Context, req library.AddRequest) (*task.
 		if err != nil {
 			return nil
 		}
-		name := req.Provider + ":" + req.ID
-		if st, err := m.store(); err == nil {
-			if s, err := st.Series(context.Background(), id); err == nil {
-				name = s.Name
-			}
-		}
-		return &events.Toast{Type: events.ToastSuccess, Title: "Added " + name}
+		return &events.Toast{Type: events.ToastSuccess, Title: m.AddedTitle(id)}
 	})
 	return f, nil
+}
+
+// AddedTitle is the title of the toast saying a series was added.
+func (m *Manager) AddedTitle(seriesID int64) string {
+	return "Added " + m.seriesName(seriesID)
 }
 
 // RefreshSeries refreshes a series' details and episodes from its providers, as
@@ -177,7 +176,7 @@ func (m *Manager) announce(h *task.Handle, tab string, toast func() *events.Toas
 		}
 		for _, tab := range tabs {
 			addressed := *t
-			addressed.Audience = tab
+			addressed.Audience, addressed.Task = tab, h.ID()
 			m.events.Publish(events.Event{Topic: events.TopicToast, Toast: &addressed})
 		}
 	}()

@@ -1,6 +1,7 @@
 // The Add series page's small conveniences. Everything it shows comes from the server: results,
 // details, the form and how the add is going. This only looks after where the user is.
 import { Utils } from './utils.js';
+import { keepToastForNextPage } from './actions.js';
 
 /**
  * Touch screens open a keyboard for a focused field, which would cover the page before the
@@ -37,6 +38,20 @@ document.addEventListener('alpine:init', () => {
       const top = target.getBoundingClientRect().top;
       if (top >= header && top < window.innerHeight / 2) return;
       target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    },
+  }));
+
+  /**
+   * The add is done: go to the new series, taking the "Added" toast along, since a toast
+   * shown here would go with the page. The server leaves its own toast for the add out of
+   * this page's stream, so this is the only one.
+   */
+  Utils.getAlpine().data('addDone', () => Utils.$alpine({
+    init() {
+      const { href, toast } = this.$el.dataset;
+      if (!href) return;
+      if (toast) keepToastForNextPage(toast);
+      window.location.assign(href);
     },
   }));
 });

@@ -86,6 +86,9 @@ type Toast struct {
 	// reports how someone's action went is only for the tab that took it, while news about
 	// the shared library (downloads arrived, say) is for everyone.
 	Audience string
+	// Task is the operation whose ending the toast reports, if it reports one. A page that
+	// shows that outcome its own way leaves the toast out, so it isn't told twice.
+	Task string
 }
 
 // A tab id names one browser tab, so that the result of an action reaches only the tab that

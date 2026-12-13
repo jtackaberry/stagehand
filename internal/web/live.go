@@ -68,6 +68,9 @@ type region struct {
 	// shape, with unchanged, says what a region's content is made of, such as which seasons a
 	// series page lists, as a string that changes when that does.
 	shape func(ctx context.Context, v *view) (string, error)
+	// reports, when set, names the operation whose outcome the region shows itself, if there's
+	// one, so the stream leaves out the toast announcing the same thing.
+	reports func(v *view) string
 }
 
 // concerns says whether an event makes the region stale.
@@ -241,7 +244,7 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if ev.Topic == events.TopicToast {
-				if !s.toast(ev.Toast) {
+				if !s.toast(ev.Toast, fresh()) {
 					return
 				}
 				continue
@@ -378,10 +381,19 @@ func (s *stream) push(regions []region, v *view, onlyChanged bool) bool {
 	return s.write(sseData(buf.Bytes()))
 }
 
-// toast sends a toast to the page, if it's for everyone or for the page's tab.
-func (s *stream) toast(t *events.Toast) bool {
+// toast sends a toast to the page, if it's for everyone or for the page's tab, unless the page
+// shows what it reports some other way.
+func (s *stream) toast(t *events.Toast, v *view) bool {
 	if t == nil || (t.Audience != "" && t.Audience != s.tab) {
 		return true
+	}
+	if t.Task != "" {
+		for _, rg := range s.regions {
+			if rg.reports != nil && rg.reports(v) == t.Task {
+				log.Debug("leaving out a toast the page reports itself", "region", rg.id, "task", t.Task)
+				return true
+			}
+		}
 	}
 	var buf bytes.Buffer
 	if err := partial("#toast-sink", "beforeend").Render(templ.WithChildren(s.ctx, toastMarker(*t)), &buf); err != nil {

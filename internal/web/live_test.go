@@ -110,3 +110,23 @@ func TestStreamToastAudience(t *testing.T) {
 		}
 	}
 }
+
+// A page that shows an operation's outcome itself (the add page, moving on to the new series
+// with its toast) doesn't also get the toast announcing it. A toast about another operation,
+// or about none, still comes.
+func TestStreamToastReportedByPage(t *testing.T) {
+	rec := httptest.NewRecorder()
+	s := &stream{rw: rec, fl: rec, ctx: context.Background(), tab: "tab-a", regions: []region{
+		{id: "status", reports: func(*view) string { return "refresh-7" }},
+	}}
+	for _, task := range []string{"refresh-7", "refresh-8", ""} {
+		s.toast(&events.Toast{Title: "about " + task, Type: events.ToastSuccess, Audience: "tab-a", Task: task}, &view{})
+	}
+	var got []string
+	for _, m := range regexp.MustCompile(`data-templ-title="([^"]*)"`).FindAllStringSubmatch(rec.Body.String(), -1) {
+		got = append(got, m[1])
+	}
+	if want := []string{"about refresh-8", "about "}; !slices.Equal(got, want) {
+		t.Errorf("sent %q, want %q", got, want)
+	}
+}
