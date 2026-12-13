@@ -25,6 +25,9 @@ func (p audioPicker) chipLabels() []combobox.ItemData {
 // Enter with the list open takes the highlighted language, and mustn't also submit the form
 // the picker is in, whatever it is (the Add series form would add the series).
 //
+// Touch presses are the audioPicker component's to handle, since the combobox would open its
+// list at the start of a scroll.
+//
 // The picker is marked data-picker. Its owner's page keeps pushes away from it while it's
 // in use.
 templ audioPickerInput(p audioPicker, describedBy string) {
@@ -32,7 +35,10 @@ templ audioPickerInput(p audioPicker, describedBy string) {
 	<div
 		data-picker
 		data-saved={ p.saved() }
-		x-data
+		x-data="audioPicker"
+		x-on:pointerdown="pressed($event)"
+		x-on:pointercancel="cancelled()"
+		x-on:click="tapped($event)"
 		x-on:keydown.enter="$event.target.getAttribute('aria-expanded') === 'true' && $event.preventDefault()"
 	>
 		@combobox.Combobox(combobox.Props{

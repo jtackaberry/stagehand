@@ -7,6 +7,7 @@ import './versions.js';
 import './library.js';
 import './add.js';
 import './series.js';
+import './picker.js';
 
 /**
  * How long the stream may be down before the marker shows. hx-sse drops and reopens the
