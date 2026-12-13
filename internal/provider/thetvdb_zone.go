@@ -89,6 +89,8 @@ var theTVDBNetworkZones = map[string]string{
 type tvdbCompany struct {
 	Name    string `json:"name"`
 	Country string `json:"country"`
+	// TagOptions classify the company. The one read is its Company Type; see distribution.
+	TagOptions []tvdbTag `json:"tagOptions"`
 }
 
 // theTVDBZone works out which zone a series' air times are in: a network override, then the

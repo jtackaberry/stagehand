@@ -16,13 +16,16 @@ import (
 )
 
 // seriesColumns is what every series read selects, in the order scanSeries expects.
-const seriesColumns = `id, preferred, ordering, quality, path, flat, paused, upgrade, identifier,
+const seriesColumns = `id, preferred, ordering, resolutions, dynamic_range, path, flat, paused, upgrade, identifier,
 	search_string, audio, warn_conflicts, name, overview, status, started, runtime, airtime,
 	imdb_id, genres, original_language, poster_url, banner_url, alt_titles, orderings, conflict_ratio, conflict_acked, added_at, refreshed_at`
 
 // AddSeries subscribes to a series and applies its first refresh in one transaction.
 func (s *Store) AddSeries(ctx context.Context, sub tv.Subscription, r tv.SeriesRefresh) (int64, error) {
 	var id int64
+	if err := checkRange(sub); err != nil {
+		return 0, err
+	}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		if err := checkPreferred(sub.Preferred, r); err != nil {
 			return err
@@ -38,10 +41,10 @@ func (s *Store) AddSeries(ctx context.Context, sub tv.Subscription, r tv.SeriesR
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `
-			INSERT INTO series (preferred, ordering, quality, path, flat, paused, upgrade, identifier,
-				search_string, audio, warn_conflicts, name, added_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`,
-			sub.Preferred, nullString(sub.Ordering), string(sub.Quality), sub.Path, sub.Flat, sub.Paused,
+			INSERT INTO series (preferred, ordering, resolutions, dynamic_range, path, flat, paused, upgrade,
+				identifier, search_string, audio, warn_conflicts, name, added_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`,
+			sub.Preferred, nullString(sub.Ordering), listJSON(sub.Resolutions), listJSON(sub.DynamicRange), sub.Path, sub.Flat, sub.Paused,
 			sub.Upgrade, string(sub.Identifier), nullString(sub.SearchString), audioJSON(sub.Audio),
 			sub.WarnConflicts, formatTime(time.Now()))
 		if err != nil {
@@ -293,11 +296,14 @@ func (s *Store) UpdateSubscription(ctx context.Context, seriesID int64, sub tv.S
 }
 
 func updateSubscription(ctx context.Context, tx *sql.Tx, seriesID int64, sub tv.Subscription) error {
+	if err := checkRange(sub); err != nil {
+		return err
+	}
 	res, err := tx.ExecContext(ctx, `
-		UPDATE series SET preferred = ?, ordering = ?, quality = ?, path = ?, flat = ?, paused = ?,
-			upgrade = ?, identifier = ?, search_string = ?, audio = ?, warn_conflicts = ?
+		UPDATE series SET preferred = ?, ordering = ?, resolutions = ?, dynamic_range = ?, path = ?, flat = ?,
+			paused = ?, upgrade = ?, identifier = ?, search_string = ?, audio = ?, warn_conflicts = ?
 		WHERE id = ?`,
-		sub.Preferred, nullString(sub.Ordering), string(sub.Quality), sub.Path, sub.Flat, sub.Paused,
+		sub.Preferred, nullString(sub.Ordering), listJSON(sub.Resolutions), listJSON(sub.DynamicRange), sub.Path, sub.Flat, sub.Paused,
 		sub.Upgrade, string(sub.Identifier), nullString(sub.SearchString), audioJSON(sub.Audio),
 		sub.WarnConflicts, seriesID)
 	if err != nil {
@@ -461,18 +467,18 @@ func scanSeries(rows *sql.Rows) (*tv.Series, error) {
 		airtime, imdb, genres, original, poster, banner sql.NullString
 		alt, orderings                                  sql.NullString
 		refreshed                                       sql.NullString
-		quality, identifier, added                      string
+		resolutions, dynamic, identifier, added         string
 		runtime                                         sql.NullInt64
 		status                                          int
 	)
-	err := rows.Scan(&sr.ID, &sr.Preferred, &ordering, &quality, &sr.Path, &sr.Flat, &sr.Paused, &sr.Upgrade,
+	err := rows.Scan(&sr.ID, &sr.Preferred, &ordering, &resolutions, &dynamic, &sr.Path, &sr.Flat, &sr.Paused, &sr.Upgrade,
 		&identifier, &search, &audio, &sr.WarnConflicts, &sr.Name, &overview, &status, &started, &runtime,
 		&airtime, &imdb, &genres, &original, &poster, &banner, &alt, &orderings, &sr.ConflictRatio, &sr.ConflictAcked, &added, &refreshed)
 	if err != nil {
 		return nil, fmt.Errorf("reading series: %w", err)
 	}
 	sr.Ordering, sr.SearchString, sr.OriginalLanguage = ordering.String, search.String, original.String
-	sr.Quality, sr.Identifier = tv.Quality(quality), tv.Identifier(identifier)
+	sr.Identifier = tv.Identifier(identifier)
 	sr.Overview, sr.Started, sr.Airtime, sr.IMDBID = overview.String, started.String, airtime.String, imdb.String
 	sr.Poster, sr.Banner = poster.String, banner.String
 	sr.Status, sr.Runtime = tv.SeriesStatus(status), int(runtime.Int64)
@@ -490,6 +496,12 @@ func scanSeries(rows *sql.Rows) (*tv.Series, error) {
 		if err := json.Unmarshal([]byte(orderings.String), &sr.Orderings); err != nil {
 			return nil, fmt.Errorf("series %d: orderings: %w", sr.ID, err)
 		}
+	}
+	if err := json.Unmarshal([]byte(resolutions), &sr.Resolutions); err != nil {
+		return nil, fmt.Errorf("series %d: resolutions: %w", sr.ID, err)
+	}
+	if err := json.Unmarshal([]byte(dynamic), &sr.DynamicRange); err != nil {
+		return nil, fmt.Errorf("series %d: dynamic_range: %w", sr.ID, err)
 	}
 	if audio.Valid && audio.String != "" {
 		if err := json.Unmarshal([]byte(audio.String), &sr.Audio); err != nil {
@@ -568,6 +580,26 @@ func audioJSON(prefs []string) any {
 		return nil
 	}
 	b, _ := json.Marshal(prefs) // A []string can't fail to marshal.
+	return string(b)
+}
+
+// checkRange refuses a subscription whose resolutions or dynamic range isn't a valid list.
+// Callers validate what they're given, but an empty list stored would make a series that
+// accepts nothing, which is worth an error here rather than a mystery later.
+func checkRange(sub tv.Subscription) error {
+	if err := sub.Resolutions.Validate(); err != nil {
+		return fmt.Errorf("resolutions: %w", err)
+	}
+	if err := sub.DynamicRange.Validate(); err != nil {
+		return fmt.Errorf("dynamic range: %w", err)
+	}
+	return nil
+}
+
+// listJSON encodes an ordered list of names for storage. The callers have validated it, so
+// it's never empty.
+func listJSON[T ~string](list []T) string {
+	b, _ := json.Marshal(list) // A list of strings can't fail to marshal.
 	return string(b)
 }
 

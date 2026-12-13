@@ -63,8 +63,11 @@ var (
 	seriesSetCmd = &cobra.Command{
 		Use:   "set <series> key=value...",
 		Short: "Change subscription settings",
-		Long: "Keys: provider, ordering, quality, path, flat, paused, identifier, search_string, " +
-			"audio, warn_conflicts. An empty value clears search_string and audio.\n\n" +
+		Long: "Keys: provider, ordering, resolutions, dynamic_range, path, flat, paused, identifier, " +
+			"search_string, audio, warn_conflicts. An empty value clears search_string and audio.\n\n" +
+			"resolutions and dynamic_range are what releases the series accepts, most preferred first " +
+			"and comma-separated: resolutions from UHD, HD and SD (resolutions=UHD,HD), dynamic_range " +
+			"from DV, HDR10+, HDR and SDR (HDR covers HDR10 and HLG). Neither can be empty.\n\n" +
 			"audio is the audio languages you'll accept, most preferred first and comma-separated: " +
 			"codes such as en or ja, and original for whatever the series was made in. Empty " +
 			"means misc.audio.\n\n" +
@@ -134,16 +137,19 @@ var (
 	}
 
 	seriesFlags struct {
-		quality, path, identifier, searchString, audio, catalogue string
-		provider                                                  string
-		flat, paused, episodes, all, yes, undo                    bool
-		output                                                    string
+		resolutions, dynamicRange, quality, path, identifier string
+		searchString, audio, catalogue, provider             string
+		flat, paused, episodes, all, yes, undo               bool
+		output                                               string
 	}
 )
 
 func init() {
 	f := seriesAddCmd.Flags()
-	f.StringVar(&seriesFlags.quality, "quality", "HD", `quality to look for: UHD, HD, SD or Any`)
+	f.StringVar(&seriesFlags.resolutions, "resolutions", "", `resolutions to accept, most preferred first: UHD, HD, SD (default: guessed from the series)`)
+	f.StringVar(&seriesFlags.dynamicRange, "dynamic-range", "", `dynamic ranges to accept, most preferred first: DV, HDR10+, HDR, SDR (default: guessed from the series)`)
+	f.StringVar(&seriesFlags.quality, "quality", "", `replaced by --resolutions`)
+	_ = f.MarkHidden("quality")
 	f.StringVar(&seriesFlags.path, "path", "", `series directory (default: derived from the series name)`)
 	f.BoolVar(&seriesFlags.flat, "flat", false, `put episodes directly in the series directory, without season directories`)
 	f.StringVar(&seriesFlags.identifier, "identifier", "", `how releases name episodes: epcode or date (default: date for talk shows and news, otherwise epcode)`)
@@ -168,9 +174,24 @@ func init() {
 }
 
 func runSeriesAdd(cmd *cobra.Command, args []string) error {
-	quality, err := tv.ParseQuality(seriesFlags.quality)
-	if err != nil {
-		return usageErrorf("%v", err)
+	if cmd.Flags().Changed("quality") {
+		return usageErrorf("--quality is now --resolutions, a list such as --resolutions UHD,HD")
+	}
+	// Empty lists let the library choose from what the provider says about the series.
+	var (
+		resolutions tv.Resolutions
+		dynamic     tv.DynamicRanges
+		err         error
+	)
+	if seriesFlags.resolutions != "" {
+		if resolutions, err = tv.ParseResolutions(seriesFlags.resolutions); err != nil {
+			return usageErrorf("--resolutions: %v", err)
+		}
+	}
+	if seriesFlags.dynamicRange != "" {
+		if dynamic, err = tv.ParseDynamicRanges(seriesFlags.dynamicRange); err != nil {
+			return usageErrorf("--dynamic-range: %v", err)
+		}
 	}
 	// Empty lets the library choose from the series' genres.
 	var identifier tv.Identifier
@@ -211,7 +232,7 @@ func runSeriesAdd(cmd *cobra.Command, args []string) error {
 		Provider: name,
 		ID:       id,
 		Subscription: tv.Subscription{
-			Quality: quality, Path: seriesFlags.path, Flat: seriesFlags.flat, Paused: seriesFlags.paused,
+			Resolutions: resolutions, DynamicRange: dynamic, Path: seriesFlags.path, Flat: seriesFlags.flat, Paused: seriesFlags.paused,
 			Identifier: identifier, SearchString: seriesFlags.searchString, Audio: audio,
 			WarnConflicts: true,
 		},
@@ -260,10 +281,10 @@ func runSeriesList(cmd *cobra.Command, args []string) error {
 		return printJSON(all)
 	}
 	w := tabwriter.NewWriter(stdout(cmd), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tNAME\tPROVIDER\tSTATUS\tQUALITY\tPATH\tFLAGS")
+	fmt.Fprintln(w, "ID\tNAME\tPROVIDER\tSTATUS\tRESOLUTIONS\tDYNAMIC RANGE\tPATH\tFLAGS")
 	for _, s := range all {
-		fmt.Fprintf(w, "%d\t%s\t%s:%s\t%s\t%s\t%s\t%s\n", s.ID, s.Name, s.Preferred, s.Providers[s.Preferred],
-			s.Status, s.Quality, s.Path, seriesFlagsText(s))
+		fmt.Fprintf(w, "%d\t%s\t%s:%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.Name, s.Preferred, s.Providers[s.Preferred],
+			s.Status, s.Resolutions, s.DynamicRange, s.Path, seriesFlagsText(s))
 	}
 	return w.Flush()
 }
@@ -343,7 +364,8 @@ func printSeries(cmd *cobra.Command, s *tv.Series, misc config.Misc) {
 		row("provider", fmt.Sprintf("%s:%s%s", name, s.Providers[name], map[bool]string{true: " (preferred)"}[name == s.Preferred]))
 	}
 	row("path", s.Path)
-	row("quality", s.Quality)
+	row("resolutions", s.Resolutions)
+	row("dynamic_range", s.DynamicRange)
 	row("identifier", s.Identifier)
 	if s.Ordering != "" {
 		row("ordering", s.Ordering)

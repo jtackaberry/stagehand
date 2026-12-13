@@ -16,6 +16,17 @@
       "Sunday"
     ]
   },
+  "network": {
+    "id": 8,
+    "name": "HBO",
+    "country": {
+      "name": "United States",
+      "code": "US",
+      "timezone": "America/New_York"
+    },
+    "officialSite": "https://www.hbo.com/"
+  },
+  "webChannel": null,
   "image": {
     "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/498/1245274.jpg",
     "original": "https://static.tvmaze.com/uploads/images/original_untouched/498/1245274.jpg"

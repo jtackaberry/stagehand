@@ -32,7 +32,7 @@ func at(contiguous, total int64) media.PartialSource {
 
 func TestMediaVerifier(t *testing.T) {
 	ctx := context.Background()
-	criteria := media.Criteria{Quality: tv.QualityHD}
+	criteria := media.Criteria{Resolutions: tv.Resolutions{tv.ResolutionHD}}
 	const total = 100 << 20
 	rejected := func(err error) bool { return errors.Is(err, tv.ErrCandidateRejected) }
 

@@ -678,7 +678,7 @@ func (d *Downloader) verdict(ctx context.Context, claim *store.Claim) error {
 
 func (j *job) criteria(c *tv.Candidate) media.Criteria {
 	langs, original := j.series.AudioLanguages(j.cfg.Misc.Audio, j.cfg.Misc.Language)
-	return media.Criteria{Quality: j.series.Quality, Languages: langs, Original: original, Filename: c.Filename}
+	return media.Criteria{Resolutions: j.series.Resolutions, Languages: langs, Original: original, Filename: c.Filename}
 }
 
 // checkDestination fails with ErrDestinationExists when something other than one of the

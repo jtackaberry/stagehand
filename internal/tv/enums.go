@@ -92,28 +92,6 @@ func (s *Status) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Quality is the resolution class a subscription wants.
-//
-// Stored as its string value, so these spellings are persisted and must not change.
-type Quality string
-
-const (
-	QualityUHD Quality = "UHD"
-	QualityHD  Quality = "HD"
-	QualitySD  Quality = "SD"
-	QualityAny Quality = "Any"
-)
-
-// ParseQuality reads a quality name, case-insensitively, returning the canonical spelling.
-func ParseQuality(name string) (Quality, error) {
-	for _, q := range []Quality{QualityUHD, QualityHD, QualitySD, QualityAny} {
-		if strings.EqualFold(string(q), strings.TrimSpace(name)) {
-			return q, nil
-		}
-	}
-	return "", fmt.Errorf("tv: %q is not a quality (want UHD, HD, SD or Any)", name)
-}
-
 // Identifier says how a series' episodes are named in releases: by episode code, or by air
 // date for daily shows. Stored as its string value.
 type Identifier string

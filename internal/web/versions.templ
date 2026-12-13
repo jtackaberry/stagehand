@@ -160,7 +160,7 @@ templ versionsList(v versionsView) {
 		<div class={ "hidden gap-x-3 px-3 text-xs text-muted-foreground lg:grid", versionsColumns } aria-hidden="true">
 			<span>Name</span>
 			<span class="text-right">Size</span>
-			<span>Quality</span>
+			<span>Resolution</span>
 			<span>Audio</span>
 			<span>State</span>
 			<span></span>
@@ -281,7 +281,7 @@ templ versionItem(v versionsView, r versionRow) {
 					Why it ranks here
 				</button>
 			</div>
-			// The size, quality and audio are one line on a card, and cells of the row's grid
+			// The size, resolution and audio are one line on a card, and cells of the row's grid
 			// from lg up, which is what display: contents does.
 			<div class="col-span-2 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-foreground/80 lg:contents">
 				<span class="tabular-nums lg:text-right">{ r.Size }</span>

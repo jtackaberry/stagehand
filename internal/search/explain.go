@@ -26,7 +26,7 @@ func (s Score) Explain() string {
 	fmt.Fprintf(&b, "strict=%s ", yes(s.Strict))
 	fmt.Fprintf(&b, "single=%s filename=%s ext=%s(%d) band=%s res=%s/%s(%d) lang=%s(%d) av=%s(%d) mod=%s(%d) ",
 		yes(s.SingleEpisode), yes(s.FilenameMatch), or(s.Ext, "-"), s.Extension, yes(s.InBand),
-		s.ResolutionName, s.Quality, s.Resolution, or(s.LanguageTag, "-"), s.Language, av, s.AV,
+		s.ResolutionName, or(s.Resolutions.String(), "any"), s.Resolution, or(s.LanguageTag, "-"), s.Language, av, s.AV,
 		or(s.ModifierName, "-"), s.Modifier)
 	size := fmt.Sprintf("%.1fMB/min", s.MBPerMin)
 	if s.Equivalent != s.MBPerMin {

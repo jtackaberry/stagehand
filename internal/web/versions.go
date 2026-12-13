@@ -333,7 +333,7 @@ func scoreOf(c *tv.Candidate) scoreView {
 		scorePart{"Matched by", match},
 		scorePart{"Container", orDash(s.Ext)},
 		scorePart{"Size suits the resolution", yes(s.InBand)},
-		scorePart{"Resolution", fmt.Sprintf("%s, for %s quality", v.Resolution, s.Quality)},
+		scorePart{"Resolution", fmt.Sprintf("%s, accepting %s", v.Resolution, strings.Join(strings.Split(s.Resolutions.String(), ","), ", "))},
 		scorePart{"Audio", v.Audio},
 		scorePart{"Codec tags", orDash(s.Video) + " + " + orDash(s.Audio)},
 		scorePart{"Release tag", orDash(s.ModifierName)},

@@ -8,8 +8,11 @@ type Subscription struct {
 	// Preferred names the provider whose episode numbering is authoritative for this series.
 	Preferred string `json:"preferred"`
 	// Ordering is the provider's numbering scheme. Empty means the provider's default.
-	Ordering string  `json:"ordering,omitempty"`
-	Quality  Quality `json:"quality"`
+	Ordering string `json:"ordering,omitempty"`
+	// Resolutions and DynamicRange are what releases the series accepts, most preferred
+	// first. Anything outside them is never downloaded unless the user chooses it.
+	Resolutions  Resolutions   `json:"resolutions"`
+	DynamicRange DynamicRanges `json:"dynamic_range"`
 	// Path is the series directory, relative to the TV directory unless absolute. It's fixed
 	// when the series is added and deliberately never recomputed from the name, because every
 	// stored episode filename is relative to it. A provider renaming the series would otherwise

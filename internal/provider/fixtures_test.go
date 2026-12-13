@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -142,6 +143,11 @@ func TestTheTVDBAgainstCapturedResponses(t *testing.T) {
 		}
 		if len(series.Genres) == 0 {
 			t.Error("no genres, so the nested genre names were not decoded")
+		}
+		// The network's Company Type and the series' format tag, which a new subscription's
+		// resolutions and dynamic range default from. Other kinds of tag aren't formats.
+		if series.Distribution != DistributionPremium || !slices.Equal(series.Formats, []string{"story-based drama"}) {
+			t.Errorf("distribution %q, formats %q, want premium and the one format tag", series.Distribution, series.Formats)
 		}
 		// Cross-references are what make identity resolution a lookup rather than a guess, and
 		// they arrive under a source name that needs normalising.
@@ -291,6 +297,10 @@ func TestTVmazeAgainstCapturedResponses(t *testing.T) {
 		}
 		if series.Airtime == "" || series.Runtime == 0 || series.Status.String() == "unknown" {
 			t.Errorf("series = %+v, want schedule, runtime and status decoded", series)
+		}
+		// On a network, so not a streaming original, though TVmaze can't say HBO is premium.
+		if series.Distribution != DistributionOther {
+			t.Errorf("distribution %q, want other for a show with a network", series.Distribution)
 		}
 		// externals is where the cross-reference to the other provider lives, and the value is
 		// a number in the JSON while an id here is a string.

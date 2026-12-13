@@ -20,6 +20,9 @@ type Preview struct {
 	Genres   []string
 	// Identifier is what a subscription would name episodes by if the user doesn't say.
 	Identifier tv.Identifier
+	// Range is the resolutions and dynamic range a subscription would accept if the user
+	// doesn't say, and why.
+	Range RangeDefaults
 }
 
 // Preview fetches a series from a provider to describe it. It goes through the same cache a
@@ -34,6 +37,7 @@ func (l *Library) Preview(ctx context.Context, providerName, id string) (*Previe
 		Provider: providerName, ID: id, Name: s.Name, Overview: s.Overview, Started: s.Started,
 		Status: s.Status, Genres: slices.Clone(s.Genres),
 		Identifier: defaultIdentifier([]source{{providerName, s}}),
+		Range:      DefaultRange(s),
 	}, nil
 }
 

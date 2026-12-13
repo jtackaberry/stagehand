@@ -205,7 +205,7 @@ func (m *Manager) seriesName(seriesID int64) string {
 
 // searchSettings are the subscription settings that change what a search finds or how it
 // ranks it, so changing one makes the saved candidates out of date.
-var searchSettings = []string{"quality", "identifier", "search_string", "audio"}
+var searchSettings = []string{"resolutions", "dynamic_range", "identifier", "search_string", "audio"}
 
 // UpdateSubscription changes a series' subscription settings, given as setting names and
 // their values in text, as a form or the command line has them, and returns the series as it
@@ -224,8 +224,8 @@ func (m *Manager) UpdateSubscription(ctx context.Context, seriesID int64, change
 // follow, a settings panel being worked in. The changes are saved at once, but the check they
 // call for waits: nothing searches until ReleaseDeferredCheck says the changes are done, or
 // deferredWait passes without another. Several changes then ask for one check, and only if
-// they left the series searching for something else than it was, so changing quality and
-// changing it back searches nothing.
+// they left the series searching for something else than it was, so changing the resolutions and
+// changing them back searches nothing.
 func (m *Manager) UpdateSubscriptionDeferred(ctx context.Context, seriesID int64, changes map[string]string) (*tv.Series, error) {
 	return m.updateSubscription(ctx, seriesID, changes, true)
 }
@@ -364,7 +364,8 @@ func (m *Manager) ReleaseDeferredCheck(seriesID int64) {
 // searchChanged says whether two subscriptions would search differently. It's the settings in
 // searchSettings.
 func searchChanged(a, b tv.Subscription) bool {
-	return a.Quality != b.Quality || a.Identifier != b.Identifier || a.SearchString != b.SearchString ||
+	return !slices.Equal(a.Resolutions, b.Resolutions) || !slices.Equal(a.DynamicRange, b.DynamicRange) ||
+		a.Identifier != b.Identifier || a.SearchString != b.SearchString ||
 		!slices.Equal(a.Audio, b.Audio)
 }
 
@@ -385,8 +386,12 @@ func setSubscriptionField(sub *tv.Subscription, key, value string) error {
 	switch key {
 	case "ordering":
 		return invalidf("the episode ordering is changed by switching orderings, which fetches the episodes again")
+	case "resolutions":
+		sub.Resolutions, err = tv.ParseResolutions(value)
+	case "dynamic_range":
+		sub.DynamicRange, err = tv.ParseDynamicRanges(value)
 	case "quality":
-		sub.Quality, err = tv.ParseQuality(value)
+		return invalidf("quality is now resolutions, a list such as resolutions=UHD,HD")
 	case "path":
 		if value == "" {
 			return invalidf("path can't be empty")

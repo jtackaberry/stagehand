@@ -85,6 +85,28 @@ func TestSwitchSettingSendsLastValue(t *testing.T) {
 	}
 }
 
+// A row of boxes sends a hidden empty value and then the boxes checked, in page order. The
+// setting is written in the default order, and none checked still names the setting, for the
+// manager to refuse.
+func TestToggleSettingValue(t *testing.T) {
+	for _, tc := range []struct {
+		form  url.Values
+		field string
+		want  string
+	}{
+		{url.Values{"resolutions": {"", "SD", "UHD"}}, "resolutions", "UHD,SD"},
+		{url.Values{"dynamic_range": {"", "SDR", "HDR10+"}}, "dynamic_range", "HDR10+,SDR"},
+		{url.Values{"resolutions": {""}}, "resolutions", ""},
+	} {
+		req := httptest.NewRequest("POST", "/series/1/settings", strings.NewReader(tc.form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		field, value, err := settingFromForm(req)
+		if err != nil || field != tc.field || value != tc.want {
+			t.Errorf("%v: got %q=%q, %v; want %s=%q", tc.form, field, value, err, tc.field, tc.want)
+		}
+	}
+}
+
 // Also known as lists each title as matching reads it once, in its first spelling, none that
 // reads as the name, and orders them: the user's languages, then Latin script, then the rest.
 func TestAlsoKnownAs(t *testing.T) {
@@ -108,7 +130,7 @@ func TestAlsoKnownAs(t *testing.T) {
 	}
 }
 
-// The summary beside the series facts names the quality and the audio the series' downloads
+// The summary beside the series facts names the resolutions and the audio the series' downloads
 // prefer: its own preference, or the default when it has none, keeping "original" as the
 // word. Paused comes last, and only when it is.
 func TestSettingsSummary(t *testing.T) {
@@ -118,9 +140,9 @@ func TestSettingsSummary(t *testing.T) {
 		defaults []string
 		want     string
 	}{
-		{"own audio", tv.Subscription{Quality: tv.QualityHD, Audio: []string{"en", "Original"}}, []string{"jpn"}, "HD · English, original"},
-		{"default audio, paused", tv.Subscription{Quality: tv.QualityUHD, Paused: true}, []string{"original"}, "UHD · original"},
-		{"no preference", tv.Subscription{Quality: tv.QualityHD}, nil, "HD · any audio"},
+		{"own audio", tv.Subscription{Resolutions: tv.Resolutions{tv.ResolutionHD}, Audio: []string{"en", "Original"}}, []string{"jpn"}, "HD · English, original"},
+		{"default audio, paused", tv.Subscription{Resolutions: tv.Resolutions{tv.ResolutionUHD, tv.ResolutionHD}, Paused: true}, []string{"original"}, "UHD, HD · original"},
+		{"no preference", tv.Subscription{Resolutions: tv.Resolutions{tv.ResolutionHD}}, nil, "HD · any audio"},
 	} {
 		s := newSettingsView(seriesView{
 			Series: &tv.Series{Subscription: tc.sub},

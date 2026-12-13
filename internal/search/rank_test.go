@@ -3,6 +3,7 @@ package search
 import (
 	"encoding/json"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ func mustScoring(t *testing.T, cfg config.Scoring) *Scoring {
 // sized returns a size in bytes of mbPerMin over a 60-minute runtime.
 func sized(mbPerMin float64) int64 { return int64(mbPerMin * 60 * mib) }
 
-var hour = SeriesRef{Runtime: 60, Quality: tv.QualityHD}
+var hour = SeriesRef{Runtime: 60, Resolutions: tv.Resolutions{tv.ResolutionHD}}
 
 func TestScoreFields(t *testing.T) {
 	sc := mustScoring(t, config.Scoring{})
@@ -69,11 +70,12 @@ func TestScoreFields(t *testing.T) {
 
 		{"1080p under HD", "Show.S01E01.1080p.mkv", sized(25), hour, func(s Score) bool { return s.Resolution == 3 }},
 		{"720p under HD", "Show.S01E01.720p.mkv", sized(12), hour, func(s Score) bool { return s.Resolution == 2 }},
-		{"2160p under HD is a last resort", "Show.S01E01.2160p.mkv", sized(80), hour, func(s Score) bool { return s.Resolution == 1 && s.Disqualified == "" }},
-		{"SD under HD accepted", "Show.S01E01.mkv", sized(8), hour, func(s Score) bool { return s.Resolution == 0 && s.Disqualified == "" }},
-		{"SD under UHD refused", "Show.S01E01.480p.mkv", sized(8), SeriesRef{Runtime: 60, Quality: tv.QualityUHD}, func(s Score) bool { return s.Disqualified != "" }},
-		{"2160p under SD refused", "Show.S01E01.4K.mkv", sized(80), SeriesRef{Runtime: 60, Quality: tv.QualitySD}, func(s Score) bool { return s.Disqualified != "" }},
-		{"no quality means Any", "Show.S01E01.2160p.mkv", sized(80), SeriesRef{Runtime: 60}, func(s Score) bool { return s.Resolution == 3 }},
+		{"2160p under HD refused", "Show.S01E01.2160p.mkv", sized(80), hour, func(s Score) bool { return s.Disqualified != "" }},
+		{"SD under HD refused", "Show.S01E01.mkv", sized(8), hour, func(s Score) bool { return s.Disqualified != "" }},
+		{"SD under HD, SD accepted", "Show.S01E01.mkv", sized(8), SeriesRef{Runtime: 60, Resolutions: tv.Resolutions{tv.ResolutionHD, tv.ResolutionSD}}, func(s Score) bool { return s.Disqualified == "" }},
+		{"SD under UHD refused", "Show.S01E01.480p.mkv", sized(8), SeriesRef{Runtime: 60, Resolutions: tv.Resolutions{tv.ResolutionUHD}}, func(s Score) bool { return s.Disqualified != "" }},
+		{"2160p under SD refused", "Show.S01E01.4K.mkv", sized(80), SeriesRef{Runtime: 60, Resolutions: tv.Resolutions{tv.ResolutionSD}}, func(s Score) bool { return s.Disqualified != "" }},
+		{"no resolutions means any", "Show.S01E01.2160p.mkv", sized(80), SeriesRef{Runtime: 60}, func(s Score) bool { return s.Resolution == 3 }},
 
 		{"at ideal", "Show.S01E01.1080p.mkv", sized(40), hour, func(s Score) bool { return s.InBand && s.Size == 63 }},
 		{"20% over ideal", "Show.S01E01.1080p.mkv", sized(40 * 1.2), hour, func(s Score) bool { return s.InBand && s.Size == 62 }},
@@ -132,7 +134,7 @@ func TestScoringConfig(t *testing.T) {
 
 func TestScoreIgnoresTitle(t *testing.T) {
 	sc := mustScoring(t, config.Scoring{})
-	series := SeriesRef{Name: "Web Therapy", Runtime: 30, Quality: tv.QualityHD}
+	series := SeriesRef{Name: "Web Therapy", Runtime: 30, Resolutions: tv.Resolutions{tv.ResolutionHD}}
 	eps := []EpisodeRef{{ID: 1, Season: 1, Episode: 1}}
 	c := tv.Candidate{Filename: "Web.Therapy.S01E01.720p.mkv", Size: 400 << 20}
 	m, ok := MatchCandidate(series, eps, c)
@@ -146,7 +148,7 @@ func TestScoreIgnoresTitle(t *testing.T) {
 
 func TestScoreSubjectMatchReadsWholeFilename(t *testing.T) {
 	sc := mustScoring(t, config.Scoring{})
-	series := SeriesRef{Name: "Show", Runtime: 30, Quality: tv.QualityHD}
+	series := SeriesRef{Name: "Show", Runtime: 30, Resolutions: tv.Resolutions{tv.ResolutionHD}}
 	eps := []EpisodeRef{{ID: 1, Season: 1, Episode: 1}}
 	c := tv.Candidate{Filename: "a8f3c9.1080p.mkv", Subject: "Show.S01E01.1080p", Size: 700 << 20}
 	m, ok := MatchCandidate(series, eps, c)
@@ -170,18 +172,21 @@ func TestScoreDetailRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(data, &back); err != nil {
 		t.Fatal(err)
 	}
-	if back != s {
+	if !reflect.DeepEqual(back, s) {
 		t.Errorf("round trip changed the score:\n%+v\n%+v", s, back)
 	}
 }
 
 func TestMinSize(t *testing.T) {
 	sc := mustScoring(t, config.Scoring{})
-	if got, want := sc.MinSize(tv.QualityUHD, 60), int64(4*60*mib); got != want {
-		t.Errorf("UHD floor = %d, want %d (720p's min)", got, want)
+	if got, want := sc.MinSize(tv.Resolutions{tv.ResolutionUHD}, 60), int64(20*60*mib); got != want {
+		t.Errorf("UHD floor = %d, want %d (2160p's min)", got, want)
 	}
-	if got, want := sc.MinSize(tv.QualityHD, 0), int64(2*30*mib); got != want {
-		t.Errorf("HD floor = %d, want %d (SD's min over the default runtime)", got, want)
+	if got, want := sc.MinSize(tv.Resolutions{tv.ResolutionHD}, 0), int64(4*30*mib); got != want {
+		t.Errorf("HD floor = %d, want %d (720p's min over the default runtime)", got, want)
+	}
+	if got, want := sc.MinSize(tv.Resolutions{tv.ResolutionUHD, tv.ResolutionSD}, 60), int64(2*60*mib); got != want {
+		t.Errorf("UHD, SD floor = %d, want %d (SD's min)", got, want)
 	}
 }
 
@@ -215,7 +220,7 @@ func TestPackOrdersByField(t *testing.T) {
 
 func TestRank(t *testing.T) {
 	sc := mustScoring(t, config.Scoring{})
-	req := Request{Series: SeriesRef{Runtime: 45, Quality: tv.QualityHD}}
+	req := Request{Series: SeriesRef{Runtime: 45, Resolutions: tv.Resolutions{tv.ResolutionHD}}}
 	posted := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	cand := func(name string, size int64, eps ...int64) Matched {
 		return Matched{

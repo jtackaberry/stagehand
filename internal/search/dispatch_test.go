@@ -40,7 +40,7 @@ func file(name string) tv.Candidate {
 func TestDispatcher(t *testing.T) {
 	sc := mustScoring(t, config.Scoring{})
 	req := Request{
-		Series: SeriesRef{Name: "Show", Runtime: 30, Quality: tv.QualityHD},
+		Series: SeriesRef{Name: "Show", Runtime: 30, Resolutions: tv.Resolutions{tv.ResolutionHD}},
 		Episodes: []EpisodeRef{
 			{ID: 1, Season: 1, Episode: 1},
 			{ID: 2, Season: 1, Episode: 2},
@@ -147,7 +147,7 @@ func TestDispatcherSkipsEpisodesWithoutAliases(t *testing.T) {
 func TestPrepare(t *testing.T) {
 	sc := mustScoring(t, config.Scoring{})
 	req := prepare(Request{
-		Series: SeriesRef{Quality: tv.QualityHD},
+		Series: SeriesRef{Resolutions: tv.Resolutions{tv.ResolutionHD}},
 		Episodes: []EpisodeRef{
 			{ID: 1, Season: 1, Episode: 1, Airdate: "2024-03-20"},
 			{ID: 2, Season: 1, Episode: 2, Airdate: "2024-03-05"},
@@ -157,7 +157,7 @@ func TestPrepare(t *testing.T) {
 	if got := req.NotBefore.Format("2006-01-02"); got != "2024-02-24" {
 		t.Errorf("date floor %s, want ten days before the earliest airdate", got)
 	}
-	if req.Series.Runtime != 30 || req.MinSize != 2*30<<20 {
+	if req.Series.Runtime != 30 || req.MinSize != 4*30<<20 {
 		t.Errorf("runtime %d, min size %d", req.Series.Runtime, req.MinSize)
 	}
 	if !slices.Equal(req.Episodes[0].Aliases, []string{"s01e01", "1x01"}) {

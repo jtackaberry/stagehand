@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/a-h/templ"
@@ -34,10 +35,11 @@ type libraryRow struct {
 	// Status is what the series' status column says: paused outranks what the provider says.
 	Status       string
 	StatusFamily stateFamily
-	Quality      string
-	// QualityRank orders qualities by how much they ask for, which is what sorting by quality
-	// means.
-	QualityRank  int
+	// Resolutions are the resolutions the series accepts, as the column shows them.
+	Resolutions string
+	// ResolutionRank orders series by the best resolution they accept, then by how many they
+	// accept, which is what sorting by resolution means.
+	ResolutionRank int
 	Have, Wanted int
 	Banner       seriesBanner
 }
@@ -59,17 +61,14 @@ func seriesStatusLabel(s *tv.Series) (string, stateFamily) {
 	return "Unknown", familyInert
 }
 
-// qualityRank orders the qualities from the least demanding to the most.
-func qualityRank(q tv.Quality) int {
-	switch q {
-	case tv.QualityUHD:
-		return 3
-	case tv.QualityHD:
-		return 2
-	case tv.QualitySD:
-		return 1
+// resolutionRank orders lists of resolutions by the best they accept, and those that accept the
+// same best by how many they accept.
+func resolutionRank(rs tv.Resolutions) int {
+	best := 0
+	for _, r := range rs {
+		best = max(best, len(tv.AllResolutions)-slices.Index(tv.AllResolutions, r))
 	}
-	return 0
+	return best*(len(tv.AllResolutions)+1) + len(rs)
 }
 
 // DOMID is the row's element id, which morphing matches rows by.
@@ -80,7 +79,7 @@ func libraryRows(entries []manager.LibraryEntry) []libraryRow {
 	for i, e := range entries {
 		status, family := seriesStatusLabel(e.Series)
 		rows[i] = libraryRow{ID: e.Series.ID, Name: e.Series.Name, Status: status, StatusFamily: family,
-			Quality: string(e.Series.Quality), QualityRank: qualityRank(e.Series.Quality),
+			Resolutions: strings.Join(rangeValues(e.Series.Resolutions), ", "), ResolutionRank: resolutionRank(e.Series.Resolutions),
 			Have: e.Have, Wanted: e.Wanted, Banner: seriesBanner{Shown: e.Banner != "", Hash: e.Banner}}
 	}
 	return rows
@@ -138,8 +137,8 @@ var sortChoices = []struct{ Key, Label string }{
 	{"name-desc", "Name (Z to A)"},
 	{"status-asc", "Status (A to Z)"},
 	{"status-desc", "Status (Z to A)"},
-	{"quality-desc", "Quality (highest first)"},
-	{"quality-asc", "Quality (lowest first)"},
+	{"resolution-desc", "Resolution (highest first)"},
+	{"resolution-asc", "Resolution (lowest first)"},
 	{"have-desc", "Have (most first)"},
 	{"have-asc", "Have (fewest first)"},
 	{"need-desc", "Wanted (most first)"},

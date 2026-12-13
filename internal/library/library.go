@@ -140,8 +140,9 @@ type AddRequest struct {
 	Provider string
 	ID       string
 
-	// Subscription holds the settings. Preferred is ignored (see Provider), and a zero
-	// Quality, Identifier or Path takes the default.
+	// Subscription holds the settings. Preferred is ignored (see Provider), and an empty
+	// Resolutions, DynamicRange, Identifier or Path takes the default. Resolutions and dynamic
+	// range default from what the provider says about the series (see DefaultRange).
 	Subscription tv.Subscription
 
 	Catalogue Catalogue
@@ -183,6 +184,17 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 			return 0, err
 		}
 	}
+	if len(sub.Resolutions) == 0 || len(sub.DynamicRange) == 0 {
+		d := DefaultRange(fetched)
+		log.Debug("range defaults", "series", fetched.Name, "provider", req.Provider, "rule", d.Rule,
+			"distribution", fetched.Distribution, "resolutions", d.Resolutions, "dynamic_range", d.DynamicRange)
+		if len(sub.Resolutions) == 0 {
+			sub.Resolutions = d.Resolutions
+		}
+		if len(sub.DynamicRange) == 0 {
+			sub.DynamicRange = d.DynamicRange
+		}
+	}
 
 	sources := []source{{req.Provider, fetched}}
 	em.Progress(0, 0, "looking for "+fetched.Name+" on other providers")
@@ -213,7 +225,8 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 		return 0, err
 	}
 	l.changed(id)
-	log.Info("subscribed", "series", id, "name", fetched.Name, "path", sub.Path, "episodes", len(fetched.Episodes),
+	log.Info("subscribed", "series", id, "name", fetched.Name, "path", sub.Path, "resolutions", sub.Resolutions.String(),
+		"dynamic_range", sub.DynamicRange.String(), "episodes", len(fetched.Episodes),
 		"wanted", counts[tv.StatusNeed], "ignored", counts[tv.StatusIgnore])
 	em.Progress(0, 0, "fetching artwork")
 	l.updateImages(ctx, id)
@@ -232,10 +245,16 @@ func (l *Library) normalizeSubscription(req AddRequest) (tv.Subscription, error)
 	sub := req.Subscription
 	sub.Preferred = req.Provider
 	var err error
-	if sub.Quality == "" {
-		sub.Quality = tv.QualityHD
-	} else if sub.Quality, err = tv.ParseQuality(string(sub.Quality)); err != nil {
-		return tv.Subscription{}, err
+	// Empty lists are left for add to default, once it has the series.
+	if len(sub.Resolutions) > 0 {
+		if err := sub.Resolutions.Validate(); err != nil {
+			return tv.Subscription{}, fmt.Errorf("library: resolutions: %w", err)
+		}
+	}
+	if len(sub.DynamicRange) > 0 {
+		if err := sub.DynamicRange.Validate(); err != nil {
+			return tv.Subscription{}, fmt.Errorf("library: dynamic range: %w", err)
+		}
 	}
 	// An empty identifier is left for add to default, once it knows the series' genres.
 	if sub.Identifier != "" {

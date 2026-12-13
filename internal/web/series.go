@@ -586,8 +586,10 @@ func (s settingsView) value(field string) string {
 	}
 	sub := s.Series.Subscription
 	switch field {
-	case "quality":
-		return string(sub.Quality)
+	case "resolutions":
+		return sub.Resolutions.String()
+	case "dynamic_range":
+		return sub.DynamicRange.String()
 	case "identifier":
 		return string(sub.Identifier)
 	case "audio":
@@ -624,12 +626,12 @@ func (s settingsView) audioResolved() string {
 	return out + "."
 }
 
-// summary is the common settings in a line, as the header shows them: quality and the audio
+// summary is the common settings in a line, as the header shows them: resolutions and the audio
 // preference as it's set (or inherited). The audio keeps "original" as a word, since what it
 // stands for is in the drawer. Pausing isn't in it, since the status badge beside it already
 // says Paused.
 func (s settingsView) summary() string {
-	parts := []string{string(s.Series.Quality)}
+	parts := []string{strings.Join(rangeValues(s.Series.Resolutions), ", ")}
 	audio := s.Series.Audio
 	if len(audio) == 0 {
 		audio = s.Detail.DefaultAudio
@@ -687,7 +689,7 @@ func languageName(code string) string {
 }
 
 // settingFields are the settings the page's form has, which a save may name.
-var settingFields = []string{"quality", "paused", "audio", "identifier", "path", "flat", "search_string",
+var settingFields = []string{"resolutions", "dynamic_range", "paused", "audio", "identifier", "path", "flat", "search_string",
 	"warn_conflicts"}
 
 // handleSeriesSetting saves one setting. It answers with the setting's field as it now is, so
@@ -725,10 +727,11 @@ func (w *Web) handleSeriesSetting(rw http.ResponseWriter, r *http.Request) {
 	if refused != "" {
 		s.Values[field], s.Errors[field] = value, refused
 	}
+	shown := settingShownIn(field)
 	ctx := withBase(r.Context(), w.base)
 	fragment(rw)
 	rw.WriteHeader(status)
-	partial("#"+settingID(field), "outerMorph").Render(templ.WithChildren(ctx, settingField(s, field)), rw)
+	partial("#"+settingID(shown), "outerMorph").Render(templ.WithChildren(ctx, settingField(s, shown)), rw)
 }
 
 // settingFromForm reads the one setting a save names, and its value.
@@ -747,14 +750,48 @@ func settingFromForm(r *http.Request) (field, value string, err error) {
 		// languages are the exception: each is a value of its own.
 		vals := r.PostForm[f]
 		field, value = f, vals[len(vals)-1]
-		if f == "audio" {
+		switch f {
+		case "audio":
 			value = joinAudio(vals)
+		case "resolutions", "dynamic_range":
+			value = rangeInDefaultOrder(f, vals)
 		}
 	}
 	if field == "" {
 		return "", "", badRequestError{"no setting given"}
 	}
 	return field, value, nil
+}
+
+// settingShownIn is the field of the settings form a setting is shown in, which is what a save
+// answers with: the setting's own, except for the two shown together.
+func settingShownIn(field string) string {
+	if field == "resolutions" || field == "dynamic_range" {
+		return "range"
+	}
+	return field
+}
+
+// rangeInDefaultOrder is the boxes checked in a row of resolutions or dynamic ranges, as the
+// setting takes them. The page has no way to order them, so they're always written in the
+// default order, whatever order the browser sent. What doesn't parse is passed on as it came,
+// for the setting to refuse.
+func rangeInDefaultOrder(field string, vals []string) string {
+	var parts []string
+	for _, v := range vals {
+		if v = strings.TrimSpace(v); v != "" {
+			parts = append(parts, v)
+		}
+	}
+	joined := strings.Join(parts, ",")
+	if field == "resolutions" {
+		if rs, err := tv.ParseResolutions(joined); err == nil {
+			return rs.InDefaultOrder().String()
+		}
+	} else if ds, err := tv.ParseDynamicRanges(joined); err == nil {
+		return ds.InDefaultOrder().String()
+	}
+	return joined
 }
 
 // handleSeriesSettingsDone is the settings panel closing (or the page going away with it

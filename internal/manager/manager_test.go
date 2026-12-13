@@ -175,7 +175,7 @@ func newEnv(t *testing.T, episodes int, settings ...string) *env {
 			Members: []tv.ProviderEpisode{{Provider: "a", ProviderID: strconv.Itoa(i), Season: 1, Episode: i,
 				Name: "Part " + strconv.Itoa(i), Airdate: "2020-01-0" + strconv.Itoa(i)}}})
 	}
-	sub := tv.Subscription{Preferred: "a", Quality: tv.QualityHD, Path: "Some_Show", Identifier: tv.IdentifierEpcode}
+	sub := tv.Subscription{Preferred: "a", Resolutions: tv.Resolutions{tv.ResolutionHD}, DynamicRange: tv.AllDynamicRanges, Path: "Some_Show", Identifier: tv.IdentifierEpcode}
 	id, err := e.st.AddSeries(ctx, sub, r)
 	if err != nil {
 		t.Fatal(err)
@@ -572,7 +572,7 @@ func TestDrainNotifies(t *testing.T) {
 	r := tv.SeriesRefresh{Preferred: "a", Sources: []tv.SeriesSource{{Provider: "a", ID: "2", Info: tv.SeriesInfo{Name: "Other Show"}}},
 		Episodes: tv.ReconciledSet{Groups: []tv.EpisodeGroup{{Status: tv.StatusNeed, Members: []tv.ProviderEpisode{
 			{Provider: "a", ProviderID: "o1", Season: 1, Episode: 1, Airdate: "2020-02-01"}}}}}}
-	other, err := e.st.AddSeries(ctx, tv.Subscription{Preferred: "a", Quality: tv.QualityHD, Path: "Other_Show",
+	other, err := e.st.AddSeries(ctx, tv.Subscription{Preferred: "a", Resolutions: tv.Resolutions{tv.ResolutionHD}, DynamicRange: tv.AllDynamicRanges, Path: "Other_Show",
 		Identifier: tv.IdentifierEpcode}, r)
 	if err != nil {
 		t.Fatal(err)
@@ -800,8 +800,18 @@ func TestUpdateSubscription(t *testing.T) {
 		return sc
 	}
 
-	if _, err := e.m.UpdateSubscription(ctx, id, map[string]string{"paused": "yes", "quality": "nonsense"}); !errors.Is(err, ErrInvalid) {
+	if _, err := e.m.UpdateSubscription(ctx, id, map[string]string{"paused": "yes", "resolutions": "nonsense"}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("a bad value = %v, want ErrInvalid", err)
+	}
+	for _, empty := range []map[string]string{{"resolutions": ""}, {"dynamic_range": " , "}} {
+		if _, err := e.m.UpdateSubscription(ctx, id, empty); !errors.Is(err, ErrInvalid) {
+			t.Errorf("an empty list %v = %v, want ErrInvalid", empty, err)
+		}
+	}
+	// The old setting is refused, naming what replaced it.
+	if _, err := e.m.UpdateSubscription(ctx, id, map[string]string{"quality": "UHD"}); !errors.Is(err, ErrInvalid) ||
+		!strings.Contains(err.Error(), "resolutions") {
+		t.Errorf("quality = %v, want ErrInvalid naming resolutions", err)
 	}
 	if _, err := e.m.UpdateSubscription(ctx, id, map[string]string{"colour": "blue"}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("an unknown setting = %v, want ErrInvalid", err)
@@ -860,10 +870,10 @@ func TestUpdateSubscriptionDeferred(t *testing.T) {
 		}
 	}
 
-	change("quality", "UHD")
+	change("resolutions", "UHD")
 	change("search_string", "Another Name")
 	change("audio", "en,original")
-	if s, _ := e.st.Series(ctx, id); s.Quality != tv.QualityUHD || s.SearchString != "Another Name" {
+	if s, _ := e.st.Series(ctx, id); !slices.Equal(s.Resolutions, tv.Resolutions{tv.ResolutionUHD}) || s.SearchString != "Another Name" {
 		t.Errorf("held changes weren't saved: %+v", s.Subscription)
 	}
 	if sc := pending(); !sc.empty() {
@@ -879,14 +889,19 @@ func TestUpdateSubscriptionDeferred(t *testing.T) {
 	}
 
 	// Changed and changed back is what it was.
-	change("quality", "SD")
-	change("quality", "UHD")
+	change("resolutions", "SD")
+	change("resolutions", "UHD")
 	e.m.ReleaseDeferredCheck(id)
 	if sc := pending(); !sc.empty() {
 		t.Errorf("changing and changing back asked for %+v, want nothing", sc)
 	}
 
 	// Each search setting counts on its own.
+	change("dynamic_range", "SDR")
+	e.m.ReleaseDeferredCheck(id)
+	if sc := pending(); !sc.forced(id) {
+		t.Errorf("changing only the dynamic range asked for %+v, want a forced check", sc)
+	}
 	change("audio", "fr")
 	e.m.ReleaseDeferredCheck(id)
 	if sc := pending(); !sc.forced(id) {
@@ -906,7 +921,7 @@ func TestUpdateSubscriptionDeferred(t *testing.T) {
 	}
 
 	// A series paused by the time the changes are released isn't searched.
-	change("quality", "SD")
+	change("resolutions", "SD")
 	change("paused", "true")
 	e.m.ReleaseDeferredCheck(id)
 	if sc := pending(); !sc.empty() {
@@ -920,7 +935,7 @@ func TestUpdateSubscriptionDeferredTimesOut(t *testing.T) {
 	e := newEnv(t, 1)
 	e.m.deferredWait = 30 * time.Millisecond
 	id := e.series()
-	if _, err := e.m.UpdateSubscriptionDeferred(context.Background(), id, map[string]string{"quality": "UHD"}); err != nil {
+	if _, err := e.m.UpdateSubscriptionDeferred(context.Background(), id, map[string]string{"resolutions": "UHD"}); err != nil {
 		t.Fatal(err)
 	}
 	e.waitFor("the held check", func() bool {

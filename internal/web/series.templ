@@ -233,7 +233,7 @@ templ settingsOpener() {
 		ID:      "series-settings-open",
 		//Variant: button.VariantSecondary,
 		Attributes: mergeAttrs(drawer.TriggerFor(settingsDrawerID), templ.Attributes{
-			"title": "The series' quality, audio, and where its files go",
+			"title": "The series' resolutions, audio, and where its files go",
 		}),
 	}) {
 		@icon.SlidersHorizontal(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
@@ -246,7 +246,7 @@ templ settingsOpener() {
 // Each field saves itself when it changes, so there's no Save button.
 templ seriesSettings(s settingsView) {
 	<div class="grid gap-4 rounded-lg border border-border bg-card p-4">
-		@settingField(s, "quality")
+		@settingField(s, "range")
 		@settingField(s, "paused")
 		@settingField(s, "audio")
 	</div>
@@ -330,8 +330,8 @@ templ alsoKnownAs(s settingsView) {
 // settingField is one setting, as its own small form, which is what a save answers with.
 templ settingField(s settingsView, field string) {
 	switch field {
-		case "quality":
-			@choiceSetting(s, field, "Quality", choiceSegmented, markChosen(qualityChoices, s.value(field)), "")
+		case "range":
+			@rangeSettings(s)
 		case "identifier":
 			@choiceSetting(s, field, "Releases name episodes by", choiceSegmented, markChosen(identifierChoices, s.value(field)), "")
 		case "paused":
@@ -488,6 +488,31 @@ templ choiceSetting(s settingsView, field, label string, layout choiceLayout, op
 			@choiceCards(field, layout, options, templ.Attributes{"data-setting": true})
 		</div>
 		@settingNotes(s, field, hint)
+	}
+}
+
+// rangeSettings are the series' resolutions and dynamic range, a row of boxes each, which save
+// as boxes are toggled. They're one element because the warnings under them depend on both,
+// so saving either answers with the two.
+templ rangeSettings(s settingsView) {
+	<div id={ settingID("range") } data-range class="grid gap-3">
+		@toggleSetting(s, "resolutions", "Resolution", markToggled(resolutionChoices, rangeValues(s.Series.Resolutions)),
+			"At least one resolution is needed")
+		@toggleSetting(s, "dynamic_range", "Dynamic range", markToggled(dynamicRangeChoices, rangeValues(s.Series.DynamicRange)),
+			"At least one dynamic range is needed")
+		@rangeNotes()
+	</div>
+}
+
+// toggleSetting is a setting that's a list chosen from a row of boxes. It saves like a choice,
+// once the clicking has gone quiet.
+templ toggleSetting(s settingsView, field, label string, options []choice, lone string) {
+	@settingFormOn(s, field, choiceTrigger) {
+		<div role="group" aria-labelledby={ settingID(field) + "-label" } aria-describedby={ settingDescribedBy(s, field, false) } class={ settingBusy }>
+			@settingTitle(field, label, "", false)
+			@toggleCards(field, options, lone, templ.Attributes{"data-setting": true})
+		</div>
+		@settingNotes(s, field, "")
 	}
 }
 

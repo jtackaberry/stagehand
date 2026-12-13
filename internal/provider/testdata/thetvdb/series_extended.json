@@ -68,7 +68,26 @@
     "country": null,
     "originalNetwork": {
       "name": "HBO",
-      "country": "usa"
-    }
+      "country": "usa",
+      "tagOptions": [
+        {
+          "tag": 24,
+          "tagName": "Company Type",
+          "name": "Premium Cable"
+        }
+      ]
+    },
+    "tags": [
+      {
+        "tag": 15,
+        "tagName": "Plot Characteristics",
+        "name": "Betrayal"
+      },
+      {
+        "tag": 3,
+        "tagName": "TV Type or Format",
+        "name": "Story-based Drama"
+      }
+    ]
   }
 }

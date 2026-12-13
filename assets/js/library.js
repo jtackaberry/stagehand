@@ -13,12 +13,12 @@ const defaultSort = 'name-asc';
 
 /**
  * The columns that can be sorted by, which are the names the rows' data-* attributes carry.
- * Qualities, and the two counts, are numbers, and sort the biggest first when first clicked.
+ * Resolutions, and the two counts, are numbers, and sort the biggest first when first clicked.
  */
 const columns = {
   name: { numeric: false },
   status: { numeric: false },
-  quality: { numeric: true },
+  resolution: { numeric: true },
   have: { numeric: true },
   need: { numeric: true },
 };

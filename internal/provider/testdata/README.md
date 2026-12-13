@@ -22,7 +22,9 @@ exist so the client code can be tested against real-world data.
 
 All were captured on 2026-09-07, except the `originalCountry`, `country` and `originalNetwork`
 fields of `thetvdb/series_extended.json`, which were added from a capture of the same request on
-2026-11-29 when the client started reading them, and the two image responses, captured on 2026-12-02. The
+2026-11-29 when the client started reading them, the two image responses, captured on 2026-12-02, and the
+`originalNetwork.tagOptions` and `tags` of `thetvdb/series_extended.json` and the `network` and
+`webChannel` of `tvmaze/show.json`, added from captures of the same requests on 2026-12-13. The
 TheTVDB one keeps only the fields the client reads.
 
 There is no login fixture, since a real login response contains a working credential, so

@@ -99,6 +99,8 @@ type tvdbSeriesExtended struct {
 	OriginalCountry string       `json:"originalCountry"`
 	Country         string       `json:"country"`
 	OriginalNetwork *tvdbCompany `json:"originalNetwork"`
+	// Tags classify the series, by plot, setting, format and more; see formats.
+	Tags []tvdbTag `json:"tags"`
 	// Which language names are in, and which translations exist. See thetvdb_language.go.
 	OriginalLanguage     string   `json:"originalLanguage"`
 	NameTranslations     []string `json:"nameTranslations"`
@@ -125,6 +127,58 @@ func (r *tvdbSeriesExtended) altTitles() []tv.AltTitle {
 		out = append(out, tv.AltTitle{Name: a.Name, Language: theTVDBOriginalLanguage(a.Language)})
 	}
 	return out
+}
+
+// tvdbTag is one of TheTVDB's tag options: Name is the option ("SVOD", "Late Night"), and Tag
+// the id of the tag it's an option of, which TagName names.
+type tvdbTag struct {
+	Tag     int64  `json:"tag"`
+	TagName string `json:"tagName"`
+	Name    string `json:"name"`
+}
+
+// TheTVDB's tag ids. They're read by id, since the names are display text.
+const (
+	// theTVDBFormatTag is "TV Type or Format", on series: "Late Night", "Docuseries" and so on.
+	theTVDBFormatTag = 3
+	// theTVDBCompanyTypeTag is "Company Type", on networks: "SVOD", "Premium Cable" and so on.
+	theTVDBCompanyTypeTag = 24
+)
+
+// formats are the series' format tags, in lower case.
+func (r *tvdbSeriesExtended) formats() []string {
+	var out []string
+	for _, t := range r.Tags {
+		if name := strings.ToLower(strings.TrimSpace(t.Name)); t.Tag == theTVDBFormatTag && name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// distribution reads the original network's Company Type. It's set for most US networks and
+// few others, so unknown is common.
+func (r *tvdbSeriesExtended) distribution() Distribution {
+	if r.OriginalNetwork == nil {
+		return DistributionUnknown
+	}
+	for _, t := range r.OriginalNetwork.TagOptions {
+		if t.Tag != theTVDBCompanyTypeTag {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(t.Name)) {
+		case "svod":
+			return DistributionStreaming
+		case "premium cable":
+			return DistributionPremium
+		case "":
+			continue
+		default:
+			// AVOD, Basic Cable and Linear Cable, and anything TheTVDB adds later.
+			return DistributionOther
+		}
+	}
+	return DistributionUnknown
 }
 
 // tvdbStatus is where a series is in its life, as TheTVDB words it.
@@ -455,6 +509,8 @@ func (t *TheTVDB) Series(ctx context.Context, id, ordering string) (*Series, err
 		OriginalLanguage: theTVDBOriginalLanguage(record.OriginalLanguage),
 		AltTitles:        record.altTitles(),
 		Orderings:        record.orderings(),
+		Formats:          record.formats(),
+		Distribution:     record.distribution(),
 	}
 	for _, genre := range record.Genres {
 		if name := strings.ToLower(strings.TrimSpace(genre.Name)); name != "" {

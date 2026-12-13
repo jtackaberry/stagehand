@@ -13,7 +13,8 @@ import (
 
 // Criteria is what a file must satisfy to be kept.
 type Criteria struct {
-	Quality tv.Quality
+	// Resolutions are the classes of resolution the file may be. Empty accepts any.
+	Resolutions tv.Resolutions
 	// Languages are the acceptable audio languages, in any form NormalizeLanguage accepts.
 	// Any one of them will do: preference order is the searcher's business, not the gate's.
 	// Empty accepts any language.
@@ -66,7 +67,7 @@ func Verify(info *Info, c Criteria) error {
 	if len(info.Audio) == 0 {
 		return reject(GateAudio, "no audio track")
 	}
-	if err := verifyResolution(info, c.Quality); err != nil {
+	if err := verifyResolution(info, c.Resolutions); err != nil {
 		return err
 	}
 	// Some containers, live-muxed Matroska in particular, don't record a duration. Not
@@ -79,26 +80,32 @@ func Verify(info *Info, c Criteria) error {
 	return verifyLanguage(info, c)
 }
 
-func verifyResolution(info *Info, q tv.Quality) error {
+func verifyResolution(info *Info, rs tv.Resolutions) error {
+	if len(rs) == 0 {
+		return nil
+	}
 	// Take the tallest track: files sometimes carry a thumbnail track beside the real one.
 	v := slices.MaxFunc(info.Video, func(a, b VideoTrack) int { return a.Height - b.Height })
-	var ok bool
-	switch q {
-	case tv.QualitySD:
-		// SD has a ceiling because it's the one quality where better is wrong.
-		ok = v.Height >= 240 && v.Height <= 540
-	case tv.QualityHD:
-		// Loose enough to take both 720p and 1080p, including cropped encodes.
-		ok = v.Height >= 600
-	case tv.QualityUHD:
-		ok = v.Height >= 1600
-	default:
-		ok = true
-	}
-	if !ok {
-		return reject(GateResolution, "%dx%d doesn't satisfy %s", v.Width, v.Height, q)
+	class := resolutionClass(v.Height)
+	if class == "" || !slices.Contains(rs, class) {
+		return reject(GateResolution, "%dx%d isn't among %s", v.Width, v.Height, rs)
 	}
 	return nil
+}
+
+// resolutionClass is the class a picture height belongs to, empty for one that's in none: too
+// small to be an episode, or between SD and HD. HD is loose enough to take both 720p and
+// 1080p, including cropped encodes.
+func resolutionClass(height int) tv.Resolution {
+	switch {
+	case height >= 1600:
+		return tv.ResolutionUHD
+	case height >= 600:
+		return tv.ResolutionHD
+	case height >= 240 && height <= 540:
+		return tv.ResolutionSD
+	}
+	return ""
 }
 
 func verifyLanguage(info *Info, c Criteria) error {

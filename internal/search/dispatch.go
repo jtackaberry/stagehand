@@ -90,7 +90,7 @@ func Search(ctx context.Context, searchers []Searcher, req Request, sc *Scoring)
 // prepare fills in what the dispatcher computes: aliases, the size floor and the date floor.
 func prepare(req Request, sc *Scoring) Request {
 	req.Series.Runtime = runtimeOr(req.Series.Runtime)
-	req.MinSize = sc.MinSize(req.Series.Quality, req.Series.Runtime)
+	req.MinSize = sc.MinSize(req.Series.Resolutions, req.Series.Runtime)
 	req.Episodes = slices.Clone(req.Episodes)
 	req.NotBefore = time.Time{}
 	for i := range req.Episodes {

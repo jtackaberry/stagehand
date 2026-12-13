@@ -309,11 +309,23 @@ templ addFormFields(f addForm) {
 			@choiceCards("catalogue", choiceStacked, catalogueChoices(f), nil)
 			@fieldError(f, "catalogue")
 		</fieldset>
-		<fieldset aria-describedby={ describedBy(f, "quality") }>
-			<legend class="mb-1 text-sm font-medium">Quality</legend>
-			@choiceCards("quality", choiceSegmented, markChosen(qualityChoices, f.Quality), nil)
-			@fieldError(f, "quality")
-		</fieldset>
+		<input type="hidden" name="range_rule" value={ f.RangeRule }/>
+		<div data-range class="grid gap-3">
+			<fieldset aria-describedby={ describedBy(f, "resolutions") }>
+				<legend class="mb-1 text-sm font-medium">Resolution</legend>
+				@toggleCards("resolutions", markToggled(resolutionChoices, f.Resolutions), "At least one resolution is needed", nil)
+				@fieldError(f, "resolutions")
+			</fieldset>
+			<fieldset aria-describedby={ describedBy(f, "dynamic_range") }>
+				<legend class="mb-1 text-sm font-medium">Dynamic range</legend>
+				@toggleCards("dynamic_range", markToggled(dynamicRangeChoices, f.DynamicRange), "At least one dynamic range is needed", nil)
+				@fieldError(f, "dynamic_range")
+			</fieldset>
+			@rangeNotes()
+			if f.RangeRule != "" {
+				<p class="text-xs text-muted-foreground">{ "Defaults for " + f.RangeRule }</p>
+			}
+		</div>
 		<fieldset aria-describedby={ describedBy(f, "identifier") }>
 			<legend class="mb-1 text-sm font-medium">Releases name episodes by</legend>
 			@choiceCards("identifier", choiceSegmented, identifierChoicesFor(f), nil)

@@ -142,7 +142,7 @@ func TestUnfoundFacts(t *testing.T) {
 			ep.Provider, ep.ProviderID, ep.Season, ep.Episode = "a", name+strconv.Itoa(i), 1, i+1
 			r.Episodes.Groups = append(r.Episodes.Groups, tv.EpisodeGroup{Members: []tv.ProviderEpisode{ep}})
 		}
-		sub := tv.Subscription{Preferred: "a", Quality: tv.QualityHD, Path: name, Identifier: tv.IdentifierEpcode,
+		sub := tv.Subscription{Preferred: "a", Resolutions: tv.Resolutions{tv.ResolutionHD}, DynamicRange: tv.AllDynamicRanges, Path: name, Identifier: tv.IdentifierEpcode,
 			Paused: paused}
 		id, err := e.st.AddSeries(ctx, sub, r)
 		if err != nil {

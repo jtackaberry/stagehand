@@ -287,3 +287,25 @@
 .versions-list.is-collapsed > li {
   display: none;
 }
+
+/* The notes under a series' resolutions and dynamic range. Each is hidden until the boxes
+   checked in its [data-range] make it apply, so they follow every click, on the Add series form
+   as in the settings, without a request. A row is never empty, so "no SDR" means only HDR.
+
+   The warning has a reason per case and shows when any applies: HDR with neither UHD nor SDR,
+   and SD with HDR but no UHD. With UHD checked, SD and HDR together is just taking whatever's
+   there, which is no mistake. The reminder is HDR only alongside UHD, which is a reasonable
+   choice worth confirming, and is left out when the warning already covers it. */
+[data-range-note],
+[data-range-reason] {
+  display: none;
+}
+[data-range]:not(:has(input[value="UHD"]:checked)):not(:has(input[value="SDR"]:checked)) [data-range-reason="below-4k"],
+[data-range]:not(:has(input[value="UHD"]:checked)):has(input[value="SD"]:checked):has(input[value="DV"]:checked, input[value="HDR10+"]:checked, input[value="HDR"]:checked) [data-range-reason="sd-hdr"] {
+  display: block;
+}
+[data-range]:not(:has(input[value="UHD"]:checked)):not(:has(input[value="SDR"]:checked)) [data-range-note="warning"],
+[data-range]:not(:has(input[value="UHD"]:checked)):has(input[value="SD"]:checked):has(input[value="DV"]:checked, input[value="HDR10+"]:checked, input[value="HDR"]:checked) [data-range-note="warning"],
+[data-range]:has(input[value="UHD"]:checked):not(:has(input[value="SDR"]:checked)) [data-range-note="skip-sdr"] {
+  display: grid;
+}

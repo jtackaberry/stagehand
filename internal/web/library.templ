@@ -25,7 +25,7 @@ type libraryColumn struct {
 var libraryColumns = []libraryColumn{
 	{"name", "Name", false},
 	{"status", "Status", false},
-	{"quality", "Quality", false},
+	{"resolution", "Resolution", false},
 	{"have", "Have", true},
 	{"need", "Wanted", true},
 }
@@ -125,7 +125,7 @@ templ libraryRowItem(r libraryRow, index int) {
 		data-index={ itoa(index) }
 		data-name={ lower(r.Name) }
 		data-status={ lower(r.Status) }
-		data-quality={ itoa(r.QualityRank) }
+		data-resolution={ itoa(r.ResolutionRank) }
 		data-have={ itoa(r.Have) }
 		data-need={ itoa(r.Wanted) }
 		class={ libraryRowClass, libraryCols }
@@ -140,7 +140,7 @@ templ libraryRowItem(r libraryRow, index int) {
 		<div role="cell">
 			<span class={ "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", familyTone(r.StatusFamily) }>{ r.Status }</span>
 		</div>
-		<div role="cell" class="text-sm text-foreground/80">{ r.Quality }</div>
+		<div role="cell" class="text-sm text-foreground/80">{ r.Resolutions }</div>
 		// The counts name themselves on phones, where there's no heading above them.
 		<div role="cell" class="text-sm text-foreground/90 tabular-nums sm:text-right">
 			{ itoa(r.Have) }<span class="text-foreground/80 sm:hidden">{ " have" }</span>

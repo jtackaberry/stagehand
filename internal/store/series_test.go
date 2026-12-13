@@ -37,7 +37,7 @@ func refresh(name string, eps ...epSpec) tv.SeriesRefresh {
 }
 
 func subscription() tv.Subscription {
-	return tv.Subscription{Preferred: "a", Quality: tv.QualityHD, Path: "Some Show", Identifier: tv.IdentifierEpcode,
+	return tv.Subscription{Preferred: "a", Resolutions: tv.Resolutions{tv.ResolutionHD}, DynamicRange: tv.AllDynamicRanges, Path: "Some Show", Identifier: tv.IdentifierEpcode,
 		WarnConflicts: true}
 }
 

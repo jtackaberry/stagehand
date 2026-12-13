@@ -38,7 +38,7 @@ func TestPublishes(t *testing.T) {
 	}
 	expect("queue", func(ev events.Event) bool { return ev.Topic == events.TopicQueue })
 
-	if _, err := e.m.UpdateSubscription(ctx, id, map[string]string{"quality": "UHD"}); err != nil {
+	if _, err := e.m.UpdateSubscription(ctx, id, map[string]string{"resolutions": "UHD"}); err != nil {
 		t.Fatal(err)
 	}
 	expect("series", func(ev events.Event) bool { return ev.Topic == events.TopicSeries && ev.SeriesID == id })

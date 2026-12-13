@@ -46,8 +46,12 @@ type tvmazeShow struct {
 		Time string   `json:"time"`
 		Days []string `json:"days"`
 	} `json:"schedule"`
-	Image     *tvmazeImage `json:"image"`
-	Externals struct {
+	Image *tvmazeImage `json:"image"`
+	// Network is the broadcaster or cable channel the show first aired on, and WebChannel the
+	// streaming service. Only their presence is read; see distribution.
+	Network    *struct{} `json:"network"`
+	WebChannel *struct{} `json:"webChannel"`
+	Externals  struct {
 		TheTVDB int64  `json:"thetvdb"`
 		IMDB    string `json:"imdb"`
 		TVRage  int64  `json:"tvrage"`
@@ -59,6 +63,19 @@ type tvmazeShow struct {
 			Name string `json:"name"`
 		} `json:"akas"`
 	} `json:"_embedded"`
+}
+
+// distribution tells a streaming original from the rest. TVmaze can't say which networks are
+// premium cable, so those are DistributionOther like any network. A show with both is taken by
+// its network, which is where it airs first in every case seen.
+func (s *tvmazeShow) distribution() Distribution {
+	switch {
+	case s.Network != nil:
+		return DistributionOther
+	case s.WebChannel != nil:
+		return DistributionStreaming
+	}
+	return DistributionUnknown
 }
 
 type tvmazeImage struct {
@@ -293,6 +310,7 @@ func (t *TVmaze) Series(ctx context.Context, id, ordering string) (*Series, erro
 	if t := strings.ToLower(strings.TrimSpace(show.Type)); t != "" && t != "scripted" && !slices.Contains(series.Genres, t) {
 		series.Genres = append(series.Genres, t)
 	}
+	series.Distribution = show.distribution()
 	for kind, id := range show.refs() {
 		series.Refs[kind] = id
 	}

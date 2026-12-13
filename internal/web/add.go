@@ -282,9 +282,14 @@ func (w *Web) handleAddBanner(rw http.ResponseWriter, r *http.Request) {
 // a form that comes back with an error says what they typed, not what we made of it.
 type addForm struct {
 	Provider, ID string
-	Catalogue    string
-	Quality      string
-	Identifier   string
+	Catalogue string
+	// Resolutions and DynamicRange are the boxes checked in each row.
+	Resolutions  []string
+	DynamicRange []string
+	// RangeRule says which kind of series the resolutions and dynamic range were defaulted
+	// for, as the preview worked it out. Like Auto, it's only read back to say so again.
+	RangeRule  string
+	Identifier string
 	Audio        string
 	// Auto is the identifier "automatic" means for this series, as the preview worked it out.
 	// The page only reads it back to say so again beside a field that came back with an error.
@@ -297,16 +302,29 @@ type addForm struct {
 
 // newAddForm is the form for a series, with the options the command line would use.
 func newAddForm(p *manager.SeriesPreview) addForm {
-	return addForm{Provider: p.Provider, ID: p.ID, Catalogue: string(library.CatalogueNone), Quality: string(tv.QualityHD),
+	return addForm{Provider: p.Provider, ID: p.ID, Catalogue: string(library.CatalogueNone),
+		Resolutions: rangeValues(p.Range.Resolutions), DynamicRange: rangeValues(p.Range.DynamicRange), RangeRule: p.Range.Rule,
 		Auto: string(p.Identifier), DefaultAudio: strings.Join(p.DefaultAudio, ", ")}
 }
 
 func addFormFrom(values url.Values) addForm {
 	return addForm{
 		Provider: strings.TrimSpace(values.Get("provider")), ID: strings.TrimSpace(values.Get("id")),
-		Catalogue: values.Get("catalogue"), Quality: values.Get("quality"), Identifier: values.Get("identifier"),
+		Catalogue: values.Get("catalogue"), Resolutions: nonEmpty(values["resolutions"]),
+		DynamicRange: nonEmpty(values["dynamic_range"]), RangeRule: values.Get("range_rule"), Identifier: values.Get("identifier"),
 		Audio: joinAudio(values["audio"]), Auto: values.Get("auto"), DefaultAudio: values.Get("default_audio"),
 	}
+}
+
+// nonEmpty is the values that aren't blank, which drops the hidden one a row of boxes sends.
+func nonEmpty(values []string) []string {
+	var out []string
+	for _, v := range values {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // request turns the form into what the library adds a series by, or says what's wrong with
@@ -322,8 +340,11 @@ func (f *addForm) request() (library.AddRequest, bool) {
 	if req.Catalogue, err = library.ParseCatalogue(f.Catalogue); err != nil {
 		fail("catalogue", err)
 	}
-	if req.Subscription.Quality, err = tv.ParseQuality(f.Quality); err != nil {
-		fail("quality", err)
+	if req.Subscription.Resolutions, err = tv.ParseResolutions(strings.Join(f.Resolutions, ",")); err != nil {
+		fail("resolutions", err)
+	}
+	if req.Subscription.DynamicRange, err = tv.ParseDynamicRanges(strings.Join(f.DynamicRange, ",")); err != nil {
+		fail("dynamic_range", err)
 	}
 	// Empty is automatic, which the library decides from the series' genres.
 	if strings.TrimSpace(f.Identifier) != "" {
@@ -361,7 +382,7 @@ func (w *Web) handleAdd(rw http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Info("add series from the web UI", "provider", req.Provider, "id", req.ID, "catalogue", req.Catalogue,
-		"quality", req.Subscription.Quality)
+		"resolutions", req.Subscription.Resolutions.String(), "dynamic_range", req.Subscription.DynamicRange.String())
 	fut, err := w.manager.AddSeries(r.Context(), req)
 	if err != nil {
 		actionError(rw, "Couldn't add the series", err)

@@ -121,6 +121,11 @@ type Series struct {
 	// fetch carries so storing the series stores them too. Empty when the provider didn't
 	// say, which isn't the same as saying there's only the one.
 	Orderings []Ordering `json:"orderings,omitempty"`
+	// Formats are the provider's words for the kind of programme the series is, beyond its
+	// genres (TheTVDB's "late night", say), in lower case.
+	Formats []string `json:"formats,omitempty"`
+	// Distribution is how the series first reached its audience, as far as the provider says.
+	Distribution Distribution `json:"distribution,omitempty"`
 
 	// Refs holds the cross-references this provider published. Worth storing: they make
 	// working out that two providers mean the same series a lookup rather than a guess.
@@ -128,6 +133,22 @@ type Series struct {
 
 	Episodes []Episode `json:"episodes,omitempty"`
 }
+
+// Distribution is how a series first reached its audience, which is the best hint a provider
+// gives of how it was made: a subscription streaming service's own series are mostly made in
+// 4K with HDR, and premium cable's often are.
+type Distribution string
+
+const (
+	// DistributionUnknown is a provider that didn't say.
+	DistributionUnknown Distribution = ""
+	// DistributionStreaming is a subscription streaming service's own series.
+	DistributionStreaming Distribution = "streaming"
+	// DistributionPremium is premium cable, HBO and the like.
+	DistributionPremium Distribution = "premium"
+	// DistributionOther is everything else: broadcast, basic cable, free streaming.
+	DistributionOther Distribution = "other"
+)
 
 // Episode is one episode as a provider describes it.
 type Episode struct {

@@ -61,20 +61,47 @@ var defaultModifiers = map[string]int{
 	"web-rip": 2,
 }
 
-// resolutionFit is how well each resolution suits each quality, 3 best. Under HD a 2160p
-// release is a last resort rather than refused, so an episode only out in 4K still gets got.
-var resolutionFit = map[tv.Quality][4]int{
-	//               SD 720 1080 2160
-	tv.QualityUHD: {0, 1, 2, 3},
-	tv.QualityHD:  {0, 2, 3, 1},
-	tv.QualitySD:  {3, 2, 1, 0},
-	tv.QualityAny: {0, 1, 2, 3},
+// classOf is the class of resolution a subscription accepts that a release's belongs to.
+func classOf(r Resolution) tv.Resolution {
+	switch r {
+	case Res2160:
+		return tv.ResolutionUHD
+	case Res720, Res1080:
+		return tv.ResolutionHD
+	}
+	return tv.ResolutionSD
 }
 
-// refused reports the resolutions a quality won't take at all. A zero fit alone isn't refusal:
-// Any and HD both rank SD last but accept it.
-func refused(q tv.Quality, r Resolution) bool {
-	return (q == tv.QualityUHD && r == ResSD) || (q == tv.QualitySD && r == Res2160)
+// refused reports whether a series won't take a resolution at all: one outside its
+// resolutions. A series that doesn't say takes them all.
+func refused(rs tv.Resolutions, r Resolution) bool {
+	return len(rs) > 0 && !slices.Contains(rs, classOf(r))
+}
+
+// TEMPORARY, until ranking scores a resolution by its place in the series' resolutions (the
+// ranking half of the resolutions work removes this). Until then a list ranks as the single
+// quality it comes closest to: any list with UHD as UHD, else HD, else SD, and all three as
+// Any. Refusal already follows the list (see refused), so verification and ranking agree on
+// what's acceptable.
+var legacyFit = map[string][4]int{
+	//       SD 720 1080 2160
+	"UHD": {0, 1, 2, 3},
+	"HD":  {0, 2, 3, 1},
+	"SD":  {3, 2, 1, 0},
+	"Any": {0, 1, 2, 3},
+}
+
+// legacyQuality is the quality a list of resolutions ranks as; see legacyFit.
+func legacyQuality(rs tv.Resolutions) string {
+	switch {
+	case len(rs) == 0 || len(rs) == len(tv.AllResolutions):
+		return "Any"
+	case slices.Contains(rs, tv.ResolutionUHD):
+		return "UHD"
+	case slices.Contains(rs, tv.ResolutionHD):
+		return "HD"
+	}
+	return "SD"
 }
 
 type modifier struct {
@@ -135,11 +162,11 @@ func NewScoring(cfg config.Scoring) (*Scoring, error) {
 }
 
 // MinSize is the smallest file worth asking a searcher for, in bytes: the lowest size floor
-// among the resolutions the quality accepts.
-func (sc *Scoring) MinSize(q tv.Quality, runtime int) int64 {
+// among the resolutions the series accepts.
+func (sc *Scoring) MinSize(rs tv.Resolutions, runtime int) int64 {
 	floor := math.Inf(1)
 	for r := ResSD; r <= Res2160; r++ {
-		if !refused(q, r) {
+		if !refused(rs, r) {
 			floor = min(floor, sc.sizes[r].Min)
 		}
 	}
@@ -176,10 +203,10 @@ type Score struct {
 	// InBand is set when the size is sensible for the file's resolution. It outranks
 	// resolution so that a 40 GB 1080p file loses to a reasonable 720p one.
 	InBand bool `json:"in_band"`
-	// Resolution is how well the resolution suits the subscription's quality, 3 best.
-	Resolution     int        `json:"resolution"`
-	ResolutionName Resolution `json:"resolution_name"`
-	Quality        tv.Quality `json:"quality"`
+	// Resolution is how well the resolution suits the subscription's resolutions, 3 best.
+	Resolution     int            `json:"resolution"`
+	ResolutionName Resolution     `json:"resolution_name"`
+	Resolutions    tv.Resolutions `json:"resolutions,omitempty"`
 	// Language is how early the release's audio comes in the subscription's audio
 	// preference: 3 for the first language, 2 for the second, 1 for any later one, 0 for
 	// none; see languageOf. It outranks codec tags because a DTS track in a language you
@@ -298,12 +325,9 @@ func (sc *Scoring) Score(c tv.Candidate, m Match, series SeriesRef) Score {
 	s := Score{
 		Strict:        !m.Possible,
 		ExtraWords:    strings.Join(m.Extra, " "),
-		Quality:       series.Quality,
+		Resolutions:   series.Resolutions,
 		SingleEpisode: m.Span == 1,
 		FilenameMatch: m.ByFilename,
-	}
-	if s.Quality == "" {
-		s.Quality = tv.QualityAny
 	}
 	toks := tokenize(c.Filename)
 	toks = toks[min(m.TagsFrom, len(toks)):]
@@ -316,9 +340,9 @@ func (sc *Scoring) Score(c tv.Candidate, m Match, series SeriesRef) Score {
 
 	res := resolutionOf(toks)
 	s.ResolutionName = res
-	s.Resolution = resolutionFit[s.Quality][res]
-	if refused(s.Quality, res) && s.Disqualified == "" {
-		s.Disqualified = fmt.Sprintf("%s isn't acceptable for quality %s", res, s.Quality)
+	s.Resolution = legacyFit[legacyQuality(s.Resolutions)][res]
+	if refused(s.Resolutions, res) && s.Disqualified == "" {
+		s.Disqualified = fmt.Sprintf("%s isn't among this series' resolutions (%s)", res, s.Resolutions)
 	}
 
 	s.LanguageTag, s.Language = languageOf(toks, series.Audio, series.Original)

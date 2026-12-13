@@ -87,7 +87,10 @@ once per batch. Kodi rescans the series' directories (or everything, without
 - Add a daily show whose releases are named by date: `stagehand series add tvmaze:<id> --identifier date`
 - List subscriptions: `stagehand series list`
 - Show a series' settings, including its resolved audio preference: `stagehand series show 3`
-- Change quality: `stagehand series set 3 quality=UHD`
+- Change the resolutions it accepts, most preferred first: `stagehand series set 3 resolutions=UHD,HD`
+- Accept only standard dynamic range: `stagehand series set 3 dynamic_range=SDR` (from `DV`, `HDR10+`,
+  `HDR` and `SDR`). A new series gets both from what the provider says about it, unless
+  `series add` is given `--resolutions` or `--dynamic-range`.
 - Prefer an English dub, falling back to the original audio: `stagehand series set 3 audio=en,original`
 - Search under other spellings: `stagehand series set 3 "search_string=Sousou no Frieren,Frieren"`
 - Pause, so nothing is searched or downloaded: `stagehand series set 3 paused=true`
@@ -199,4 +202,4 @@ keep without editing the file.
 ## Looking inside a file
 
 - Show a file's container, tracks and languages: `stagehand probe file.mkv`
-- Check it the way a download is checked: `stagehand probe file.mkv --verify --quality HD --lang en,ja --original jpn`
+- Check it the way a download is checked: `stagehand probe file.mkv --verify --resolutions HD --lang en,ja --original jpn`

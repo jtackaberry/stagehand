@@ -43,7 +43,8 @@ type SeriesRef struct {
 	AltTitles []string
 	// Runtime is in minutes.
 	Runtime int
-	Quality tv.Quality
+	// Resolutions are the series' accepted resolutions, most preferred first. Empty accepts any.
+	Resolutions tv.Resolutions
 	// Audio is the acceptable audio languages as ISO 639-2/T codes, most preferred first.
 	Audio []string
 	// Original is the language the series was made in, which an untagged release is taken

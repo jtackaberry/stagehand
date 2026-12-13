@@ -208,3 +208,53 @@ func TestSnapshotPruning(t *testing.T) {
 		}
 	}
 }
+
+// A series' quality becomes the resolutions it named, Any becomes all three, and every series
+// accepts every dynamic range, since nothing filtered on it before.
+func TestMigrateQualityToResolutions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := &Store{path: filepath.Join(t.TempDir(), "tv.db")}
+	if err := s.openPools(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	migrations, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(keep func(v int) bool) {
+		for _, m := range migrations {
+			if keep(m.version) {
+				if err := s.apply(ctx, m); err != nil {
+					t.Fatalf("%04d: %v", m.version, err)
+				}
+			}
+		}
+	}
+	apply(func(v int) bool { return v < 7 })
+	want := map[string]string{"UHD": "UHD", "HD": "HD", "SD": "SD", "Any": "UHD,HD,SD"}
+	for quality := range want {
+		if _, err := s.writer.ExecContext(ctx, `INSERT INTO series (preferred, quality, path, name, added_at)
+			VALUES ('a', ?, ?, ?, '2026-01-01T00:00:00Z')`, quality, quality, quality); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(func(v int) bool { return v == 7 })
+
+	all, err := s.ListSeries(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != len(want) {
+		t.Fatalf("%d series after migrating, want %d", len(all), len(want))
+	}
+	for _, sr := range all {
+		if got := sr.Resolutions.String(); got != want[sr.Name] {
+			t.Errorf("quality %s became resolutions %s, want %s", sr.Name, got, want[sr.Name])
+		}
+		if got := sr.DynamicRange.String(); got != "DV,HDR10+,HDR,SDR" {
+			t.Errorf("quality %s has dynamic range %s, want all four", sr.Name, got)
+		}
+	}
+}

@@ -29,12 +29,12 @@ var (
 	}
 
 	probeFlags struct {
-		bytes     int64
-		verify    bool
-		quality   string
-		languages []string
-		original  string
-		name      string
+		bytes       int64
+		verify      bool
+		resolutions string
+		languages   []string
+		original    string
+		name        string
 	}
 )
 
@@ -42,7 +42,7 @@ func init() {
 	f := probeCmd.Flags()
 	f.Int64Var(&probeFlags.bytes, "bytes", 0, `pretend only the first N bytes have arrived`)
 	f.BoolVar(&probeFlags.verify, "verify", false, `apply the verification gates`)
-	f.StringVar(&probeFlags.quality, "quality", "Any", `quality to verify against: UHD, HD, SD or Any`)
+	f.StringVar(&probeFlags.resolutions, "resolutions", "", `resolutions to verify against, comma-separated: UHD, HD, SD (default: any)`)
 	f.StringSliceVar(&probeFlags.languages, "lang", nil, `acceptable audio languages, comma-separated`)
 	f.StringVar(&probeFlags.original, "original", "", `the series' original language, which untagged audio is taken to be`)
 	f.StringVar(&probeFlags.name, "name", "", `release filename for the dubbed check (default: the file's name)`)
@@ -50,9 +50,12 @@ func init() {
 }
 
 func runProbe(cmd *cobra.Command, args []string) error {
-	quality, err := tv.ParseQuality(probeFlags.quality)
-	if err != nil {
-		return usageErrorf("%v", err)
+	var resolutions tv.Resolutions
+	if probeFlags.resolutions != "" {
+		var err error
+		if resolutions, err = tv.ParseResolutions(probeFlags.resolutions); err != nil {
+			return usageErrorf("--resolutions: %v", err)
+		}
 	}
 	src, f, err := media.OpenFile(args[0], probeFlags.bytes)
 	if err != nil {
@@ -72,7 +75,7 @@ func runProbe(cmd *cobra.Command, args []string) error {
 			name = filepath.Base(args[0])
 		}
 		verdict = media.Verify(info, media.Criteria{
-			Quality: quality, Languages: probeFlags.languages, Original: probeFlags.original, Filename: name,
+			Resolutions: resolutions, Languages: probeFlags.languages, Original: probeFlags.original, Filename: name,
 		})
 	}
 

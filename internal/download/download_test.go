@@ -74,7 +74,7 @@ func newEnvAt(t *testing.T, episodes int, path string) *env {
 			Members: []tv.ProviderEpisode{{Provider: "a", ProviderID: strconv.Itoa(i), Season: 1, Episode: i,
 				Name: "Part " + strconv.Itoa(i), Airdate: "2020-01-0" + strconv.Itoa(i)}}})
 	}
-	sub := tv.Subscription{Preferred: "a", Quality: tv.QualityHD, Path: path, Identifier: tv.IdentifierEpcode}
+	sub := tv.Subscription{Preferred: "a", Resolutions: tv.Resolutions{tv.ResolutionHD}, DynamicRange: tv.AllDynamicRanges, Path: path, Identifier: tv.IdentifierEpcode}
 	if e.series, err = st.AddSeries(context.Background(), sub, r); err != nil {
 		t.Fatal(err)
 	}

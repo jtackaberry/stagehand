@@ -1,8 +1,11 @@
 package web
 
 import (
+	"slices"
 	"strings"
 
+	"go.urandom.ca/stagehand/internal/web/components/alert"
+	"go.urandom.ca/stagehand/internal/web/components/icon"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
@@ -28,16 +31,53 @@ type choice struct {
 	Disabled bool
 }
 
-// qualityChoices are the qualities a series can want, with the resolution each is about.
-var qualityChoices = []choice{
-	{Value: string(tv.QualityUHD), Label: "UHD", Hint: "2160p"},
-	{Value: string(tv.QualityHD), Label: "HD", Hint: "1080p"},
-	{Value: string(tv.QualitySD), Label: "SD", Hint: "480p"},
-	{Value: string(tv.QualityAny), Label: "Any", Hint: "Best found"},
+// resolutionChoices are the resolutions a series can accept, in the order a list of them is
+// written in.
+var resolutionChoices = []choice{
+	{Value: string(tv.ResolutionUHD), Label: "UHD", Hint: "2160p"},
+	{Value: string(tv.ResolutionHD), Label: "HD", Hint: "1080p / 720p"},
+	{Value: string(tv.ResolutionSD), Label: "SD", Hint: "480p"},
 }
 
-// markChosen has the choice whose value is current checked, ignoring case, since a quality
-// is stored as UHD and may be typed as uhd.
+// dynamicRangeChoices are the dynamic ranges a series can accept, in the order a list of them
+// is written in.
+var dynamicRangeChoices = []choice{
+	{Value: string(tv.DynamicRangeDV), Label: "DV", Hint: "Dolby Vision"},
+	{Value: string(tv.DynamicRangeHDR10Plus), Label: "HDR10+", Hint: "Dynamic HDR"},
+	{Value: string(tv.DynamicRangeHDR), Label: "HDR", Hint: "HDR10 / HLG"},
+	{Value: string(tv.DynamicRangeSDR), Label: "SDR", Hint: "Standard"},
+}
+
+// markToggled has the choices whose values are in chosen checked. The one left checked when
+// it's alone is marked Disabled, since a list can't be empty: it still sends its value, but
+// can't be turned off.
+func markToggled(options []choice, chosen []string) []choice {
+	out := make([]choice, len(options))
+	n := 0
+	for i, o := range options {
+		o.Checked = slices.ContainsFunc(chosen, func(c string) bool { return strings.EqualFold(c, o.Value) })
+		if o.Checked {
+			n++
+		}
+		out[i] = o
+	}
+	for i := range out {
+		out[i].Disabled = out[i].Checked && n == 1
+	}
+	return out
+}
+
+// rangeValues is a list of resolutions or dynamic ranges as the values of its choices.
+func rangeValues[T ~string](list []T) []string {
+	out := make([]string, len(list))
+	for i, v := range list {
+		out[i] = string(v)
+	}
+	return out
+}
+
+// markChosen has the choice whose value is current checked, ignoring case, since a value may
+// be stored as epcode and typed as Epcode.
 func markChosen(options []choice, current string) []choice {
 	out := make([]choice, len(options))
 	for i, o := range options {
@@ -110,4 +150,79 @@ templ choiceCards(name string, layout choiceLayout, options []choice, attrs temp
 			}
 		</div>
 	}
+}
+
+// toggleCards are the checkboxes of a list of choices, each in a card like choiceCards' that
+// shows whether it's chosen. Any number may be chosen but none: the last one left is
+// aria-disabled, which keeps it sending its value where disabled wouldn't, and a click on it
+// is refused (range.js), which keeps the list from emptying before the server says so. The
+// hidden empty value ahead of the boxes means the form names the field even with none
+// checked, so a save always says which setting it's for. lone is the tooltip on the last one.
+templ toggleCards(name string, options []choice, lone string, attrs templ.Attributes) {
+	<input type="hidden" name={ name } value=""/>
+	<div class={ "grid gap-2", choiceColumns(len(options)) } data-range-row data-lone-title={ lone }>
+		for _, o := range options {
+			<label
+				class="flex min-w-0 cursor-pointer flex-col items-center justify-center rounded-lg border border-border px-1.5 py-2 text-center transition-colors hover:bg-accent/40 has-checked:border-primary/40 has-checked:bg-accent/60 has-focus-visible:ring-2 has-focus-visible:ring-ring has-[[aria-disabled=true]]:cursor-not-allowed"
+				if o.Disabled {
+					title={ lone }
+				}
+			>
+				<input
+					type="checkbox"
+					name={ name }
+					value={ o.Value }
+					checked?={ o.Checked }
+					if o.Disabled {
+						aria-disabled="true"
+					}
+					data-label={ o.Label }
+					class="sr-only"
+					{ attrs... }
+				/>
+				<span class="text-sm font-medium">{ o.Label }</span>
+				if o.Hint != "" {
+					<span class="text-xs leading-tight text-balance text-foreground/70">{ o.Hint }</span>
+				}
+			</label>
+		}
+	</div>
+}
+
+// rangeNotes are what the resolutions and dynamic range checked call for: a warning when they
+// rarely go together, and a reminder when they skip SDR on purpose. All of it is in the markup,
+// and the stylesheet shows what applies to the boxes checked in the enclosing [data-range], so
+// it follows each click without a request. None of it stops a save: each choice could be what
+// the user wants.
+//
+// The descriptions wrap normally: the component balances its lines, which leaves a sentence of
+// two or three lines well short of the box's width.
+//
+// The wrapper is display: contents, so the alerts are spaced by the grid around the rows and
+// a wrapper with nothing showing adds no gap of its own.
+templ rangeNotes() {
+	<div class="contents" aria-live="polite">
+		@alert.Alert(alert.Props{
+			Class:      "w-auto border-warning/40 bg-warning/10 text-warning dark:border-warning-900 dark:bg-warning-950 dark:text-warning-50",
+			Attributes: templ.Attributes{"data-range-note": "warning"},
+		}) {
+			@icon.TriangleAlert()
+			@alert.Title() {
+				Resolution and dynamic range mismatch
+			}
+			@alert.Description(alert.DescriptionProps{Class: "text-current/80 text-wrap md:text-wrap [&_p:not(:last-child)]:mb-1"}) {
+				<p data-range-reason="below-4k">HDR releases are almost always 4K, so without SDR there may be nothing to download.</p>
+				<p data-range-reason="sd-hdr">SD releases almost never have HDR, so the HDR choices will rarely match anything.</p>
+			}
+		}
+		@alert.Alert(alert.Props{Class: "w-auto", Attributes: templ.Attributes{"data-range-note": "skip-sdr"}}) {
+			@icon.Info()
+			@alert.Title() {
+				Only HDR releases
+			}
+			@alert.Description(alert.DescriptionProps{Class: "text-wrap md:text-wrap"}) {
+				Releases in standard dynamic range are skipped, even when an episode has nothing else.
+			}
+		}
+	</div>
 }

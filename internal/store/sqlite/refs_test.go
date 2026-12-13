@@ -20,7 +20,7 @@ func TestRefWithdrawal(t *testing.T) {
 		}
 		return tv.SeriesSource{Provider: provider, ID: id, Info: tv.SeriesInfo{Name: "Show"}, Refs: refs}
 	}
-	sub := tv.Subscription{Preferred: "a", Quality: tv.QualityHD, Path: "Show", Identifier: tv.IdentifierEpcode}
+	sub := tv.Subscription{Preferred: "a", Resolutions: tv.Resolutions{tv.ResolutionHD}, DynamicRange: tv.AllDynamicRanges, Path: "Show", Identifier: tv.IdentifierEpcode}
 	id, err := st.AddSeries(ctx, sub, tv.SeriesRefresh{Preferred: "a",
 		Sources: []tv.SeriesSource{source("a", "1", "tt1"), source("b", "x", "tt2")}})
 	if err != nil {
