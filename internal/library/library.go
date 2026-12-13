@@ -505,13 +505,13 @@ func WarnsOfConflicts(s *tv.Series) bool {
 	return s.WarnConflicts && !s.ConflictAcked && s.ConflictRatio > ConflictThreshold
 }
 
-// refresh refreshes one series, building the refresh again if the preferred provider changed
-// while it was being fetched. Once is enough: losing that race twice in a row takes a user
-// changing provider back and forth, and the next refresh will catch up anyway.
+// refresh refreshes one series, building the refresh again if the preferred provider or the
+// ordering changed while it was being fetched. Once is enough: losing that race twice in a
+// row takes a user switching back and forth, and the next refresh will catch up anyway.
 func (l *Library) refresh(ctx context.Context, seriesID int64) (RefreshResult, error) {
 	res, err := l.refreshOnce(ctx, seriesID)
-	if errors.Is(err, store.ErrPreferredChanged) {
-		log.Debug("preferred provider changed during refresh, retrying", "series", seriesID)
+	if errors.Is(err, store.ErrPreferredChanged) || errors.Is(err, store.ErrOrderingChanged) {
+		log.Debug("series changed point of view during refresh, retrying", "series", seriesID, "error", err)
 		res, err = l.refreshOnce(ctx, seriesID)
 	}
 	return res, err
@@ -567,6 +567,7 @@ func (l *Library) collect(ctx context.Context, s *tv.Series, want freshness) (tv
 	sources, complete = l.inConfiguredOrder(append(sources, found...)), complete && ok
 	checkRefs(sources, s.Preferred, false)
 	refresh, res := buildRefresh(s.Preferred, sources)
+	refresh.Ordering = s.Ordering
 	// A verdict reached without every provider would compare against partial data, and could
 	// clear a warning on the strength of a provider merely being down. With only one provider
 	// there's nothing to compare at all, and that includes a series whose other provider was

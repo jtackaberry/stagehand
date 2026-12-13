@@ -40,6 +40,13 @@ type fakeProvider struct {
 	// changed answers ChangedSince, and sinces records what it was asked.
 	changed func(since time.Time) ([]string, time.Time, error)
 	sinces  []time.Time
+	// ordered serves a series in an ordering other than the default, by ordering, then id.
+	ordered map[string]map[string]*provider.Series
+	// hold, when set, is called with the ordering before each fetch, which it may block.
+	hold func(ordering string)
+	// asked records the ordering of each fetch.
+	mu    sync.Mutex
+	asked []string
 }
 
 func (f *fakeProvider) Name() string { return f.name }
@@ -57,7 +64,13 @@ func (f *fakeProvider) ChangedSince(_ context.Context, since time.Time) ([]strin
 	}
 	return nil, time.Time{}, nil
 }
-func (f *fakeProvider) Series(_ context.Context, id, _ string) (*provider.Series, error) {
+func (f *fakeProvider) Series(_ context.Context, id, ordering string) (*provider.Series, error) {
+	f.mu.Lock()
+	f.asked = append(f.asked, ordering)
+	f.mu.Unlock()
+	if f.hold != nil {
+		f.hold(ordering)
+	}
 	f.fetches++
 	if f.err != nil {
 		return nil, f.err
@@ -66,6 +79,9 @@ func (f *fakeProvider) Series(_ context.Context, id, _ string) (*provider.Series
 		return nil, fmt.Errorf("fake: %s is broken", id)
 	}
 	s, ok := f.series[id]
+	if o, in := f.ordered[ordering][id]; in {
+		s, ok = o, true
+	}
 	if !ok {
 		return nil, provider.ErrNotFound
 	}

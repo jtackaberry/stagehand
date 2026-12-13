@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/library"
@@ -69,8 +70,11 @@ func (m *Manager) SwitchOrdering(ctx context.Context, seriesID int64, ordering s
 	m.publishSeries(seriesID)
 
 	// The refresh runs inside the switch so that the old ordering is back before anyone
-	// waiting on the switch hears it failed.
-	key := fmt.Sprintf("ordering:%d:%s", seriesID, ordering)
+	// waiting on the switch hears it failed. A refresh of the series asked for meanwhile
+	// joins this task (orderingSwitch). One already running when the ordering was saved is
+	// joined here, and if it was fetched in the old ordering, the store refuses it and it's
+	// fetched again in the new one.
+	key := fmt.Sprintf("%s%s", orderingKeyPrefix(seriesID), ordering)
 	f := task.StartScoped(m.tasks, task.KindRefresh, key, task.Scope{SeriesIDs: []int64{seriesID}},
 		func(ctx context.Context, em task.Emitter) (library.RefreshResult, error) {
 			em.Progress(0, 0, "refreshing "+s.Name+" in "+label)
@@ -98,6 +102,20 @@ func (m *Manager) SwitchOrdering(ctx context.Context, seriesID int64, ordering s
 		m.Check(CheckRequest{SeriesIDs: []int64{seriesID}, Force: true})
 	}()
 	return f, nil
+}
+
+// orderingKeyPrefix starts the task key of every ordering switch of the series.
+func orderingKeyPrefix(seriesID int64) string { return fmt.Sprintf("ordering:%d:", seriesID) }
+
+// orderingSwitch returns the running ordering switch of the series, if there is one.
+func (m *Manager) orderingSwitch(seriesID int64) *task.Handle {
+	prefix := orderingKeyPrefix(seriesID)
+	for _, h := range m.tasks.List() {
+		if h.Kind() == task.KindRefresh && strings.HasPrefix(h.Key(), prefix) {
+			return h
+		}
+	}
+	return nil
 }
 
 // restoreOrdering puts a series' previous ordering back after a switch to ordering failed to

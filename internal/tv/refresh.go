@@ -16,6 +16,10 @@ type SeriesRefresh struct {
 	// refresh if the series' preferred provider has changed since, because both the grouping
 	// and the numbering would be from the wrong point of view.
 	Preferred string
+	// Ordering is the preferred provider's ordering the refresh was fetched in, empty for its
+	// default. The store refuses the refresh if the series' ordering has changed since, for the
+	// same reason as Preferred: the episodes would be numbered by the ordering it left.
+	Ordering string
 
 	// Sources holds one entry per provider that took part in this refresh, in configured
 	// provider order. That order breaks ties between non-preferred providers when merging.

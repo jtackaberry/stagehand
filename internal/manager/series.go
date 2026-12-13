@@ -81,7 +81,17 @@ func (m *Manager) RefreshSeries(ctx context.Context, seriesID int64) (*task.Futu
 	if err != nil {
 		return nil, err
 	}
-	f := lib.Refresh(seriesID)
+	var f *task.Future[library.RefreshResult]
+	if h := m.orderingSwitch(seriesID); h != nil {
+		// The switch is refreshing the series in its new ordering already, so asking for a
+		// refresh joins it, as asking twice joins one refresh. The tab hears how the switch
+		// went. Missing it by a hair costs only a second refresh: the store refuses whichever
+		// was fetched in the ordering that's no longer the series'.
+		log.Debug("refresh joining an ordering switch", "series", seriesID, "id", h.ID())
+		f = &task.Future[library.RefreshResult]{Handle: h}
+	} else {
+		f = lib.Refresh(seriesID)
+	}
 	m.announce(f.Handle, events.AudienceFrom(ctx), func() *events.Toast {
 		res, err := f.Value(context.Background())
 		name := m.seriesName(seriesID)

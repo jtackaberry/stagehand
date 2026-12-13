@@ -62,6 +62,11 @@ var (
 	// fetching. Building the refresh again is the fix.
 	ErrPreferredChanged = errors.New("preferred provider changed during refresh")
 
+	// ErrOrderingChanged means a refresh was fetched in an ordering the series no longer uses,
+	// because the ordering was switched (or a failed switch was undone) while it was fetching.
+	// Building the refresh again is the fix, as for ErrPreferredChanged.
+	ErrOrderingChanged = errors.New("episode ordering changed during refresh")
+
 	// ErrNoCandidate means an episode has no candidate that may be selected, or that another
 	// claim already holds one.
 	ErrNoCandidate = errors.New("no selectable candidate")

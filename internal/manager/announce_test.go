@@ -101,3 +101,31 @@ func TestAnnounceJoinedTabs(t *testing.T) {
 	}
 	quiet(t, ch, "each tab gets one toast")
 }
+
+// A refresh asked for while the series' ordering is being switched joins the switch, whose
+// refresh is in the new ordering already. Another series' refresh doesn't.
+func TestRefreshJoinsOrderingSwitch(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	id := e.series()
+	release := make(chan struct{})
+	defer close(release)
+	sw := e.m.Tasks().Start(task.KindRefresh, orderingKeyPrefix(id)+"absolute", func(context.Context, task.Emitter) error {
+		<-release
+		return nil
+	})
+	f, err := e.m.RefreshSeries(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Handle != sw {
+		t.Errorf("refresh during a switch started %s, want it to join %s", f.ID(), sw.ID())
+	}
+	other, err := e.m.RefreshSeries(ctx, id+1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.Handle == sw {
+		t.Error("another series' refresh joined the switch")
+	}
+}

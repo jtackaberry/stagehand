@@ -60,13 +60,15 @@ func (s *Store) AddSeries(ctx context.Context, sub tv.Subscription, r tv.SeriesR
 	return id, nil
 }
 
-// ApplyRefresh writes a refresh atomically, reading the preferred provider inside the
-// transaction so a concurrent change of provider can't be raced.
+// ApplyRefresh writes a refresh atomically, reading the preferred provider and the ordering
+// inside the transaction so a concurrent switch of either can't be raced, whichever process
+// made it.
 func (s *Store) ApplyRefresh(ctx context.Context, seriesID int64, r tv.SeriesRefresh) (tv.EpisodePlan, error) {
 	var plan tv.EpisodePlan
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		var preferred string
-		err := tx.QueryRowContext(ctx, `SELECT preferred FROM series WHERE id = ?`, seriesID).Scan(&preferred)
+		var preferred, ordering string
+		err := tx.QueryRowContext(ctx, `SELECT preferred, coalesce(ordering, '') FROM series WHERE id = ?`,
+			seriesID).Scan(&preferred, &ordering)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("series %d: %w", seriesID, store.ErrNotFound)
 		}
@@ -75,6 +77,9 @@ func (s *Store) ApplyRefresh(ctx context.Context, seriesID int64, r tv.SeriesRef
 		}
 		if err := checkPreferred(preferred, r); err != nil {
 			return err
+		}
+		if r.Ordering != ordering {
+			return fmt.Errorf("%w: fetched in %q, series uses %q", store.ErrOrderingChanged, r.Ordering, ordering)
 		}
 		plan, err = applyRefresh(ctx, tx, seriesID, preferred, r)
 		return err
