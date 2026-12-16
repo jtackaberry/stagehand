@@ -161,6 +161,9 @@ func printCandidate(out io.Writer, n int, c *tv.Candidate, next bool) {
 	if c.Possible {
 		flags = append(flags, "possible")
 	}
+	if c.Refused != "" {
+		flags = append(flags, "refused")
+	}
 	if !c.Available {
 		flags = append(flags, "unavailable")
 	}
@@ -244,6 +247,9 @@ func runCandidatesPin(cmd *cobra.Command, args []string) error {
 	fmt.Fprintf(stdout(cmd), "%s: chose %s\n", ep.Code(), c.Filename)
 	if c.Possible {
 		fmt.Fprintf(stdout(cmd), "  a possible match, downloaded because you chose it; unpinning it stops that\n")
+	}
+	if c.Refused != "" {
+		fmt.Fprintf(stdout(cmd), "  refused (%s), downloaded because you chose it; unpinning it stops that\n", c.Refused)
 	}
 	return nil
 }

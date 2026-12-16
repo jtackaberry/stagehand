@@ -32,6 +32,14 @@ var resolutionNames = [...]string{"sd", "720p", "1080p", "2160p"}
 
 func (r Resolution) String() string { return resolutionNames[r] }
 
+// Label is the resolution as people read it: "SD" rather than "sd".
+func (r Resolution) Label() string {
+	if r == ResSD {
+		return "SD"
+	}
+	return r.String()
+}
+
 // MarshalText writes the name, so score details stay readable when stored.
 func (r Resolution) MarshalText() ([]byte, error) { return []byte(r.String()), nil }
 
@@ -78,31 +86,37 @@ func refused(rs tv.Resolutions, r Resolution) bool {
 	return len(rs) > 0 && !slices.Contains(rs, classOf(r))
 }
 
-// TEMPORARY, until ranking scores a resolution by its place in the series' resolutions (the
-// ranking half of the resolutions work removes this). Until then a list ranks as the single
-// quality it comes closest to: any list with UHD as UHD, else HD, else SD, and all three as
-// Any. Refusal already follows the list (see refused), so verification and ranking agree on
-// what's acceptable.
-var legacyFit = map[string][4]int{
-	//       SD 720 1080 2160
-	"UHD": {0, 1, 2, 3},
-	"HD":  {0, 2, 3, 1},
-	"SD":  {3, 2, 1, 0},
-	"Any": {0, 1, 2, 3},
+// resolutionsOf expands a series' resolutions into the release resolutions they accept, most
+// preferred first: HD is 1080p then 720p. A series that doesn't say takes them all, best first.
+func resolutionsOf(rs tv.Resolutions) []Resolution {
+	if len(rs) == 0 {
+		rs = tv.AllResolutions
+	}
+	var out []Resolution
+	for _, r := range rs {
+		switch r {
+		case tv.ResolutionUHD:
+			out = append(out, Res2160)
+		case tv.ResolutionHD:
+			out = append(out, Res1080, Res720)
+		case tv.ResolutionSD:
+			out = append(out, ResSD)
+		}
+	}
+	return out
 }
 
-// legacyQuality is the quality a list of resolutions ranks as; see legacyFit.
-func legacyQuality(rs tv.Resolutions) string {
-	switch {
-	case len(rs) == 0 || len(rs) == len(tv.AllResolutions):
-		return "Any"
-	case slices.Contains(rs, tv.ResolutionUHD):
-		return "UHD"
-	case slices.Contains(rs, tv.ResolutionHD):
-		return "HD"
-	}
-	return "SD"
-}
+// placeScore is a place in a list of preferences as the score has it: 3 for the first, then 2,
+// 1 and 0. A list has at most four places, so none is ever below zero.
+func placeScore(i int) int { return max(3-i, 0) }
+
+// ScoreLayout identifies how Pack lays out a score's fields. Stored scores packed under an
+// older layout can't be compared with new ones, so the store remembers the layout its scores
+// were packed in, and a change re-ranks them (see Rerank). Bump it with any change to Pack, or
+// to what a field means.
+//
+// Layout 2 added DynamicRange and made Resolution the place in the series' resolutions.
+const ScoreLayout = 2
 
 type modifier struct {
 	name  string
@@ -203,10 +217,20 @@ type Score struct {
 	// InBand is set when the size is sensible for the file's resolution. It outranks
 	// resolution so that a 40 GB 1080p file loses to a reasonable 720p one.
 	InBand bool `json:"in_band"`
-	// Resolution is how well the resolution suits the subscription's resolutions, 3 best.
+	// Resolution is the resolution's place in the series' resolutions, expanded (see
+	// resolutionsOf): 3 for the first. It outranks dynamic range, so a 2160p SDR file beats a
+	// 1080p HDR one.
 	Resolution     int            `json:"resolution"`
 	ResolutionName Resolution     `json:"resolution_name"`
 	Resolutions    tv.Resolutions `json:"resolutions,omitempty"`
+	// DynamicRange is the best place, among the series' dynamic ranges, of one the file
+	// satisfies: 3 for the first. DynamicRangeTags are the tags it was read from, Satisfies
+	// what they make the file play as, and DynamicRangeMatch the accepted value that placed it.
+	DynamicRange      int               `json:"dynamic_range"`
+	DynamicRangeTags  []DynamicRangeTag `json:"dynamic_range_tags,omitempty"`
+	Satisfies         tv.DynamicRanges  `json:"satisfies,omitempty"`
+	DynamicRangeMatch tv.DynamicRange   `json:"dynamic_range_match,omitempty"`
+	DynamicRanges     tv.DynamicRanges  `json:"dynamic_ranges,omitempty"`
 	// Language is how early the release's audio comes in the subscription's audio
 	// preference: 3 for the first language, 2 for the second, 1 for any later one, 0 for
 	// none; see languageOf. It outranks codec tags because a DTS track in a language you
@@ -234,6 +258,18 @@ type Score struct {
 
 	// Disqualified says why the candidate must never be selected, empty if it may be.
 	Disqualified string `json:"disqualified,omitempty"`
+	// Refused says why the series doesn't accept the release, which the user may overrule by
+	// choosing it, where they can't a disqualification. RefusedResolution and
+	// RefusedDynamicRange say which of the two it was. A disqualified release isn't refused.
+	Refused             string `json:"refused,omitempty"`
+	RefusedResolution   bool   `json:"refused_resolution,omitempty"`
+	RefusedDynamicRange bool   `json:"refused_dynamic_range,omitempty"`
+
+	// TagsFrom is the index of the first filename token tags were read from, which is what a
+	// re-rank needs to read them again the same way. Layout is the ScoreLayout this was packed
+	// in.
+	TagsFrom int `json:"tags_from"`
+	Layout   int `json:"layout"`
 }
 
 func bit(b bool) int64 {
@@ -248,12 +284,13 @@ func bit(b bool) int64 {
 // the next.
 func (s Score) Pack() int64 {
 	field := func(v, width int) int64 { return int64(min(max(v, 0), 1<<width-1)) }
-	return bit(s.Strict)<<43 |
-		bit(s.SingleEpisode)<<42 |
-		bit(s.FilenameMatch)<<41 |
-		field(s.Extension, 2)<<39 |
-		bit(s.InBand)<<38 |
-		field(s.Resolution, 2)<<36 |
+	return bit(s.Strict)<<45 |
+		bit(s.SingleEpisode)<<44 |
+		bit(s.FilenameMatch)<<43 |
+		field(s.Extension, 2)<<41 |
+		bit(s.InBand)<<40 |
+		field(s.Resolution, 2)<<38 |
+		field(s.DynamicRange, 2)<<36 |
 		field(s.Language, 2)<<34 |
 		field(s.AV, 4)<<30 |
 		field(s.Modifier, 8)<<22 |
@@ -290,6 +327,7 @@ func Rank(cands []Matched, req Request, sc *Scoring) map[int64][]Scored {
 			c.Score = s.Pack()
 			c.ScoreDetail = detail
 			c.Disqualified = s.Disqualified != ""
+			c.Refused = s.Refused
 			c.Possible = m.Match.Possible
 			c.ExtraWords = len(m.Match.Extra)
 			out[id] = append(out[id], Scored{Candidate: c, Detail: s})
@@ -326,11 +364,14 @@ func (sc *Scoring) Score(c tv.Candidate, m Match, series SeriesRef) Score {
 		Strict:        !m.Possible,
 		ExtraWords:    strings.Join(m.Extra, " "),
 		Resolutions:   series.Resolutions,
+		DynamicRanges: series.DynamicRange,
 		SingleEpisode: m.Span == 1,
 		FilenameMatch: m.ByFilename,
+		Layout:        ScoreLayout,
 	}
 	toks := tokenize(c.Filename)
-	toks = toks[min(m.TagsFrom, len(toks)):]
+	s.TagsFrom = min(m.TagsFrom, len(toks))
+	toks = toks[s.TagsFrom:]
 
 	s.Ext = strings.ToLower(strings.TrimPrefix(filepath.Ext(c.Filename), "."))
 	s.Extension = extensions[s.Ext]
@@ -340,9 +381,28 @@ func (sc *Scoring) Score(c tv.Candidate, m Match, series SeriesRef) Score {
 
 	res := resolutionOf(toks)
 	s.ResolutionName = res
-	s.Resolution = legacyFit[legacyQuality(s.Resolutions)][res]
-	if refused(s.Resolutions, res) && s.Disqualified == "" {
-		s.Disqualified = fmt.Sprintf("%s isn't among this series' resolutions (%s)", res, s.Resolutions)
+	var refusals []string
+	if i := slices.Index(resolutionsOf(s.Resolutions), res); i >= 0 {
+		s.Resolution = placeScore(i)
+	} else {
+		s.RefusedResolution = true
+		refusals = append(refusals, fmt.Sprintf("%s isn't among this series' resolutions", res.Label()))
+	}
+
+	s.DynamicRangeTags, s.Satisfies = dynamicRangeOf(toks, c.Filename)
+	accepted := s.DynamicRanges
+	if len(accepted) == 0 {
+		accepted = tv.AllDynamicRanges
+	}
+	if i := slices.IndexFunc(accepted, func(d tv.DynamicRange) bool { return slices.Contains(s.Satisfies, d) }); i >= 0 {
+		s.DynamicRange, s.DynamicRangeMatch = placeScore(i), accepted[i]
+	} else {
+		s.RefusedDynamicRange = true
+		if len(s.DynamicRangeTags) > 1 {
+			refusals = append(refusals, fmt.Sprintf("%s aren't among this series' dynamic ranges", formatsAnd(s.DynamicRangeTags)))
+		} else {
+			refusals = append(refusals, fmt.Sprintf("%s isn't among this series' dynamic ranges", formatsAnd(s.DynamicRangeTags)))
+		}
 	}
 
 	s.LanguageTag, s.Language = languageOf(toks, series.Audio, series.Original)
@@ -372,6 +432,12 @@ func (sc *Scoring) Score(c tv.Candidate, m Match, series SeriesRef) Score {
 
 	if !c.PostedAt.IsZero() {
 		s.Recency = min(max(int(c.PostedAt.Sub(epoch).Hours()/24), 0), math.MaxUint16)
+	}
+	// A hard reason wins: a release that can't be had at all isn't one the user may overrule.
+	if s.Disqualified == "" && len(refusals) > 0 {
+		s.Refused = strings.Join(refusals, ", and ")
+	} else {
+		s.RefusedResolution, s.RefusedDynamicRange = false, false
 	}
 	return s
 }
@@ -630,4 +696,41 @@ outer:
 		at = append(at, i)
 	}
 	return at
+}
+
+// Rescore ranks a stored candidate again, as Score would have had the series been as it is now
+// when it was found. How it matched (by filename or subject, how many episodes, whether only
+// possibly) is taken from its stored score, since the post subject a match may have needed
+// isn't stored. Where its tags start is too, when the stored score records it. An older score
+// doesn't, so the filename is matched again against the series' titles and episodes, eps, to
+// find the code, and a filename that no longer matches (the series renamed, say) has its tags
+// read from the whole name.
+func (sc *Scoring) Rescore(c tv.Candidate, series SeriesRef, eps []EpisodeRef) Score {
+	var old Score
+	if len(c.ScoreDetail) == 0 || json.Unmarshal(c.ScoreDetail, &old) != nil {
+		m, ok := MatchCandidate(series, eps, c)
+		if !ok {
+			m = Match{Span: 1, ByFilename: true}
+		}
+		return sc.Score(c, m, series)
+	}
+	m := Match{Span: 1, ByFilename: old.FilenameMatch, Possible: !old.Strict, Extra: strings.Fields(old.ExtraWords)}
+	if !old.SingleEpisode {
+		m.Span = 2
+	}
+	switch {
+	case !old.FilenameMatch:
+		// A subject match reads the whole name anyway.
+	case old.Layout >= ScoreLayout:
+		m.TagsFrom = old.TagsFrom
+	default:
+		c.Subject = ""
+		if again, ok := MatchCandidate(series, eps, c); ok && again.ByFilename {
+			m.TagsFrom = again.TagsFrom
+		} else {
+			log.Debug("stored candidate no longer matches by filename, reading tags from the whole name",
+				"file", c.Filename)
+		}
+	}
+	return sc.Score(c, m, series)
 }

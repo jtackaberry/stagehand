@@ -16,7 +16,8 @@ import (
 )
 
 // selectable is the condition for a candidate a claim may take. Its one parameter is the
-// attempt limit. A possible match is only taken once the user has pinned it. This one
+// attempt limit. A possible match, or one the series refuses, is only taken once the user has
+// pinned it. This one
 // condition is what the claim, the queue, the unfound list and partial cleanup all use, so
 // "could this download without the user" has a single answer.
 var selectable = selectableAs("")
@@ -27,7 +28,8 @@ func selectableAs(alias string) string {
 	if alias != "" {
 		alias += "."
 	}
-	return selectableByNameAs(alias) + ` AND (` + alias + `possible = 0 OR ` + alias + `pinned = 1)`
+	return selectableByNameAs(alias) + ` AND ((` + alias + `possible = 0 AND ` + alias + `refused IS NULL) OR ` +
+		alias + `pinned = 1)`
 }
 
 // selectableByNameAs is the condition for a candidate a claim that names it may take, over the

@@ -157,6 +157,9 @@ func printSearch(out io.Writer, eps []*tv.Episode, res search.Result) {
 			if c.Possible {
 				flags = append(flags, "possible")
 			}
+			if c.Refused != "" {
+				flags = append(flags, "refused")
+			}
 			if c.Disqualified {
 				flags = append(flags, "disqualified")
 			}

@@ -70,11 +70,11 @@ func TestScoreFields(t *testing.T) {
 
 		{"1080p under HD", "Show.S01E01.1080p.mkv", sized(25), hour, func(s Score) bool { return s.Resolution == 3 }},
 		{"720p under HD", "Show.S01E01.720p.mkv", sized(12), hour, func(s Score) bool { return s.Resolution == 2 }},
-		{"2160p under HD refused", "Show.S01E01.2160p.mkv", sized(80), hour, func(s Score) bool { return s.Disqualified != "" }},
-		{"SD under HD refused", "Show.S01E01.mkv", sized(8), hour, func(s Score) bool { return s.Disqualified != "" }},
+		{"2160p under HD refused", "Show.S01E01.2160p.mkv", sized(80), hour, func(s Score) bool { return s.Refused != "" && s.Disqualified == "" }},
+		{"SD under HD refused", "Show.S01E01.mkv", sized(8), hour, func(s Score) bool { return s.Refused != "" && s.Disqualified == "" }},
 		{"SD under HD, SD accepted", "Show.S01E01.mkv", sized(8), SeriesRef{Runtime: 60, Resolutions: tv.Resolutions{tv.ResolutionHD, tv.ResolutionSD}}, func(s Score) bool { return s.Disqualified == "" }},
-		{"SD under UHD refused", "Show.S01E01.480p.mkv", sized(8), SeriesRef{Runtime: 60, Resolutions: tv.Resolutions{tv.ResolutionUHD}}, func(s Score) bool { return s.Disqualified != "" }},
-		{"2160p under SD refused", "Show.S01E01.4K.mkv", sized(80), SeriesRef{Runtime: 60, Resolutions: tv.Resolutions{tv.ResolutionSD}}, func(s Score) bool { return s.Disqualified != "" }},
+		{"SD under UHD refused", "Show.S01E01.480p.mkv", sized(8), SeriesRef{Runtime: 60, Resolutions: tv.Resolutions{tv.ResolutionUHD}}, func(s Score) bool { return s.Refused != "" && s.Disqualified == "" }},
+		{"2160p under SD refused", "Show.S01E01.4K.mkv", sized(80), SeriesRef{Runtime: 60, Resolutions: tv.Resolutions{tv.ResolutionSD}}, func(s Score) bool { return s.Refused != "" && s.Disqualified == "" }},
 		{"no resolutions means any", "Show.S01E01.2160p.mkv", sized(80), SeriesRef{Runtime: 60}, func(s Score) bool { return s.Resolution == 3 }},
 
 		{"at ideal", "Show.S01E01.1080p.mkv", sized(40), hour, func(s Score) bool { return s.InBand && s.Size == 63 }},
@@ -202,11 +202,14 @@ func TestPackOrdersByField(t *testing.T) {
 		{"modifier", Score{Modifier: 1}, Score{Size: 63, Recency: 65535}},
 		{"av", Score{AV: 1}, Score{Modifier: 255, Size: 63, Recency: 65535}},
 		{"language", Score{Language: 1}, Score{AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
-		{"resolution", Score{Resolution: 1}, Score{Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
-		{"band", Score{InBand: true}, Score{Resolution: 3, Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
-		{"extension", Score{Extension: 1}, Score{InBand: true, Resolution: 3, Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
-		{"filename", Score{FilenameMatch: true}, Score{Extension: 3, InBand: true, Resolution: 3, Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
-		{"single", Score{SingleEpisode: true}, Score{FilenameMatch: true, Extension: 3, InBand: true, Resolution: 3, Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"dynamic range", Score{DynamicRange: 1}, Score{Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		// A 2160p SDR file beats a 1080p HDR one.
+		{"resolution", Score{Resolution: 1}, Score{DynamicRange: 3, Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"band", Score{InBand: true}, Score{Resolution: 3, DynamicRange: 3, Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"extension", Score{Extension: 1}, Score{InBand: true, Resolution: 3, DynamicRange: 3, Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"filename", Score{FilenameMatch: true}, Score{Extension: 3, InBand: true, Resolution: 3, DynamicRange: 3, Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"single", Score{SingleEpisode: true}, Score{FilenameMatch: true, Extension: 3, InBand: true, Resolution: 3, DynamicRange: 3, Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
+		{"strict", Score{Strict: true}, Score{SingleEpisode: true, FilenameMatch: true, Extension: 3, InBand: true, Resolution: 3, DynamicRange: 3, Language: 3, AV: 15, Modifier: 255, Size: 63, Recency: 65535}},
 	}
 	for _, tt := range tests {
 		if tt.high.Pack() <= tt.low.Pack() {
@@ -316,5 +319,184 @@ func TestLanguageOf(t *testing.T) {
 				t.Errorf("languageOf = %d (%q), want %d", got, tag, tt.want)
 			}
 		})
+	}
+}
+
+// A resolution scores by its place in the series' resolutions expanded, HD being 1080p then
+// 720p, and one outside them is refused, which the user may overrule, not disqualified.
+func TestResolutionPlaces(t *testing.T) {
+	sc := mustScoring(t, config.Scoring{})
+	files := map[Resolution]string{Res2160: "Show.S01E01.2160p.mkv", Res1080: "Show.S01E01.1080p.mkv",
+		Res720: "Show.S01E01.720p.mkv", ResSD: "Show.S01E01.480p.mkv"}
+	sizes := map[Resolution]float64{Res2160: 80, Res1080: 40, Res720: 20, ResSD: 8}
+	for _, tc := range []struct {
+		list string
+		want map[Resolution]int // -1 is refused
+	}{
+		{"UHD,HD,SD", map[Resolution]int{Res2160: 3, Res1080: 2, Res720: 1, ResSD: 0}},
+		{"UHD,HD", map[Resolution]int{Res2160: 3, Res1080: 2, Res720: 1, ResSD: -1}},
+		{"HD,UHD", map[Resolution]int{Res1080: 3, Res720: 2, Res2160: 1, ResSD: -1}},
+		{"HD", map[Resolution]int{Res1080: 3, Res720: 2, Res2160: -1, ResSD: -1}},
+		{"SD", map[Resolution]int{ResSD: 3, Res720: -1, Res1080: -1, Res2160: -1}},
+		{"SD,UHD", map[Resolution]int{ResSD: 3, Res2160: 2, Res720: -1, Res1080: -1}},
+	} {
+		rs, err := tv.ParseResolutions(tc.list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for res, want := range tc.want {
+			s := sc.Score(tv.Candidate{Filename: files[res], Size: sized(sizes[res])}, Match{Span: 1, ByFilename: true, TagsFrom: 2},
+				SeriesRef{Runtime: 60, Resolutions: rs})
+			switch {
+			case s.Disqualified != "":
+				t.Errorf("%s under %s disqualified: %s", res, tc.list, s.Disqualified)
+			case want < 0 && (s.Refused == "" || !s.RefusedResolution):
+				t.Errorf("%s under %s not refused: %d", res, tc.list, s.Resolution)
+			case want >= 0 && (s.Refused != "" || s.Resolution != want):
+				t.Errorf("%s under %s = %d (%q), want %d", res, tc.list, s.Resolution, s.Refused, want)
+			}
+		}
+	}
+}
+
+// Dynamic range tags are read from the name after the code, at word boundaries and without
+// regard to case, and a file satisfies every value it can play as.
+func TestDynamicRangeTags(t *testing.T) {
+	sc := mustScoring(t, config.Scoring{})
+	for _, tc := range []struct {
+		name, file, formats, satisfies string
+	}{
+		{"hybrid", "Show.S01E01.2160p.WEB-DL.HDR.DV.H.265-GRP.mkv", "DV, HDR10", "DV,HDR"},
+		{"dv alone", "Show.S01E01.2160p.WEB-DL.DV.H.265-GRP.mkv", "DV", "DV"},
+		{"dovi", "Show.S01E01.2160p.DoVi.mkv", "DV", "DV"},
+		{"dolby vision spelled out", "Show.S01E01.2160p.Dolby.Vision.mkv", "DV", "DV"},
+		{"hdr10+", "Show.S01E01.2160p.HDR10+.mkv", "HDR10+", "HDR10+,HDR"},
+		{"hdr10plus", "Show.S01E01.2160p.HDR10Plus.WEBRip.mkv", "HDR10+", "HDR10+,HDR"},
+		{"hdr10p", "Show.S01E01.2160p.hdr10p.mkv", "HDR10+", "HDR10+,HDR"},
+		{"dv with hdr10+", "Show.S01E01.2160p.DV.HDR10+.mkv", "DV, HDR10+", "DV,HDR10+,HDR"},
+		{"hlg", "Show.S01E01.2160p.HLG.H.265.mkv", "HLG", "HDR,SDR"},
+		{"hdr beside hlg says nothing more", "Show.S01E01.2160p.HDR.HLG.mkv", "HLG", "HDR,SDR"},
+		{"plain hdr", "Show.S01E01.2160p.HDR.mkv", "HDR10", "HDR"},
+		{"hdr10", "Show.S01E01.2160p.hdr10.mkv", "HDR10", "HDR"},
+		{"untagged", "Show.S01E01.2160p.WEB.mkv", "SDR", "SDR"},
+		{"sdr said outright", "Show.S01E01.1080p.WEB-DL.SDR.mkv", "SDR", "SDR"},
+		{"inside a word", "Show.S01E01.DVDRip.HDRip.mkv", "SDR", "SDR"},
+		// The title's "HDR" comes before the code, where tags aren't read.
+		{"hdr in the title", "HDR.Lovers.S01E01.1080p.mkv", "SDR", "SDR"},
+	} {
+		c := tv.Candidate{Filename: tc.file, Size: sized(80)}
+		m, ok := MatchCandidate(SeriesRef{Name: "Show"}, []EpisodeRef{{ID: 1, Season: 1, Episode: 1}}, c)
+		if tc.name == "hdr in the title" {
+			m, ok = MatchCandidate(SeriesRef{Name: "HDR Lovers"}, []EpisodeRef{{ID: 1, Season: 1, Episode: 1}}, c)
+		}
+		if !ok {
+			t.Fatalf("%s: %s doesn't match", tc.name, tc.file)
+		}
+		s := sc.Score(c, m, SeriesRef{Runtime: 60})
+		if got := s.DynamicRangeText(); got != tc.formats || s.Satisfies.String() != tc.satisfies {
+			t.Errorf("%s: read as %s, satisfying %s; want %s, satisfying %s", tc.name, got, s.Satisfies, tc.formats, tc.satisfies)
+		}
+	}
+}
+
+// A file scores its best place among the accepted dynamic ranges it satisfies, and one that
+// satisfies none is refused.
+func TestDynamicRangePlaces(t *testing.T) {
+	sc := mustScoring(t, config.Scoring{})
+	for _, tc := range []struct {
+		file, accepted string
+		want           int // -1 is refused
+	}{
+		{"Show.S01E01.2160p.DV.HDR10+.mkv", "DV,HDR10+,HDR,SDR", 3},
+		{"Show.S01E01.2160p.HDR10Plus.mkv", "DV,HDR10+,HDR,SDR", 2},
+		{"Show.S01E01.2160p.HDR.mkv", "DV,HDR10+,HDR,SDR", 1},
+		{"Show.S01E01.2160p.mkv", "DV,HDR10+,HDR,SDR", 0},
+		{"Show.S01E01.2160p.HDR.DV.mkv", "HDR,SDR", 3}, // a hybrid plays as HDR
+		{"Show.S01E01.2160p.DV.mkv", "HDR,SDR", -1},    // profile 5 has no fallback
+		{"Show.S01E01.2160p.HLG.mkv", "SDR", 3},
+		{"Show.S01E01.2160p.mkv", "HDR", -1},
+		{"Show.S01E01.2160p.HDR.mkv", "SDR", -1},
+		{"Show.S01E01.2160p.HDR.mkv", "SDR,HDR", 2},
+	} {
+		ds, err := tv.ParseDynamicRanges(tc.accepted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := sc.Score(tv.Candidate{Filename: tc.file, Size: sized(80)}, Match{Span: 1, ByFilename: true, TagsFrom: 2},
+			SeriesRef{Runtime: 60, DynamicRange: ds})
+		switch {
+		case tc.want < 0 && (s.Refused == "" || !s.RefusedDynamicRange):
+			t.Errorf("%s under %s not refused", tc.file, tc.accepted)
+		case tc.want >= 0 && (s.Refused != "" || s.DynamicRange != tc.want):
+			t.Errorf("%s under %s = %d (%q), want %d", tc.file, tc.accepted, s.DynamicRange, s.Refused, tc.want)
+		}
+	}
+}
+
+// A hard reason wins over a refusal, since a release that can't be had isn't one to overrule.
+func TestDisqualifiedIsNotRefused(t *testing.T) {
+	sc0 := mustScoring(t, config.Scoring{})
+	both := sc0.Score(tv.Candidate{Filename: "Show.S01E01.2160p.HDR10+.DV.mkv", Size: sized(80)}, Match{Span: 1, ByFilename: true, TagsFrom: 2},
+		SeriesRef{Runtime: 60, Resolutions: tv.Resolutions{tv.ResolutionHD}, DynamicRange: tv.DynamicRanges{tv.DynamicRangeSDR}})
+	if got := both.RefusedWhat(); got != "2160p in Dolby Vision and HDR10+" {
+		t.Errorf("refused for both: %q", got)
+	}
+
+	sc := mustScoring(t, config.Scoring{})
+	s := sc.Score(tv.Candidate{Filename: "Show.S01E01.2160p.HDR.rar", Size: sized(80)}, Match{Span: 1, ByFilename: true, TagsFrom: 2},
+		SeriesRef{Runtime: 60, Resolutions: tv.Resolutions{tv.ResolutionHD}, DynamicRange: tv.DynamicRanges{tv.DynamicRangeSDR}})
+	if s.Disqualified == "" || s.Refused != "" || s.RefusedWhat() != "" {
+		t.Errorf("disqualified %q, refused %q (%q)", s.Disqualified, s.Refused, s.RefusedWhat())
+	}
+}
+
+// The explanation names where the resolution and dynamic range placed, and how the dynamic
+// range was read.
+func TestPlaceExplanations(t *testing.T) {
+	sc := mustScoring(t, config.Scoring{})
+	score := func(file string, rs tv.Resolutions) Score {
+		return sc.Score(tv.Candidate{Filename: file, Size: sized(40)}, Match{Span: 1, ByFilename: true, TagsFrom: 2},
+			SeriesRef{Runtime: 60, Resolutions: rs})
+	}
+	uhdHD := tv.Resolutions{tv.ResolutionUHD, tv.ResolutionHD}
+	for _, tc := range []struct{ got, want string }{
+		{score("Show.S01E01.2160p.HDR10Plus.mkv", uhdHD).ResolutionPlace(), "2160p, first of UHD, HD"},
+		{score("Show.S01E01.720p.mkv", uhdHD).ResolutionPlace(), "720p, HD's second place (third of UHD, HD)"},
+		{score("Show.S01E01.480p.mkv", uhdHD).ResolutionPlace(), "SD, not among UHD, HD"},
+		{score("Show.S01E01.2160p.HDR10Plus.mkv", uhdHD).DynamicRangePlace(), "HDR10+, read from HDR10Plus, second of DV, HDR10+, HDR, SDR"},
+		{score("Show.S01E01.2160p.mkv", uhdHD).DynamicRangePlace(), "SDR, untagged, fourth of DV, HDR10+, HDR, SDR"},
+		{score("Show.S01E01.1080p.SDR.mkv", uhdHD).DynamicRangePlace(), "SDR, read from SDR, fourth of DV, HDR10+, HDR, SDR"},
+		{sc.Score(tv.Candidate{Filename: "Show.S01E01.2160p.DV.mkv", Size: sized(80)}, Match{Span: 1, ByFilename: true, TagsFrom: 2},
+			SeriesRef{Runtime: 60, DynamicRange: tv.DynamicRanges{tv.DynamicRangeSDR}}).DynamicRangePlace(),
+			"Dolby Vision, read from DV, plays only as DV, not among SDR"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("got %q, want %q", tc.got, tc.want)
+		}
+	}
+}
+
+// A stored score from before the tag start was kept is re-ranked by matching the filename again
+// to find the code, so a series with "HDR" in its title isn't read as HDR. A filename that no
+// longer matches has its tags read from the whole name.
+func TestRescoreFindsTagsAgain(t *testing.T) {
+	sc := mustScoring(t, config.Scoring{})
+	eps := []EpisodeRef{{ID: 1, Season: 1, Episode: 1}}
+	old := []byte(`{"strict":true,"single_episode":true,"filename_match":true,"resolution":2}`)
+	c := tv.Candidate{Filename: "HDR.Lovers.S01E01.1080p.mkv", Size: sized(40), ScoreDetail: old}
+
+	s := sc.Rescore(c, SeriesRef{Name: "HDR Lovers", Runtime: 60}, eps)
+	if s.DynamicRangeText() != "SDR" || s.TagsFrom != 3 || s.Layout != ScoreLayout || !s.Strict || !s.SingleEpisode {
+		t.Errorf("re-matched: %s from token %d, layout %d, strict %t, single %t", s.DynamicRangeText(), s.TagsFrom,
+			s.Layout, s.Strict, s.SingleEpisode)
+	}
+	if s := sc.Rescore(c, SeriesRef{Name: "Renamed", Runtime: 60}, eps); s.DynamicRangeText() != "HDR10" || s.TagsFrom != 0 {
+		t.Errorf("no longer matching: %s from token %d, want the whole name read", s.DynamicRangeText(), s.TagsFrom)
+	}
+	// A score that records where its tags start is taken at its word.
+	kept := tv.Candidate{Filename: c.Filename, Size: c.Size,
+		ScoreDetail: []byte(`{"strict":true,"single_episode":true,"filename_match":true,"tags_from":3,"layout":2}`)}
+	if s := sc.Rescore(kept, SeriesRef{Name: "Renamed", Runtime: 60}, eps); s.DynamicRangeText() != "SDR" {
+		t.Errorf("stored tag start: read %s", s.DynamicRangeText())
 	}
 }

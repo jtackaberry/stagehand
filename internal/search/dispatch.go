@@ -28,7 +28,8 @@ type Result struct {
 // Search asks each searcher in turn about the episodes no earlier one satisfied, then ranks
 // everything found.
 //
-// An episode is satisfied once it has a candidate that isn't disqualified. Later searchers
+// An episode is satisfied once it has a candidate that can be had without the user choosing
+// it: not disqualified, refused or a possible match. Later searchers
 // aren't asked about it, which is what makes the order of searchers a priority. A searcher
 // that fails is skipped. The search only fails if every searcher asked did, or the context
 // ended.
@@ -74,7 +75,7 @@ func Search(ctx context.Context, searchers []Searcher, req Request, sc *Scoring)
 		// nothing it has would download without the user.
 		ranked := Rank(pool, req, sc)
 		remaining = slices.DeleteFunc(slices.Clone(remaining), func(e EpisodeRef) bool {
-			return slices.ContainsFunc(ranked[e.ID], func(s Scored) bool { return !s.Disqualified && !s.Possible })
+			return slices.ContainsFunc(ranked[e.ID], func(s Scored) bool { return !s.Disqualified && !s.NeedsChoice() })
 		})
 		if len(remaining) > 0 {
 			log.Debug("episodes left for the next searcher", "series", req.Series.Name, "episodes", len(remaining))

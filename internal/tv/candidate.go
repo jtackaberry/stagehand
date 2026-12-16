@@ -38,13 +38,19 @@ func (d Disposition) Selectable() bool {
 }
 
 // Selectable reports whether a claim could take the candidate, given the attempt limit, as the
-// store judges it. A possible match only can once the user has pinned it.
+// store judges it. One that needs choosing only can once the user has pinned it.
 func (c *Candidate) Selectable(maxAttempts int) bool {
-	return c.SelectableByName(maxAttempts) && (!c.Possible || c.Pinned)
+	return c.SelectableByName(maxAttempts) && (!c.NeedsChoice() || c.Pinned)
+}
+
+// NeedsChoice reports whether the candidate is only ever downloaded because the user chose it:
+// a possible match, or a version the series refuses.
+func (c *Candidate) NeedsChoice() bool {
+	return c.Possible || c.Refused != ""
 }
 
 // SelectableByName reports whether a claim that names the candidate could take it: as
-// Selectable, except that a possible match can be, since naming it is the user's choice.
+// Selectable, except that one needing choice can be, since naming it is the user's choice.
 func (c *Candidate) SelectableByName(maxAttempts int) bool {
 	return c.Available && !c.Disqualified && c.Disposition.Selectable() && c.Attempts < maxAttempts
 }
@@ -88,6 +94,10 @@ type Candidate struct {
 	// Possible says the release matched only by the looser rule for possible matches, so it's
 	// never taken unless the user pins it.
 	Possible bool `json:"possible,omitempty"`
+	// Refused says why the series doesn't accept the release (its resolution or dynamic range),
+	// empty when it does. Like a possible match, a refused one is never taken unless the user
+	// pins it. Disqualified wins: a release with a hard reason isn't also refused.
+	Refused string `json:"refused,omitempty"`
 	// ExtraWords is how many words a possible match has between the title and the code, which
 	// decides which possible matches the store keeps. It isn't persisted: only the results of
 	// one search are ever compared by it.

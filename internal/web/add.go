@@ -282,7 +282,7 @@ func (w *Web) handleAddBanner(rw http.ResponseWriter, r *http.Request) {
 // a form that comes back with an error says what they typed, not what we made of it.
 type addForm struct {
 	Provider, ID string
-	Catalogue string
+	Catalogue    string
 	// Resolutions and DynamicRange are the boxes checked in each row.
 	Resolutions  []string
 	DynamicRange []string
@@ -290,7 +290,7 @@ type addForm struct {
 	// for, as the preview worked it out. Like Auto, it's only read back to say so again.
 	RangeRule  string
 	Identifier string
-	Audio        string
+	Audio      string
 	// Auto is the identifier "automatic" means for this series, as the preview worked it out.
 	// The page only reads it back to say so again beside a field that came back with an error.
 	Auto string

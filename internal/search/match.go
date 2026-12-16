@@ -205,6 +205,9 @@ type token struct {
 	// bracketed is set when a bracket or quote is among the separators, as when a name
 	// starts after "[Group] " or inside a post subject's quotes.
 	bracketed bool
+	// plus is set when a '+' follows the token directly, which is the only thing that tells
+	// HDR10+ from HDR10 once the punctuation is gone.
+	plus bool
 }
 
 // tightDash reports whether t follows a '-' with no whitespace around it.
@@ -240,6 +243,10 @@ func tokenize(s string) []token {
 		case unicode.IsLetter(r) || unicode.IsDigit(r):
 			b.WriteRune(unicode.ToLower(r))
 		default:
+			if r == '+' && b.Len() > 0 {
+				flush()
+				toks[len(toks)-1].plus = true
+			}
 			flush()
 			// Keep a '-' among a run of separators, as in "E02 - E03".
 			if unicode.IsSpace(r) {

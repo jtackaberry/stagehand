@@ -288,6 +288,8 @@ func (d *Downloader) whyNothing(ctx context.Context, episodeID int64, maxAttempt
 			k = "out of attempts"
 		case c.Possible && !c.Pinned:
 			k = "possible matches, downloaded only if chosen"
+		case c.Refused != "" && !c.Pinned:
+			k = "refused by the series' resolutions or dynamic range, downloaded only if chosen"
 		default:
 			k = "selectable"
 		}
@@ -637,9 +639,9 @@ func (d *Downloader) Recheck(episodeIDs []int64) {
 }
 
 // verdict says whether a claim's download is still wanted: nil if so, ErrSuperseded if the user
-// has chosen another candidate for its episode, or withdrawn the choice of a possible match,
-// which is only ever downloaded by choice, and ErrUnwanted if none of its episodes is wanted
-// and its candidate isn't the chosen one either. Any other error means it couldn't
+// has chosen another candidate for its episode, or withdrawn the choice of a possible match or
+// a refused version, which are only ever downloaded by choice, and ErrUnwanted if none of its
+// episodes is wanted and its candidate isn't the chosen one either. Any other error means it couldn't
 // tell. Unlike stillWanted, a paused series doesn't count: pausing leaves a running download
 // alone, but ignoring its episode mustn't, paused or not.
 func (d *Downloader) verdict(ctx context.Context, claim *store.Claim) error {
@@ -653,7 +655,7 @@ func (d *Downloader) verdict(ctx context.Context, claim *store.Claim) error {
 		if c.Pinned && c.ID != primary.ID && c.Selectable(maxAttempts) {
 			return ErrSuperseded
 		}
-		if c.ID == primary.ID && c.Possible && !c.Pinned {
+		if c.ID == primary.ID && c.NeedsChoice() && !c.Pinned {
 			return ErrSuperseded
 		}
 	}
@@ -678,7 +680,13 @@ func (d *Downloader) verdict(ctx context.Context, claim *store.Claim) error {
 
 func (j *job) criteria(c *tv.Candidate) media.Criteria {
 	langs, original := j.series.AudioLanguages(j.cfg.Misc.Audio, j.cfg.Misc.Language)
-	return media.Criteria{Resolutions: j.series.Resolutions, Languages: langs, Original: original, Filename: c.Filename}
+	resolutions := j.series.Resolutions
+	if c.Pinned {
+		// The user chose this version, perhaps knowing the series refuses its resolution, so
+		// the file isn't rejected for it after downloading.
+		resolutions = nil
+	}
+	return media.Criteria{Resolutions: resolutions, Languages: langs, Original: original, Filename: c.Filename}
 }
 
 // checkDestination fails with ErrDestinationExists when something other than one of the
@@ -873,4 +881,3 @@ func (d *Downloader) cleanStrays(ctx context.Context, dir string, maxAttempts in
 		}
 	}
 }
-

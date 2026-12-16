@@ -261,6 +261,14 @@ func (m *Manager) updateSubscription(ctx context.Context, seriesID int64, change
 		return nil, err
 	}
 	m.publishSeries(seriesID)
+	if rankChanged(s.Subscription, sub) {
+		// The search the change asks for may be held back, and only reaches wanted episodes,
+		// so what's stored is ranked again now. A failure leaves the old ranking until the
+		// next search, which is worth a word but not failing the change that's made.
+		if err := m.RerankSeries(ctx, seriesID); err != nil {
+			log.Warn("couldn't re-rank the series' stored candidates", "series", s.Name, "error", err)
+		}
+	}
 	updated, err := st.Series(ctx, seriesID)
 	if err != nil {
 		return nil, err
@@ -366,6 +374,14 @@ func (m *Manager) ReleaseDeferredCheck(seriesID int64) {
 func searchChanged(a, b tv.Subscription) bool {
 	return !slices.Equal(a.Resolutions, b.Resolutions) || !slices.Equal(a.DynamicRange, b.DynamicRange) ||
 		a.Identifier != b.Identifier || a.SearchString != b.SearchString ||
+		!slices.Equal(a.Audio, b.Audio)
+}
+
+// rankChanged says whether two subscriptions rank the same stored candidates differently with
+// nothing searched again: what they accept, and the audio preference. The other search
+// settings change what a search matches, which only searching can redo.
+func rankChanged(a, b tv.Subscription) bool {
+	return !slices.Equal(a.Resolutions, b.Resolutions) || !slices.Equal(a.DynamicRange, b.DynamicRange) ||
 		!slices.Equal(a.Audio, b.Audio)
 }
 

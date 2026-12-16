@@ -22,6 +22,7 @@ import (
 	"go.urandom.ca/stagehand/internal/download"
 	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/retrieve"
+	"go.urandom.ca/stagehand/internal/search"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
 
@@ -1499,5 +1500,124 @@ func TestSkipWhileDownloadingElsewhere(t *testing.T) {
 	}
 	if a := e.candidateByKey(e.eps[0], "a"); a.Disposition != tv.DispositionActive {
 		t.Errorf("the other process's download is %s, want it left active for that process to stop", a.Disposition)
+	}
+}
+
+// A version the series refuses is never taken by itself but can be chosen, where a
+// disqualified one can't be chosen at all.
+func TestChooseRefusedNotDisqualified(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	hd := fixture(t, "hd-eng-fre.mkv")
+	e.mu.Lock()
+	e.files["/refused"], e.files["/broken"] = hd, hd
+	e.mu.Unlock()
+	cand := func(key string) tv.Candidate {
+		return tv.Candidate{Filename: key + ".mkv", DedupKey: key, Size: int64(len(hd)), Score: 10,
+			Retriever: retrieve.HTTPName, Payload: []byte(`{"url":"` + e.url + `/` + key + `"}`)}
+	}
+	refused, broken := cand("refused"), cand("broken")
+	refused.Refused = "2160p isn't among this series' resolutions"
+	broken.Disqualified = true
+	if _, err := e.st.ReplaceCandidates(ctx, []store.CandidateSet{{EpisodeID: e.eps[0], Searcher: "easynews",
+		Candidates: []tv.Candidate{refused, broken}}}); err != nil {
+		t.Fatal(err)
+	}
+	if en := e.entry(e.eps[0]); en.CandidateID != 0 {
+		t.Errorf("queued %+v before anything was chosen, want nothing", en)
+	}
+	if _, err := e.m.ChooseCandidate(ctx, e.candidateByKey(e.eps[0], "broken").ID); !errors.Is(err, ErrInvalid) {
+		t.Errorf("choosing a disqualified version = %v, want ErrInvalid", err)
+	}
+	r := e.candidateByKey(e.eps[0], "refused")
+	if _, err := e.m.ChooseCandidate(ctx, r.ID); err != nil {
+		t.Fatalf("choosing a refused version: %v", err)
+	}
+	if en := e.entry(e.eps[0]); en.CandidateID != r.ID {
+		t.Errorf("queued %+v, want the chosen refused version", en)
+	}
+}
+
+// Stored scores packed in an older layout are ranked again from what's stored, once: the
+// series' settings as they are now decide what's refused, and the layout is recorded so the
+// next start leaves them alone.
+func TestRerankStored(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	old := []byte(`{"strict":true,"single_episode":true,"filename_match":true,"resolution":3}`)
+	var cands []tv.Candidate
+	for _, name := range []string{"Some.Show.S01E01.1080p.mkv", "Some.Show.S01E01.2160p.HDR.mkv", "Some.Show.S01E01.720p.rar"} {
+		cands = append(cands, tv.Candidate{Filename: name, DedupKey: name, Size: 2 << 30, Score: 1, ScoreDetail: old,
+			Retriever: retrieve.HTTPName, Payload: []byte(`{}`)})
+	}
+	if _, err := e.st.ReplaceCandidates(ctx, []store.CandidateSet{{EpisodeID: e.eps[0], Searcher: "easynews",
+		Candidates: cands}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.m.RerankStored(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]*tv.Candidate{}
+	for _, name := range []string{"Some.Show.S01E01.1080p.mkv", "Some.Show.S01E01.2160p.HDR.mkv", "Some.Show.S01E01.720p.rar"} {
+		got[name] = e.candidateByKey(e.eps[0], name)
+	}
+	hd, uhd, rar := got["Some.Show.S01E01.1080p.mkv"], got["Some.Show.S01E01.2160p.HDR.mkv"], got["Some.Show.S01E01.720p.rar"]
+	if hd.Refused != "" || hd.Disqualified || hd.Score <= uhd.Score {
+		t.Errorf("1080p under HD: score %#x, refused %q, disqualified %t; want it first and taken", hd.Score, hd.Refused, hd.Disqualified)
+	}
+	if uhd.Refused == "" || uhd.Disqualified {
+		t.Errorf("2160p under HD: refused %q, disqualified %t; want refused", uhd.Refused, uhd.Disqualified)
+	}
+	if !rar.Disqualified || rar.Refused != "" {
+		t.Errorf("rar: disqualified %t, refused %q; want disqualified only", rar.Disqualified, rar.Refused)
+	}
+	var s search.Score
+	if err := json.Unmarshal(uhd.ScoreDetail, &s); err != nil || s.Layout != search.ScoreLayout || s.DynamicRangeText() != "HDR10" {
+		t.Errorf("stored detail %s, %v", uhd.ScoreDetail, err)
+	}
+
+	// Once the layout is recorded, a second start changes nothing.
+	if err := e.st.RescoreCandidates(ctx, []store.CandidateScore{{ID: hd.ID, Score: 7, Detail: hd.ScoreDetail}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.m.RerankStored(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := e.candidateByKey(e.eps[0], hd.DedupKey); c.Score != 7 {
+		t.Errorf("re-ranked again: score %#x", c.Score)
+	}
+}
+
+// Changing what a series accepts ranks its stored versions again at once, for every episode,
+// wanted or not, since the check the change asks for only searches wanted ones.
+func TestSettingsChangeReranks(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	var cands []tv.Candidate
+	for _, name := range []string{"Some.Show.S01E01.1080p.mkv", "Some.Show.S01E01.1080p.HDR.mkv"} {
+		cands = append(cands, tv.Candidate{Filename: name, DedupKey: name, Size: 2 << 30, Retriever: retrieve.HTTPName,
+			Payload: []byte(`{}`)})
+	}
+	if _, err := e.st.ReplaceCandidates(ctx, []store.CandidateSet{{EpisodeID: e.eps[0], Searcher: "easynews",
+		Candidates: cands}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.m.SetEpisodeStatus(ctx, e.eps[:1], tv.StatusIgnore); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.UpdateSubscriptionDeferred(ctx, e.series(), map[string]string{"dynamic_range": "HDR"}); err != nil {
+		t.Fatal(err)
+	}
+	sdr, hdr := e.candidateByKey(e.eps[0], cands[0].DedupKey), e.candidateByKey(e.eps[0], cands[1].DedupKey)
+	if sdr.Refused == "" || hdr.Refused != "" {
+		t.Errorf("after dropping SDR: SDR refused %q, HDR refused %q; want only SDR refused", sdr.Refused, hdr.Refused)
+	}
+	if _, err := e.m.UpdateSubscription(ctx, e.series(), map[string]string{"dynamic_range": "SDR,HDR"}); err != nil {
+		t.Fatal(err)
+	}
+	sdr, hdr = e.candidateByKey(e.eps[0], cands[0].DedupKey), e.candidateByKey(e.eps[0], cands[1].DedupKey)
+	if sdr.Refused != "" || hdr.Refused != "" || sdr.Score <= hdr.Score {
+		t.Errorf("SDR first: scores %#x, %#x, refused %q, %q; want SDR ahead and neither refused",
+			sdr.Score, hdr.Score, sdr.Refused, hdr.Refused)
 	}
 }

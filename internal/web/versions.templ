@@ -147,11 +147,13 @@ templ emptyVersions(v versionsView) {
 }
 
 // versionsColumns lays a row's cells out as a table from lg up (the dialog is wide enough by
-// then): name, size, resolution, audio, state and the action. Below that a row is a card.
-const versionsColumns = "lg:grid-cols-[minmax(0,1fr)_4.5rem_3.5rem_6rem_minmax(0,14rem)_5.5rem]"
+// then): name, size, resolution, dynamic range, audio, state and the action. Below that a row
+// is a card.
+const versionsColumns = "lg:grid-cols-[minmax(0,1fr)_4.5rem_3.5rem_5rem_6rem_minmax(0,14rem)_5.5rem]"
 
 // versionsList is the rows, with the heading of their columns: those that can be had, then the
-// possible matches in a section of their own, then the toggle for the rows that can't be had.
+// possible matches and the versions the series refuses, each in a section of its own, then the
+// toggle for the rows that can't be had.
 // Which rows go where is decided here on every push, and the morph moves a row whose standing
 // changed. Whether the rest are shown is one Alpine flag, kept by the morphs, and the
 // stylesheet does the hiding.
@@ -161,6 +163,7 @@ templ versionsList(v versionsView) {
 			<span>Name</span>
 			<span class="text-right">Size</span>
 			<span>Resolution</span>
+			<span>Range</span>
 			<span>Audio</span>
 			<span>State</span>
 			<span></span>
@@ -173,11 +176,14 @@ templ versionsList(v versionsView) {
 			}
 		</ul>
 		if v.Possible > 0 {
-			@possibleVersions(v)
+			@choiceVersions(v, possibleSection(v))
+		}
+		if v.Refused > 0 {
+			@choiceVersions(v, refusedSection(v))
 		}
 		<ul id="versions-more" class="versions-list is-collapsed flex flex-col gap-2" :class="{ 'is-collapsed': !all }" aria-label="Versions that can't be downloaded">
 			for _, r := range v.Rows {
-				if !r.Status.Usable && !r.Status.Possible {
+				if !r.Status.Usable && !r.Status.Possible && !r.Status.Refused {
 					@versionItem(v, r)
 				}
 			}
@@ -203,13 +209,33 @@ templ versionsList(v versionsView) {
 	</div>
 }
 
-// possibleVersions is the possible matches: versions whose names don't match the series title
-// exactly, which are only downloaded if chosen. The section is open to begin with when there's
-// nothing else to download, and shows only its count otherwise. That default is read once, from
-// data-default-open, so a push doesn't undo the user opening or closing it.
-templ possibleVersions(v versionsView) {
+// choiceSection is one of the sections of versions only downloaded if chosen: the possible
+// matches, and the versions the series refuses.
+type choiceSection struct {
+	ID, Title, About string
+	Count            int
+	Has              func(versionStatus) bool
+}
+
+func possibleSection(v versionsView) choiceSection {
+	return choiceSection{ID: "versions-possible", Title: "Possible matches", Count: v.Possible,
+		About: "These aren't downloaded automatically, because the name doesn't match the series title exactly.",
+		Has:   func(s versionStatus) bool { return s.Possible }}
+}
+
+func refusedSection(v versionsView) choiceSection {
+	return choiceSection{ID: "versions-refused", Title: "Not accepted", Count: v.Refused,
+		About: "These aren't downloaded automatically, because the series doesn't accept their resolution or dynamic range.",
+		Has:   func(s versionStatus) bool { return s.Refused }}
+}
+
+// choiceVersions is a section of versions only downloaded if chosen. The section is open to
+// begin with when there's nothing else to download, and shows only its count otherwise. That
+// default is read once, from data-default-open, so a push doesn't undo the user opening or
+// closing it.
+templ choiceVersions(v versionsView, sec choiceSection) {
 	<section
-		id="versions-possible"
+		id={ sec.ID }
 		class="flex flex-col gap-2"
 		data-default-open={ strconv.FormatBool(v.Usable() == 0) }
 		x-data="{ open: $el.dataset.defaultOpen === 'true' }"
@@ -218,27 +244,25 @@ templ possibleVersions(v versionsView) {
 			type="button"
 			class="flex items-center gap-1.5 self-start text-sm font-medium"
 			x-on:click="open = !open"
-			aria-controls="versions-possible-rows"
+			aria-controls={ sec.ID + "-rows" }
 			aria-expanded={ strconv.FormatBool(v.Usable() == 0) }
 			x-bind:aria-expanded="open"
 		>
 			// Object syntax, so Alpine can take off the class the server rendered.
 			@icon.ChevronRight(icon.Props{Size: 14, Class: "transition-transform text-muted-foreground", Attributes: templ.Attributes{
 				"aria-hidden": "true", ":class": "{ 'rotate-90': open }"}})
-			{ "Possible matches (" + strconv.Itoa(v.Possible) + ")" }
+			{ sec.Title + " (" + strconv.Itoa(sec.Count) + ")" }
 		</button>
-		<p class="text-xs text-foreground/80">
-			These aren't downloaded automatically, because the name doesn't match the series title exactly.
-		</p>
+		<p class="text-xs text-foreground/80">{ sec.About }</p>
 		<ul
-			id="versions-possible-rows"
+			id={ sec.ID + "-rows" }
 			class="flex flex-col gap-2"
 			x-cloak?={ v.Usable() > 0 }
 			x-show="open"
-			aria-label="Possible matches"
+			aria-label={ sec.Title }
 		>
 			for _, r := range v.Rows {
-				if r.Status.Possible {
+				if sec.Has(r.Status) {
 					@versionItem(v, r)
 				}
 			}
@@ -286,6 +310,7 @@ templ versionItem(v versionsView, r versionRow) {
 			<div class="col-span-2 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-foreground/80 lg:contents">
 				<span class="tabular-nums lg:text-right">{ r.Size }</span>
 				<span>{ r.Detail.Resolution }</span>
+				<span>{ r.Detail.DynamicRange }</span>
 				<span class="min-w-0 [overflow-wrap:anywhere]">{ r.Detail.Audio }</span>
 			</div>
 			<div class="flex min-w-0 flex-col items-start gap-1 text-xs">

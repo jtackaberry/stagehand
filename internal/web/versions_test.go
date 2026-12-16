@@ -66,6 +66,30 @@ func TestVersionStatus(t *testing.T) {
 		"Download it anyway?" {
 		t.Errorf("confirming a possible match: %+v", c)
 	}
+	// A refused version says what the series doesn't accept, and one that's also a possible
+	// match says both, under possible matches.
+	refused := v(func(x *manager.Version) {
+		x.Refused = "720p isn't among this series' resolutions"
+		x.ScoreDetail = []byte(`{"strict":true,"resolution_name":"720p","refused_resolution":true}`)
+	})
+	if s := statusOf(refused); !s.Refused || s.Possible || s.Usable {
+		t.Errorf("refused status %+v, want its own section", s)
+	}
+	if c := confirmFor(ev, refused); c.Text != "This is 720p, which this series doesn't accept. Download it anyway?" {
+		t.Errorf("confirming a refused version: %+v", c)
+	}
+	both := v(func(x *manager.Version) {
+		x.Possible = true
+		x.Refused = "SDR isn't among this series' dynamic ranges"
+		x.ScoreDetail = []byte(`{"strict":false,"extra_words":"uncut","refused_dynamic_range":true}`)
+	})
+	if s := statusOf(both); !s.Possible || s.Refused {
+		t.Errorf("possible and refused status %+v, want it under possible matches", s)
+	}
+	if c := confirmFor(ev, both); c.Text != "The name has extra words between the title and the code: uncut. "+
+		"This is SDR, which this series doesn't accept. Download it anyway?" {
+		t.Errorf("confirming a possible, refused version: %+v", c)
+	}
 	if d := statusOf(v(func(x *manager.Version) {
 		x.Disposition = tv.DispositionFailed
 		x.Current = true

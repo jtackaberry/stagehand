@@ -19,7 +19,7 @@ import (
 
 const candidateColumns = `id, episode_id, searcher, dedup_key, filename, size, posted_at, retriever, payload,
 	score, score_detail, disqualified, possible, disposition, reason, attempts, pinned, temp_path, available,
-	first_seen, last_seen, dest_path, claim_owner, heartbeat_at, retrieved_at`
+	first_seen, last_seen, dest_path, claim_owner, heartbeat_at, retrieved_at, refused`
 
 // selectionOrder is the order candidates are chosen in. The id breaks ties so the choice is
 // the same every time.
@@ -162,15 +162,16 @@ func replaceSet(ctx context.Context, tx *sql.Tx, set store.CandidateSet, dropped
 		// pinning are history, and a new search result doesn't rewrite history.
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO episode_candidates (episode_id, searcher, dedup_key, filename, size, posted_at, retriever,
-				payload, score, score_detail, disqualified, possible, available, first_seen, last_seen)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+				payload, score, score_detail, disqualified, possible, refused, available, first_seen, last_seen)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
 			ON CONFLICT (episode_id, searcher, dedup_key) DO UPDATE SET
 				filename = excluded.filename, size = excluded.size, posted_at = excluded.posted_at,
 				retriever = excluded.retriever, payload = excluded.payload, score = excluded.score,
 				score_detail = excluded.score_detail, disqualified = excluded.disqualified,
-				possible = excluded.possible, available = 1, last_seen = excluded.last_seen`,
+				possible = excluded.possible, refused = excluded.refused, available = 1,
+				last_seen = excluded.last_seen`,
 			set.EpisodeID, set.Searcher, c.DedupKey, c.Filename, c.Size, posted, c.Retriever, payload,
-			c.Score, nullString(string(c.ScoreDetail)), c.Disqualified, c.Possible, now, now)
+			c.Score, nullString(string(c.ScoreDetail)), c.Disqualified, c.Possible, nullString(c.Refused), now, now)
 		if err != nil {
 			return fmt.Errorf("saving candidate %q for episode %d: %w", c.Filename, set.EpisodeID, err)
 		}
@@ -292,6 +293,25 @@ func (s *Store) PinCandidate(ctx context.Context, candidateID int64, pinned bool
 	})
 }
 
+// RescoreCandidates implements store.Store.
+func (s *Store) RescoreCandidates(ctx context.Context, scores []store.CandidateScore) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		stmt, err := tx.PrepareContext(ctx, `UPDATE episode_candidates SET score = ?, score_detail = ?,
+			disqualified = ?, refused = ? WHERE id = ?`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for _, c := range scores {
+			if _, err := stmt.ExecContext(ctx, c.Score, nullString(string(c.Detail)), c.Disqualified,
+				nullString(c.Refused), c.ID); err != nil {
+				return fmt.Errorf("rescoring candidate %d: %w", c.ID, err)
+			}
+		}
+		return nil
+	})
+}
+
 // ChooseCandidate implements store.Store.
 func (s *Store) ChooseCandidate(ctx context.Context, candidateID int64) (*tv.Candidate, error) {
 	var chosen *tv.Candidate
@@ -340,11 +360,11 @@ type scanner interface {
 
 func scanCandidate(row scanner) (*tv.Candidate, error) {
 	var c tv.Candidate
-	var posted, detail, reason, tempPath, destPath, owner, heartbeat, retrieved sql.NullString
+	var posted, detail, reason, tempPath, destPath, owner, heartbeat, retrieved, refused sql.NullString
 	var payload, disposition, firstSeen, lastSeen string
 	err := row.Scan(&c.ID, &c.EpisodeID, &c.Searcher, &c.DedupKey, &c.Filename, &c.Size, &posted, &c.Retriever,
 		&payload, &c.Score, &detail, &c.Disqualified, &c.Possible, &disposition, &reason, &c.Attempts, &c.Pinned, &tempPath,
-		&c.Available, &firstSeen, &lastSeen, &destPath, &owner, &heartbeat, &retrieved)
+		&c.Available, &firstSeen, &lastSeen, &destPath, &owner, &heartbeat, &retrieved, &refused)
 	if err != nil {
 		return nil, err
 	}
@@ -353,6 +373,7 @@ func scanCandidate(row scanner) (*tv.Candidate, error) {
 		c.ScoreDetail = []byte(detail.String)
 	}
 	c.Disposition = tv.Disposition(disposition)
+	c.Refused = refused.String
 	c.Reason, c.TempPath, c.DestPath, c.ClaimOwner = reason.String, tempPath.String, destPath.String, owner.String
 	if heartbeat.Valid {
 		if c.HeartbeatAt, err = parseTime(heartbeat.String); err != nil {
@@ -393,7 +414,7 @@ func (s *Store) CandidateSummaries(ctx context.Context, episodeIDs []int64, maxA
 		// disposition.
 		rows, err := s.reader.QueryContext(ctx, `
 			SELECT episode_id, count(*), sum(b = 1), sum(b = 2), sum(b = 3), sum(b = 4), sum(b = 5), sum(b = 6),
-				sum(b = 7), sum(b = 9), sum(b = 8)
+				sum(b = 7), sum(b = 9), sum(b = 10), sum(b = 8)
 			FROM (SELECT episode_id, CASE
 					WHEN disposition = 'active' THEN 1
 					WHEN disposition = 'retrieved' THEN 2
@@ -404,6 +425,7 @@ func (s *Store) CandidateSummaries(ctx context.Context, episodeIDs []int64, maxA
 					WHEN disqualified = 1 THEN 6
 					WHEN available = 0 THEN 7
 					WHEN possible = 1 AND pinned = 0 THEN 9
+					WHEN refused IS NOT NULL AND pinned = 0 THEN 10
 					ELSE 8 END AS b
 				FROM episode_candidates WHERE episode_id IN (`+placeholders(len(chunk))+`))
 			GROUP BY episode_id`, args...)
@@ -414,7 +436,7 @@ func (s *Store) CandidateSummaries(ctx context.Context, episodeIDs []int64, maxA
 			var id int64
 			var c store.CandidateSummary
 			if err := rows.Scan(&id, &c.Total, &c.Active, &c.Retrieved, &c.Excluded, &c.Rejected, &c.Exhausted,
-				&c.Disqualified, &c.Unavailable, &c.Possible, &c.Selectable); err != nil {
+				&c.Disqualified, &c.Unavailable, &c.Possible, &c.Refused, &c.Selectable); err != nil {
 				rows.Close()
 				return nil, fmt.Errorf("summarising candidates: %w", err)
 			}

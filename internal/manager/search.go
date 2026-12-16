@@ -168,25 +168,7 @@ func (m *Manager) search(ctx context.Context, st store.Store, s *tv.Series, all,
 		return SearchResult{}, err
 	}
 
-	audio, original := s.AudioLanguages(cfg.Misc.Audio, cfg.Misc.Language)
-	req := search.Request{Series: search.SeriesRef{
-		AltTitles:    s.AltTitleNames(),
-		Name:         s.Name,
-		SearchString: s.SearchString,
-		Runtime:      s.Runtime,
-		Resolutions:  s.Resolutions,
-		Audio:        audio,
-		Original:     original,
-		Identifier:   s.Identifier,
-		Absolute:     search.UsesAbsolute(s.Identifier, s.Genres, all),
-		LastEpisode:  search.LastEpisodes(all),
-	}}
-	for _, e := range wanted {
-		req.Episodes = append(req.Episodes, search.EpisodeRef{
-			ID: e.ID, Season: e.Season, Episode: e.Episode, Absolute: e.AbsoluteNumber,
-			Name: e.Name, Airdate: e.Airdate,
-		})
-	}
+	req := search.Request{Series: seriesRef(s, all, cfg), Episodes: episodeRefs(wanted)}
 
 	log.Info("searching", "series", s.Name, "episodes", len(req.Episodes))
 	started := time.Now()
@@ -213,6 +195,35 @@ func (m *Manager) search(ctx context.Context, st store.Store, s *tv.Series, all,
 		"unavailable", saved.Unavailable, "deleted", saved.Deleted)
 	out.Saved = &saved
 	return out, nil
+}
+
+// seriesRef is what searching and ranking need to know about a series, given all its
+// episodes.
+func seriesRef(s *tv.Series, all []*tv.Episode, cfg config.Root) search.SeriesRef {
+	audio, original := s.AudioLanguages(cfg.Misc.Audio, cfg.Misc.Language)
+	return search.SeriesRef{
+		AltTitles:    s.AltTitleNames(),
+		Name:         s.Name,
+		SearchString: s.SearchString,
+		Runtime:      s.Runtime,
+		Resolutions:  s.Resolutions,
+		DynamicRange: s.DynamicRange,
+		Audio:        audio,
+		Original:     original,
+		Identifier:   s.Identifier,
+		Absolute:     search.UsesAbsolute(s.Identifier, s.Genres, all),
+		LastEpisode:  search.LastEpisodes(all),
+	}
+}
+
+// episodeRefs are episodes as searching takes them.
+func episodeRefs(eps []*tv.Episode) []search.EpisodeRef {
+	out := make([]search.EpisodeRef, len(eps))
+	for i, e := range eps {
+		out[i] = search.EpisodeRef{ID: e.ID, Season: e.Season, Episode: e.Episode, Absolute: e.AbsoluteNumber,
+			Name: e.Name, Airdate: e.Airdate}
+	}
+	return out
 }
 
 // candidateSets turns a search result into what the store records: for every episode each

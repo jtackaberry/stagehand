@@ -791,9 +791,9 @@ func TestRejectedReplacementStops(t *testing.T) {
 	if err != nil || !res.Retrieved() {
 		t.Fatalf("first download: %+v, %v", res, err)
 	}
-	e.offer("sd", 5, fixture(t, "sd-untagged.mkv"), e.eps[0])
+	e.offer("silent", 5, fixture(t, "no-audio.mkv"), e.eps[0])
 	e.offer("hd2", 1, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
-	if _, err := e.st.ChooseCandidate(context.Background(), e.candidate(e.eps[0], "sd").ID); err != nil {
+	if _, err := e.st.ChooseCandidate(context.Background(), e.candidate(e.eps[0], "silent").ID); err != nil {
 		t.Fatal(err)
 	}
 	res, err = e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]})
@@ -802,6 +802,23 @@ func TestRejectedReplacementStops(t *testing.T) {
 	}
 	if e.episode(e.eps[0]).Status != tv.StatusHave {
 		t.Error("the episode lost its file")
+	}
+}
+
+// A version the user chose isn't rejected for its resolution after downloading: choosing it
+// overrules the series' resolutions, perhaps knowingly. The series here accepts only HD.
+func TestChosenSkipsResolutionGate(t *testing.T) {
+	e := newEnv(t, 1)
+	e.offer("sd", 5, fixture(t, "sd-untagged.mkv"), e.eps[0])
+	if res, _ := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]}); len(res.Attempts) != 1 ||
+		res.Attempts[0].Outcome != "rejected" {
+		t.Fatalf("unchosen SD under HD = %+v, want it rejected", res)
+	}
+	if _, err := e.st.ChooseCandidate(context.Background(), e.candidate(e.eps[0], "sd").ID); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := e.d.Episode(context.Background(), Request{EpisodeID: e.eps[0]}); err != nil || !res.Retrieved() {
+		t.Errorf("chosen SD under HD = %+v, %v, want it retrieved", res, err)
 	}
 }
 

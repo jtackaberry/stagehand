@@ -44,11 +44,15 @@ func statusOpener(ctx context.Context, episodeID int64, st manager.EpisodeState)
 // episode's versions can be had: "3 failed, 1 rejected". The badge already says none is
 // usable, and a card has room for one line, so it's only the reasons. Possible matches are the
 // ones the user can do something about, so when there are any they're all it mentions: "No
-// exact match, 2 possible". The versions dialog has the rest.
+// exact match, 2 possible". Versions the series refuses are the same, after those. The versions
+// dialog has the rest.
 func versionsPhrase(st manager.EpisodeState) string {
 	c := st.Candidates
 	if c.Possible > 0 {
 		return fmt.Sprintf("No exact match, %d possible", c.Possible)
+	}
+	if c.Refused > 0 {
+		return fmt.Sprintf("None the series accepts, %d refused", c.Refused)
 	}
 	var why []string
 	for _, r := range []struct {

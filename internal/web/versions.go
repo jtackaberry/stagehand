@@ -112,10 +112,12 @@ type versionsView struct {
 	Rows   []versionRow
 	// Hidden is how many versions wait behind "Show more": those that can't be had.
 	Hidden int
-	// Possible is how many are possible matches the user hasn't chosen, which have a section
-	// of their own between the usable versions and the hidden ones.
+	// Possible is how many are possible matches the user hasn't chosen, and Refused how many
+	// the series refuses that the user hasn't chosen. Each has a section of its own between
+	// the usable versions and the hidden ones.
 	Possible int
-	Pinned bool
+	Refused  int
+	Pinned   bool
 	// CanSkip says there's another version for Try another to take.
 	CanSkip   bool
 	Searching bool
@@ -127,14 +129,14 @@ type versionsView struct {
 
 // versionRow is one version, ready to render.
 type versionRow struct {
-	ID       int64
-	Name     string
-	Size     string
-	Rank     int
-	Status   versionStatus
-	Detail   scoreView
-	Version  manager.Version
-	Confirm  useConfirm
+	ID      int64
+	Name    string
+	Size    string
+	Rank    int
+	Status  versionStatus
+	Detail  scoreView
+	Version manager.Version
+	Confirm useConfirm
 	// Download says the version is being downloaded, here or in another process.
 	Download bool
 }
@@ -146,7 +148,7 @@ func (v versionsView) Elsewhere() bool {
 
 // Usable is how many versions are listed by default: those that can be had.
 func (v versionsView) Usable() int {
-	return len(v.Rows) - v.Possible - v.Hidden
+	return len(v.Rows) - v.Possible - v.Refused - v.Hidden
 }
 
 // HasCurrent says the episode has a version it will take or is taking.
@@ -172,6 +174,8 @@ func newVersionsView(ev *manager.EpisodeVersions) versionsView {
 		switch {
 		case r.Status.Possible:
 			v.Possible++
+		case r.Status.Refused:
+			v.Refused++
 		case !r.Status.Usable:
 			v.Hidden++
 		}
@@ -191,9 +195,11 @@ type versionStatus struct {
 	// file you have, or could be taken. The rest wait behind "Show more", except possible
 	// matches.
 	Usable bool
-	// Possible says it's a possible match that could be had if the user chose it, which the
-	// dialog lists in a section of its own.
+	// Possible says it's a possible match that could be had if the user chose it, and Refused
+	// one the series refuses that could, which the dialog lists in sections of their own. One
+	// that's both is a possible match.
 	Possible bool
+	Refused  bool
 }
 
 // currentTone marks the version the episode will take. It's the accent colour, since "current"
@@ -240,6 +246,8 @@ func statusOf(v manager.Version) versionStatus {
 		// Before failed, which would say it'll be tried again: it won't be, unless chosen.
 		return versionStatus{Label: "Possible match", Detail: possibleWhy(c), Tone: familyTone(familyWaiting),
 			Possible: true}
+	case c.Refused != "" && !c.Pinned:
+		return versionStatus{Label: "Not accepted", Detail: c.Refused, Tone: familyTone(familyWaiting), Refused: true}
 	case c.Disposition == tv.DispositionFailed:
 		return versionStatus{Label: "Failed", Detail: failedPhrase(c) + ", will try again", Tone: familyTone(familyFailed), Usable: true}
 	}
@@ -286,9 +294,10 @@ func scoreDetail(c *tv.Candidate) (search.Score, bool) {
 // scoreView is a version's score as the dialog shows it: the resolution and audio in the row,
 // and the full breakdown behind the disclosure.
 type scoreView struct {
-	Resolution string
-	Audio      string
-	Parts      []scorePart
+	Resolution   string
+	DynamicRange string
+	Audio        string
+	Parts        []scorePart
 }
 
 // scorePart is one line of the breakdown.
@@ -301,9 +310,9 @@ type scorePart struct{ Label, Value string }
 func scoreOf(c *tv.Candidate) scoreView {
 	s, ok := scoreDetail(c)
 	if !ok {
-		return scoreView{Resolution: "–", Audio: "–"}
+		return scoreView{Resolution: "–", DynamicRange: "–", Audio: "–"}
 	}
-	v := scoreView{Resolution: s.ResolutionName.String(), Audio: audioText(s)}
+	v := scoreView{Resolution: s.ResolutionName.String(), DynamicRange: s.DynamicRangeText(), Audio: audioText(s)}
 	if s.ResolutionName == search.ResSD {
 		v.Resolution = "SD"
 	}
@@ -333,7 +342,8 @@ func scoreOf(c *tv.Candidate) scoreView {
 		scorePart{"Matched by", match},
 		scorePart{"Container", orDash(s.Ext)},
 		scorePart{"Size suits the resolution", yes(s.InBand)},
-		scorePart{"Resolution", fmt.Sprintf("%s, accepting %s", v.Resolution, strings.Join(strings.Split(s.Resolutions.String(), ","), ", "))},
+		scorePart{"Resolution", s.ResolutionPlace()},
+		scorePart{"Dynamic range", s.DynamicRangePlace()},
 		scorePart{"Audio", v.Audio},
 		scorePart{"Codec tags", orDash(s.Video) + " + " + orDash(s.Audio)},
 		scorePart{"Release tag", orDash(s.ModifierName)},
@@ -344,6 +354,9 @@ func scoreOf(c *tv.Candidate) scoreView {
 	}
 	if s.Disqualified != "" {
 		v.Parts = append(v.Parts, scorePart{"Disqualified", s.Disqualified})
+	}
+	if s.Refused != "" {
+		v.Parts = append(v.Parts, scorePart{"Not accepted", s.Refused})
 	}
 	return v
 }
@@ -381,11 +394,22 @@ func confirmFor(ev *manager.EpisodeVersions, v manager.Version) useConfirm {
 		downloading = downloading || x.Disposition == tv.DispositionActive
 		haveFile = haveFile || x.HaveFile
 	}
-	// Choosing a possible match is always asked, quoting why it's only possible, since the
-	// user is overruling the title check. What it costs besides follows.
-	if v.Possible && !v.Pinned {
+	// Choosing a possible match, or a version the series refuses, is always asked, saying why
+	// it isn't taken on its own, since the user is overruling the title check or the series'
+	// settings. A version that's both says both. What it costs besides follows.
+	if v.NeedsChoice() && !v.Pinned {
 		s, _ := scoreDetail(v.Candidate)
-		c := useConfirm{"Download a possible match?", "The name has " + s.PossibleWhy() + ".", "Download anyway"}
+		var c useConfirm
+		if v.Possible {
+			c = useConfirm{"Download a possible match?", "The name has " + s.PossibleWhy() + ".", "Download anyway"}
+		} else {
+			c = useConfirm{"Download a version this series doesn't accept?", "", "Download anyway"}
+		}
+		if what := s.RefusedWhat(); v.Refused != "" && what != "" {
+			c.Text = strings.TrimSpace(c.Text + " This is " + what + ", which this series doesn't accept.")
+		} else if v.Refused != "" {
+			c.Text = strings.TrimSpace(c.Text + " This series doesn't accept it: " + v.Refused + ".")
+		}
 		switch {
 		case downloading:
 			c.Text += " The download in progress stops and its partial file is discarded."

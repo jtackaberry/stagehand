@@ -3,8 +3,8 @@ package web
 import (
 	"context"
 	"net/http"
-	"strconv"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/a-h/templ"
@@ -40,8 +40,8 @@ type libraryRow struct {
 	// ResolutionRank orders series by the best resolution they accept, then by how many they
 	// accept, which is what sorting by resolution means.
 	ResolutionRank int
-	Have, Wanted int
-	Banner       seriesBanner
+	Have, Wanted   int
+	Banner         seriesBanner
 }
 
 // seriesStatusLabel is how the table names a series' status. A paused series is paused

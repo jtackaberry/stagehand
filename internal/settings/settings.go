@@ -35,6 +35,10 @@ const DefaultTTL = 30 * time.Second
 // effect until a restart, but lagging is not the same as contradicting.
 const nonOverridablePrefix = "database."
 
+// statePrefix names rows of the settings table that are the program's own bookkeeping, such as
+// the layout stored scores were packed in, rather than configuration. They're never applied.
+const statePrefix = "state."
+
 var (
 	// ErrNoStore reports that there is no database to read or write overrides in.
 	ErrNoStore = errors.New("settings: no database is open")
@@ -209,6 +213,9 @@ func (s *Settings) fetch(ctx context.Context) (map[string]any, error) {
 			continue
 		}
 		lower := strings.ToLower(key)
+		if strings.HasPrefix(lower, statePrefix) {
+			continue
+		}
 		if _, dup := out[lower]; dup {
 			// Keys are case-insensitive here but the table's are not, so two spellings of
 			// one key can coexist. Which would win depends on map iteration order, so say

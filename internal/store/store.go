@@ -266,6 +266,11 @@ type Store interface {
 	// the fewest extra words and then the best scored, plus any already pinned. The rest are dropped as if they hadn't been returned.
 	ReplaceCandidates(ctx context.Context, sets []CandidateSet) (CandidateStats, error)
 
+	// RescoreCandidates replaces candidates' rankings (score, detail, disqualified and
+	// refused) in one transaction, leaving everything else about them alone. A candidate
+	// that's gone since is skipped.
+	RescoreCandidates(ctx context.Context, scores []CandidateScore) error
+
 	// SearchedAt returns, for each of the episodes, when each searcher last answered about it
 	// through ReplaceCandidates. Episodes never searched are absent.
 	SearchedAt(ctx context.Context, episodeIDs []int64) (map[int64]map[string]time.Time, error)
@@ -303,7 +308,8 @@ type Store interface {
 	// selectable again whatever became of it before: failed, rejected, excluded or even
 	// retrieved, it's pending with no attempts counted. One that's active stays active.
 	// Choosing what can't be had fails with ErrNotChoosable: a candidate no longer
-	// available, or one disqualified, since that's a file nothing can use.
+	// available, or one disqualified, since that's a file nothing can use. A refused one can
+	// be chosen: refusal is the series' preference, which the user may overrule.
 	ChooseCandidate(ctx context.Context, candidateID int64) (*tv.Candidate, error)
 
 	// ClaimCandidate selects an episode's best selectable candidate and marks it active,
@@ -482,6 +488,19 @@ type CandidateSet struct {
 // vague title can bring back hundreds.
 const MaxPossible = 20
 
+// ScoreLayoutKey is the settings row holding the layout stored scores were packed in. Rows
+// under "state." are bookkeeping, never applied as configuration.
+const ScoreLayoutKey = "state.score_layout"
+
+// CandidateScore is a candidate's ranking, as RescoreCandidates writes it.
+type CandidateScore struct {
+	ID           int64
+	Score        int64
+	Detail       []byte
+	Disqualified bool
+	Refused      string
+}
+
 // CandidateStats counts what ReplaceCandidates did.
 type CandidateStats struct {
 	Inserted    int `json:"inserted"`
@@ -504,8 +523,9 @@ type ProviderState struct {
 // CandidateSummary counts an episode's candidates. Selectable are those a claim could take.
 // Each of the rest is counted once, under the first of these that applies: active (being
 // downloaded), retrieved, excluded by the user, rejected by verification, out of attempts,
-// disqualified by ranking, no longer available, and a possible match the user hasn't chosen. A
-// reserved disposition counts in Total alone.
+// disqualified by ranking, no longer available, a possible match the user hasn't chosen, and
+// one the series refuses that the user hasn't chosen. A reserved disposition counts in Total
+// alone.
 type CandidateSummary struct {
 	Total        int `json:"total"`
 	Selectable   int `json:"selectable"`
@@ -517,6 +537,7 @@ type CandidateSummary struct {
 	Disqualified int `json:"disqualified,omitempty"`
 	Unavailable  int `json:"unavailable,omitempty"`
 	Possible     int `json:"possible,omitempty"`
+	Refused      int `json:"refused,omitempty"`
 }
 
 // UnqueuedFilter bounds ListUnqueued.

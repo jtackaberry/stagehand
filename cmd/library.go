@@ -15,6 +15,7 @@ import (
 	"go.urandom.ca/stagehand/internal/app"
 	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/library"
+	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/provider"
 	"go.urandom.ca/stagehand/internal/store"
@@ -48,6 +49,10 @@ func openSession(ctx context.Context, opts app.Options) (*session, error) {
 		return nil, storeError(err)
 	}
 	m := manager.New(ctx, stagehand, manager.Options{UserAgent: userAgent(), HTTPCache: rootFlags.httpCache})
+	// Before anything chooses a candidate, so nothing compares scores packed two ways.
+	if err := m.RerankStored(ctx); err != nil {
+		log.Warn("couldn't re-rank stored candidates for the new score layout", "error", err)
+	}
 	return &session{App: stagehand, Manager: m}, nil
 }
 
