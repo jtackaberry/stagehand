@@ -208,10 +208,10 @@ templ rangeNotes() {
 		}) {
 			@icon.TriangleAlert()
 			@alert.Title() {
-				Resolution and dynamic range mismatch
+				1080p HDR is less common
 			}
 			@alert.Description(alert.DescriptionProps{Class: "text-current/80 text-wrap md:text-wrap [&_p:not(:last-child)]:mb-1"}) {
-				<p data-range-reason="below-4k">HDR releases are almost always 4K, so without SDR there may be nothing to download.</p>
+				<p data-range-reason="below-4k">Most HDR releases are 4K, so with only HD resolution you may find fewer results.</p>
 				<p data-range-reason="sd-hdr">SD releases almost never have HDR, so the HDR choices will rarely match anything.</p>
 			}
 		}
