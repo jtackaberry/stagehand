@@ -15,6 +15,8 @@ import (
 type Criteria struct {
 	// Resolutions are the classes of resolution the file may be. Empty accepts any.
 	Resolutions tv.Resolutions
+	// DynamicRange is what the file may play as: any one will do. Empty accepts any.
+	DynamicRange tv.DynamicRanges
 	// Languages are the acceptable audio languages, in any form NormalizeLanguage accepts.
 	// Any one of them will do: preference order is the searcher's business, not the gate's.
 	// Empty accepts any language.
@@ -32,6 +34,7 @@ const (
 	GateVideo      Gate = "video"
 	GateAudio      Gate = "audio"
 	GateResolution Gate = "resolution"
+	GateDynamic    Gate = "dynamic_range"
 	GateDuration   Gate = "duration"
 	GateLanguage   Gate = "language"
 	// GateContainer is a file that can't be read as any container we know.
@@ -67,7 +70,12 @@ func Verify(info *Info, c Criteria) error {
 	if len(info.Audio) == 0 {
 		return reject(GateAudio, "no audio track")
 	}
-	if err := verifyResolution(info, c.Resolutions); err != nil {
+	// Take the tallest track: files sometimes carry a thumbnail track beside the real one.
+	v := slices.MaxFunc(info.Video, func(a, b VideoTrack) int { return a.Height - b.Height })
+	if err := verifyResolution(v, c.Resolutions); err != nil {
+		return err
+	}
+	if err := verifyDynamicRange(v, c.DynamicRange); err != nil {
 		return err
 	}
 	// Some containers, live-muxed Matroska in particular, don't record a duration. Not
@@ -80,32 +88,44 @@ func Verify(info *Info, c Criteria) error {
 	return verifyLanguage(info, c)
 }
 
-func verifyResolution(info *Info, rs tv.Resolutions) error {
+func verifyResolution(v VideoTrack, rs tv.Resolutions) error {
 	if len(rs) == 0 {
 		return nil
 	}
-	// Take the tallest track: files sometimes carry a thumbnail track beside the real one.
-	v := slices.MaxFunc(info.Video, func(a, b VideoTrack) int { return a.Height - b.Height })
-	class := resolutionClass(v.Height)
+	class := resolutionClass(v.Width, v.Height)
 	if class == "" || !slices.Contains(rs, class) {
 		return reject(GateResolution, "%dx%d isn't among %s", v.Width, v.Height, rs)
 	}
 	return nil
 }
 
-// resolutionClass is the class a picture height belongs to, empty for one that's in none: too
-// small to be an episode, or between SD and HD. HD is loose enough to take both 720p and
-// 1080p, including cropped encodes.
-func resolutionClass(height int) tv.Resolution {
+// resolutionClass is the class a picture belongs to, empty for one too small to be an episode.
+// Whichever of width and height puts it higher decides, so a scope crop (1280x536, 3840x1606)
+// is the class it was cropped from.
+func resolutionClass(width, height int) tv.Resolution {
 	switch {
-	case height >= 1600:
+	case width >= 3200 || height >= 1600:
 		return tv.ResolutionUHD
-	case height >= 600:
+	case width >= 1200 || height >= 600:
 		return tv.ResolutionHD
-	case height >= 240 && height <= 540:
+	case height >= 240:
 		return tv.ResolutionSD
 	}
 	return ""
+}
+
+func verifyDynamicRange(v VideoTrack, want tv.DynamicRanges) error {
+	if len(want) == 0 {
+		return nil
+	}
+	for _, d := range v.DynamicRange {
+		if slices.Contains(want, d) {
+			return nil
+		}
+	}
+	spaced := func(ds tv.DynamicRanges) string { return strings.ReplaceAll(ds.String(), ",", ", ") }
+	return reject(GateDynamic, "%s (plays as %s) isn't among %s", strings.Join(v.Colour.Formats(), ", "),
+		spaced(v.DynamicRange), spaced(want))
 }
 
 func verifyLanguage(info *Info, c Criteria) error {

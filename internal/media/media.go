@@ -11,6 +11,9 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"go.urandom.ca/stagehand/internal/log"
+	"go.urandom.ca/stagehand/internal/tv"
 )
 
 var (
@@ -37,11 +40,52 @@ type Info struct {
 	Audio    []AudioTrack  `json:"audio"`
 }
 
-// VideoTrack is one video track's coded dimensions.
+// VideoTrack is one video track's coded dimensions, and what it can play as.
 type VideoTrack struct {
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
 	Codec  string `json:"codec"`
+	// DynamicRange is every dynamic range the track can play as, most capable first. Probes
+	// fill it from Colour with Resolve.
+	DynamicRange tv.DynamicRanges `json:"dynamic_range"`
+	// Colour is the evidence DynamicRange was decided from.
+	Colour Colour `json:"colour"`
+}
+
+// Resolve decides DynamicRange from Colour.
+func (v *VideoTrack) Resolve() {
+	v.DynamicRange = v.Colour.Satisfies()
+}
+
+// StreamRead decides what a failure to read a video stream's first frames means, given err
+// from reading them. Running short waits for more (ErrNeedMoreData) only while
+// WaitForFrames allows. After that, and after any other failure, the track is judged by its
+// container colour and Dolby Vision record, so the probe goes on (nil). Only cancellation is
+// passed through as it is.
+func StreamRead(ctx context.Context, src PartialSource, c *Colour, err error) error {
+	switch {
+	case err == nil:
+		log.Debug("read the start of the video stream", "frames", c.Frames, "read_to", c.ReadTo, "formats", c.Formats())
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, ErrNeedMoreData) && WaitForFrames(src):
+		return err
+	case errors.Is(err, ErrNeedMoreData):
+		contiguous, _ := src.Available()
+		log.Info("the video stream's first frames came too late, judging dynamic range from the container",
+			"read", contiguous, "frames", c.Frames, "formats", c.Formats())
+	default:
+		log.Debug("couldn't read the video stream, judging dynamic range from the container", "error", err)
+	}
+	return nil
+}
+
+// WaitForFrames says whether a probe that's still short of the video stream's first frames
+// should wait for them (by returning ErrNeedMoreData) or go on without them. It waits until
+// StreamWait bytes have arrived, or the whole file.
+func WaitForFrames(src PartialSource) bool {
+	contiguous, total := src.Available()
+	return contiguous < total && contiguous < StreamWait
 }
 
 // AudioTrack is one audio track.

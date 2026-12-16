@@ -866,3 +866,17 @@ func TestPossibleMatchOnlyWhilePinned(t *testing.T) {
 		t.Fatal("the download of a possible match carried on after its pin was withdrawn")
 	}
 }
+
+// A chosen version may be one the series refuses, so verifying it skips both of the gates
+// that refuse: resolution and dynamic range.
+func TestChosenCriteria(t *testing.T) {
+	j := &job{series: &tv.Series{Subscription: tv.Subscription{
+		Resolutions: tv.Resolutions{tv.ResolutionHD}, DynamicRange: tv.DynamicRanges{tv.DynamicRangeSDR}}}}
+	c := j.criteria(&tv.Candidate{})
+	if c.Resolutions.String() != "HD" || c.DynamicRange.String() != "SDR" {
+		t.Errorf("automatic: %+v, want the series' lists", c)
+	}
+	if c := j.criteria(&tv.Candidate{Pinned: true}); c.Resolutions != nil || c.DynamicRange != nil {
+		t.Errorf("chosen: %+v, want both gates skipped", c)
+	}
+}

@@ -157,9 +157,9 @@ Stagehand's is never overwritten.
   default), which a download otherwise skips: `stagehand download 3 s02e05 --force-search`
 - Download without checking the file's contents: `stagehand download 3 s02e05 --no-verify`
 - Pause: press Ctrl-C. Running the same command again resumes from the partial file.
-- Try again after failures: `stagehand queue retry 3 s02e05`. This gives failed and exhausted
-  candidates another go, searching again if that leaves nothing and the last search wasn't
-  recent. Add `--force-search` to search regardless.
+- Try again after failures: `stagehand queue retry 3 s02e05`. This gives failed versions another
+  go and downloads them now. Inside `run`, the queue picks them up. It searches again if that
+  leaves nothing and the last search wasn't recent. Add `--force-search` to search regardless.
 
 ## The queue
 
@@ -201,5 +201,6 @@ keep without editing the file.
 
 ## Looking inside a file
 
-- Show a file's container, tracks and languages: `stagehand probe file.mkv`
-- Check it the way a download is checked: `stagehand probe file.mkv --verify --resolutions HD --lang en,ja --original jpn`
+- Show a file's container, tracks, languages and dynamic range: `stagehand probe file.mkv`
+- Check it the way a download is checked: `stagehand probe file.mkv --verify --resolutions HD --dynamic-range HDR,SDR --lang en,ja --original jpn`
+- See only what a download would have when it's checked: `stagehand probe file.mkv --bytes 524288`

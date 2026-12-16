@@ -3,7 +3,9 @@
 // An MP4 is a sequence of boxes, each a 32-bit size and a four-character type, nesting where
 // the type is a container. Everything this package wants lives in the moov box. Files written
 // for streaming put moov first, but plenty put it after the media data in mdat, and then
-// there's nothing to learn until the download is essentially complete.
+// there's nothing to learn until the download is essentially complete. HEVC video is also read
+// into its first samples, found through the sample tables, because HDR10+, HLG and Dolby
+// Vision without a configuration record are only signalled there.
 package mp4
 
 import (
@@ -50,10 +52,27 @@ func (*Probe) Sniff(src media.PartialSource) bool {
 type track struct {
 	handler string // "vide" or "soun"
 	codec   string
+	colour  media.Colour
+	// hvcC is the HEVC configuration from the sample description.
+	hvcC []byte
+	// sizes, fixedSize, count, chunks and perChunk are the start of the sample tables: each
+	// sample's size (or one size for all), how many there are, where each chunk starts, and
+	// how many samples the chunks hold from each first chunk on.
+	sizes     []int64
+	fixedSize int64
+	count     int64
+	chunks    []int64
+	perChunk  []chunkRun
 	// width and height come from the sample description, or failing that from tkhd.
 	width, height         int
 	tkhdWidth, tkhdHeight int
 	lang, extendedLang    string
+}
+
+// chunkRun is a sample-to-chunk entry: from chunk first on (counting from 1), each chunk holds
+// samples samples.
+type chunkRun struct {
+	first, samples int64
 }
 
 type parser struct {
@@ -91,6 +110,11 @@ func (*Probe) Probe(ctx context.Context, src media.PartialSource) (*media.Info, 
 	}
 	if len(p.tracks) == 0 {
 		return nil, fmt.Errorf("%w: mp4 without tracks", media.ErrUnrecognized)
+	}
+	if v := p.video(); v != nil && media.IsHEVC(v.codec) {
+		if err := p.stream(ctx, v); err != nil {
+			return nil, err
+		}
 	}
 	return p.info(), nil
 }
@@ -193,8 +217,12 @@ func (p *parser) walk(ctx context.Context, moov box) error {
 }
 
 // leafMax bounds how much of a leaf box we read. Every field we want sits in the first few
-// dozen bytes, and sample descriptions carry codec configuration we don't need after that.
+// dozen bytes, and the start of a sample table is all the first few samples need.
 const leafMax = 128
+
+// stsdMax bounds how much of a sample description we read. Its first entry carries the codec
+// and colour configuration, a few KiB for HEVC.
+const stsdMax = 64 << 10
 
 func (p *parser) leaf(parent string, b box, cur *track) error {
 	switch {
@@ -203,11 +231,15 @@ func (p *parser) leaf(parent string, b box, cur *track) error {
 		return nil
 	case parent == "trak" && b.typ == "tkhd",
 		parent == "mdia" && (b.typ == "mdhd" || b.typ == "hdlr" || b.typ == "elng"),
-		parent == "stbl" && b.typ == "stsd":
+		parent == "stbl" && (b.typ == "stsd" || b.typ == "stsz" || b.typ == "stsc" || b.typ == "stco" || b.typ == "co64"):
 	default:
 		return nil
 	}
-	buf := make([]byte, min(b.end-b.data, leafMax))
+	limit := int64(leafMax)
+	if b.typ == "stsd" {
+		limit = stsdMax
+	}
+	buf := make([]byte, min(b.end-b.data, limit))
 	if err := media.ReadFull(p.src, buf, b.data); err != nil {
 		return err
 	}
@@ -260,9 +292,141 @@ func (p *parser) leaf(parent string, b box, cur *track) error {
 		entry := r
 		entry.skip(6 + 2 + 2 + 2 + 12)
 		cur.width, cur.height = int(entry.u16()), int(entry.u16())
+		sampleEntry(cur, buf[min(8, len(buf)):])
+	case "stsz":
+		cur.fixedSize, cur.count = int64(r.u32()), int64(r.u32())
+		if cur.fixedSize == 0 {
+			for i := int64(0); i < min(cur.count, media.MaxFrames) && r.left() >= 4; i++ {
+				cur.sizes = append(cur.sizes, int64(r.u32()))
+			}
+		}
+	case "stsc":
+		for n := r.u32(); n > 0 && r.left() >= 12 && len(cur.perChunk) < media.MaxFrames; n-- {
+			first, samples := int64(r.u32()), int64(r.u32())
+			r.skip(4) // sample_description_index
+			cur.perChunk = append(cur.perChunk, chunkRun{first, samples})
+		}
+	case "stco", "co64":
+		for n := r.u32(); n > 0 && len(cur.chunks) < media.MaxFrames; n-- {
+			if b.typ == "co64" && r.left() >= 8 {
+				cur.chunks = append(cur.chunks, int64(r.u64()))
+			} else if b.typ == "stco" && r.left() >= 4 {
+				cur.chunks = append(cur.chunks, int64(r.u32()))
+			} else {
+				break
+			}
+		}
 	}
 	if r.short {
 		return fmt.Errorf("%w: %q box too short", media.ErrUnrecognized, b.typ)
+	}
+	return nil
+}
+
+// visualEntry is the size of a visual sample entry's fields, from its reserved bytes to its
+// depth and pre_defined, after which its child boxes start.
+const visualEntry = 78
+
+// sampleEntry reads the child boxes of the first sample description entry, b starting at the
+// entry's own header: the codec configuration and colour. An entry that isn't visual reads
+// as garbage here and is harmless, since its track isn't video.
+func sampleEntry(t *track, b []byte) {
+	if len(b) < 8 {
+		return
+	}
+	size := int(binary.BigEndian.Uint32(b))
+	b = b[:min(max(size, 8), len(b))]
+	for pos := 8 + visualEntry; pos+8 <= len(b); {
+		n := int(binary.BigEndian.Uint32(b[pos:]))
+		if n < 8 || pos+n > len(b) {
+			return
+		}
+		body := b[pos+8 : pos+n]
+		switch string(b[pos+4 : pos+8]) {
+		case "hvcC":
+			t.hvcC = body
+		case "colr":
+			// nclx (ISO) and nclc (QuickTime) both open with primaries and transfer. Other
+			// colour types carry an ICC profile, which says nothing about HDR.
+			if len(body) >= 8 && (string(body[:4]) == "nclx" || string(body[:4]) == "nclc") {
+				t.colour.ContainerPrimaries = int(binary.BigEndian.Uint16(body[4:]))
+				t.colour.ContainerTransfer = int(binary.BigEndian.Uint16(body[6:]))
+			}
+		case "mdcv", "SmDm":
+			t.colour.Mastering = true
+		case "clli", "CoLL":
+			t.colour.LightLevel = true
+		case "dvcC", "dvvC", "dvwC":
+			if dv, err := media.ParseDolbyVision(body); err != nil {
+				log.Debug("skipping an unreadable dolby vision record", "error", err)
+			} else {
+				t.colour.DolbyVision = dv
+			}
+		}
+		pos += n
+	}
+}
+
+// video is the video track with the greatest height, the one verification judges.
+func (p *parser) video() *track {
+	var best *track
+	for _, t := range p.tracks {
+		if t.handler == "vide" && (best == nil || t.height > best.height) {
+			best = t
+		}
+	}
+	return best
+}
+
+// stream reads the track's codec configuration and its first samples into its colour. See
+// media.StreamRead for what becomes of a failure.
+func (p *parser) stream(ctx context.Context, t *track) error {
+	lengthSize := 4
+	if t.hvcC != nil {
+		var err error
+		if lengthSize, err = media.HEVCConfig(&t.colour, t.hvcC); err != nil {
+			log.Debug("couldn't read the HEVC configuration", "error", err)
+			lengthSize = 4
+		}
+	}
+	return media.StreamRead(ctx, p.src, &t.colour, p.samples(ctx, t, lengthSize))
+}
+
+// samples reads the track's first samples, finding them through the sample tables: chunks
+// hold runs of consecutive samples, so each sample follows the one before it in its chunk.
+// It stops at the first random access point, or when the tables read run out. A fragmented
+// file keeps its samples elsewhere and has none here, which leaves its container colour.
+func (p *parser) samples(ctx context.Context, t *track, lengthSize int) error {
+	read := int64(0)
+	for chunk := int64(1); chunk <= int64(len(t.chunks)) && read < min(t.count, media.MaxFrames); chunk++ {
+		run := int64(0)
+		for _, r := range t.perChunk {
+			if r.first <= chunk {
+				run = r.samples
+			}
+		}
+		off := t.chunks[chunk-1]
+		for range run {
+			if read >= min(t.count, media.MaxFrames) {
+				return nil
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			size := t.fixedSize
+			if size == 0 {
+				if read >= int64(len(t.sizes)) {
+					return nil
+				}
+				size = t.sizes[read]
+			}
+			irap, err := media.AccessUnit(&t.colour, p.src, off, size, lengthSize)
+			if err != nil || irap {
+				return err
+			}
+			off += size
+			read++
+		}
 	}
 	return nil
 }
@@ -304,7 +468,9 @@ func (p *parser) info() *media.Info {
 			if w == 0 || h == 0 {
 				w, h = t.tkhdWidth, t.tkhdHeight
 			}
-			info.Video = append(info.Video, media.VideoTrack{Width: w, Height: h, Codec: t.codec})
+			v := media.VideoTrack{Width: w, Height: h, Codec: t.codec, Colour: t.colour}
+			v.Resolve()
+			info.Video = append(info.Video, v)
 		case "soun":
 			lang := t.lang
 			if t.extendedLang != "" {
@@ -336,6 +502,7 @@ func (r *reader) take(n int) []byte {
 }
 
 func (r *reader) skip(n int)       { r.take(n) }
+func (r *reader) left() int        { return len(r.buf) - r.pos }
 func (r *reader) u16() uint16      { return binary.BigEndian.Uint16(r.take(2)) }
 func (r *reader) u32() uint32      { return binary.BigEndian.Uint32(r.take(4)) }
 func (r *reader) u64() uint64      { return binary.BigEndian.Uint64(r.take(8)) }

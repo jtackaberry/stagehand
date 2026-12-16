@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -244,6 +245,11 @@ func FuzzProbe(f *testing.F) {
 		data := fixture(f, name)
 		f.Add(data[:min(len(data), 8000)], uint16(6000))
 	}
+	// The HEVC ones whole, since their samples are read through the sample tables.
+	for _, name := range []string{"dv81-front.mp4", "hdr10plus-end.mp4"} {
+		data := fixture(f, name)
+		f.Add(data, uint16(len(data)))
+	}
 	f.Fuzz(func(t *testing.T, data []byte, limit uint16) {
 		_, err := probeBytes(data, int64(limit))
 		if err != nil && !errors.Is(err, media.ErrNeedMoreData) && !errors.Is(err, media.ErrUnrecognized) &&
@@ -251,4 +257,39 @@ func FuzzProbe(f *testing.F) {
 			t.Fatalf("unexpected error %v", err)
 		}
 	})
+}
+
+func TestDynamicRange(t *testing.T) {
+	tests := []struct{ name, want, formats string }{
+		{"sdr", "SDR", "SDR"},
+		{"hlg", "HDR,SDR", "HLG"},
+		{"hdr10", "HDR", "HDR10"},
+		{"hdr10plus", "HDR10+,HDR", "HDR10+"},
+		{"dv5", "DV", "Dolby Vision 5"},
+		{"dv81", "DV,HDR", "Dolby Vision 8.1, HDR10"},
+	}
+	for _, tt := range tests {
+		for _, where := range []string{"front", "end"} {
+			file := tt.name + "-" + where + ".mp4"
+			data := fixture(t, file)
+			info, err := probeBytes(data, int64(len(data)))
+			if err != nil {
+				t.Errorf("%s: %v", file, err)
+				continue
+			}
+			v := info.Video[0]
+			if got, formats := v.DynamicRange.String(), strings.Join(v.Colour.Formats(), ", "); got != tt.want || formats != tt.formats {
+				t.Errorf("%s: plays as %s (%s), want %s (%s)", file, got, formats, tt.want, tt.formats)
+			}
+			if v.Colour.Frames == 0 {
+				t.Errorf("%s: no samples read", file)
+			}
+			// With moov at the end, nothing is known until the download completes.
+			if where == "end" {
+				if _, err := probeBytes(data, int64(len(data))/2); !errors.Is(err, media.ErrMetadataDeferred) {
+					t.Errorf("%s, partial: %v, want ErrMetadataDeferred", file, err)
+				}
+			}
+		}
+	}
 }

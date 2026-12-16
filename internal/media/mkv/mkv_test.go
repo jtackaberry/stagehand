@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -237,6 +238,14 @@ func FuzzProbe(f *testing.F) {
 		// Only the front matters, and short seeds fuzz faster.
 		f.Add(data[:min(len(data), 6000)], uint16(5000))
 	}
+	// The HEVC ones whole, since the frames they carry are what's parsed beyond the front.
+	for _, name := range []string{"hdr10plus.mkv", "dv81.mkv", "hlg.mkv"} {
+		data, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(data, uint16(len(data)))
+	}
 	f.Fuzz(func(t *testing.T, data []byte, limit uint16) {
 		_, err := probeBytes(data, int64(limit))
 		if err != nil && !errors.Is(err, media.ErrNeedMoreData) && !errors.Is(err, media.ErrUnrecognized) &&
@@ -244,4 +253,69 @@ func FuzzProbe(f *testing.F) {
 			t.Fatalf("unexpected error %v", err)
 		}
 	})
+}
+
+// dynamicFixtures are gen-dynamic.sh's files and what each plays as. The MP4 tests use the
+// same table.
+var dynamicFixtures = []struct {
+	file, want, formats string
+}{
+	{"sdr.mkv", "SDR", "SDR"},
+	{"hlg.mkv", "HDR,SDR", "HLG"},
+	{"hdr10.mkv", "HDR", "HDR10"},
+	{"hdr10plus.mkv", "HDR10+,HDR", "HDR10+"},
+	{"dv5.mkv", "DV", "Dolby Vision 5"},
+	{"dv81.mkv", "DV,HDR", "Dolby Vision 8.1, HDR10"},
+	{"dv81-norecord.mkv", "DV,HDR", "Dolby Vision (no record), HDR10"},
+}
+
+func TestDynamicRange(t *testing.T) {
+	for _, tt := range dynamicFixtures {
+		info, err := probeFile(t, tt.file, 0)
+		if err != nil {
+			t.Errorf("%s: %v", tt.file, err)
+			continue
+		}
+		v := info.Video[0]
+		if got, formats := v.DynamicRange.String(), strings.Join(v.Colour.Formats(), ", "); got != tt.want || formats != tt.formats {
+			t.Errorf("%s: plays as %s (%s), want %s (%s)", tt.file, got, formats, tt.want, tt.formats)
+		}
+		if v.Colour.Frames == 0 || !v.Colour.StreamRead {
+			t.Errorf("%s: stream not read: %+v", tt.file, v.Colour)
+		}
+	}
+}
+
+// HLG labelled for SDR players: the container says BT.2020's SDR transfer, and only the
+// stream's alternative transfer SEI says HLG. Reading the container alone would call it SDR.
+func TestHLGFromTheStream(t *testing.T) {
+	info, err := probeFile(t, "hlg.mkv", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := info.Video[0].Colour
+	if c.ContainerTransfer != 14 || c.AlternativeTransfer != media.TransferHLG {
+		t.Errorf("container transfer %d, alternative %d; want 14 and 18", c.ContainerTransfer, c.AlternativeTransfer)
+	}
+	c.AlternativeTransfer, c.StreamTransfer = 0, 0
+	if got := c.Satisfies().String(); got != "SDR" {
+		t.Errorf("from the container alone it plays as %s; the fixture no longer tests the stream", got)
+	}
+}
+
+// A Dolby Vision RPU comes last in its frame, so a frame that's only partly arrived is waited
+// for rather than judged without it.
+func TestPartialFrame(t *testing.T) {
+	full, err := probeFile(t, "dv81-norecord.mkv", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := full.Video[0].Colour.ReadTo
+	if _, err := probeFile(t, "dv81-norecord.mkv", end-1); !errors.Is(err, media.ErrNeedMoreData) {
+		t.Errorf("frame short by a byte: %v, want ErrNeedMoreData", err)
+	}
+	info, err := probeFile(t, "dv81-norecord.mkv", end)
+	if err != nil || info.Video[0].DynamicRange.String() != "DV,HDR" {
+		t.Errorf("frame complete: %v, %v; want DV,HDR", info, err)
+	}
 }

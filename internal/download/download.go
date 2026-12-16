@@ -680,13 +680,14 @@ func (d *Downloader) verdict(ctx context.Context, claim *store.Claim) error {
 
 func (j *job) criteria(c *tv.Candidate) media.Criteria {
 	langs, original := j.series.AudioLanguages(j.cfg.Misc.Audio, j.cfg.Misc.Language)
-	resolutions := j.series.Resolutions
+	resolutions, dynamic := j.series.Resolutions, j.series.DynamicRange
 	if c.Pinned {
-		// The user chose this version, perhaps knowing the series refuses its resolution, so
-		// the file isn't rejected for it after downloading.
-		resolutions = nil
+		// The user chose this version, perhaps knowing the series refuses its resolution or
+		// dynamic range, so the file isn't rejected for them after downloading.
+		resolutions, dynamic = nil, nil
 	}
-	return media.Criteria{Resolutions: resolutions, Languages: langs, Original: original, Filename: c.Filename}
+	return media.Criteria{Resolutions: resolutions, DynamicRange: dynamic, Languages: langs, Original: original,
+		Filename: c.Filename}
 }
 
 // checkDestination fails with ErrDestinationExists when something other than one of the

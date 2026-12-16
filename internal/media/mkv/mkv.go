@@ -3,7 +3,8 @@
 // Matroska is EBML: a tree of elements, each a variable-length ID, a variable-length size and
 // then either child elements or a value. Everything this package wants (Info and Tracks) sits
 // at the front of the Segment, ahead of the media data in the Clusters, so the first few KiB
-// of a download are usually enough.
+// of a download are usually enough. HEVC video is also read into its first frames, because
+// HDR10+, HLG and Dolby Vision without a configuration record are only signalled there.
 package mkv
 
 import (
@@ -46,7 +47,34 @@ const (
 	idPixelWidth     = 0xB0
 	idPixelHeight    = 0xBA
 	idCluster        = 0x1F43B675
+
+	idTrackNumber          = 0xD7
+	idCodecPrivate         = 0x63A2
+	idColour               = 0x55B0
+	idTransfer             = 0x55BA
+	idPrimaries            = 0x55BB
+	idMaxCLL               = 0x55BC
+	idMasteringMetadata    = 0x55D0
+	idBlockAdditionMapping = 0x41E4
+	idBlockAddIDType       = 0x41E7
+	idBlockAddIDExtraData  = 0x41ED
+
+	idSimpleBlock = 0xA3
+	idBlockGroup  = 0xA0
+	idBlock       = 0xA1
 )
+
+// Dolby Vision's block addition types: the configuration record under the names the profiles
+// use, as four-character codes.
+const (
+	addDVCC = 0x64766343 // dvcC, profiles up to 7
+	addDVVC = 0x64767643 // dvvC, profiles 8 to 10
+	addDVWC = 0x64767743 // dvwC, profiles above 10
+)
+
+// maxCodecPrivate bounds the codec configuration read. An HEVC one is a few KiB, its size
+// mostly the encoder's settings in an SEI, so a bigger one is skipped rather than believed.
+const maxCodecPrivate = 256 << 10
 
 const (
 	trackVideo = 1
@@ -59,6 +87,7 @@ const (
 var masters = map[uint32]uint32{
 	idSeekHead: idSegment, idSeek: idSeekHead, idInfo: idSegment,
 	idTracks: idSegment, idTrackEntry: idTracks, idVideo: idTrackEntry,
+	idColour: idVideo, idBlockAdditionMapping: idTrackEntry,
 }
 
 // maxTracks bounds the tracks we'll collect. Real files carry a handful, so a file claiming
@@ -109,6 +138,11 @@ func (*Probe) Probe(ctx context.Context, src media.PartialSource) (*media.Info, 
 	if !p.sawTracks {
 		return nil, fmt.Errorf("%w: matroska without tracks", media.ErrUnrecognized)
 	}
+	if v := p.video(); v != nil && media.IsHEVC(v.codec) {
+		if err := p.stream(ctx, v); err != nil {
+			return nil, err
+		}
+	}
 	info := &media.Info{Container: p.docType}
 	// Converting a NaN or out-of-range float to an integer is implementation-defined, so check
 	// the product while it's still a float.
@@ -121,7 +155,9 @@ func (*Probe) Probe(ctx context.Context, src media.PartialSource) (*media.Info, 
 		}
 		switch t.kind {
 		case trackVideo:
-			info.Video = append(info.Video, media.VideoTrack{Width: t.width, Height: t.height, Codec: t.codec})
+			v := media.VideoTrack{Width: t.width, Height: t.height, Codec: t.codec, Colour: t.colour}
+			v.Resolve()
+			info.Video = append(info.Video, v)
 		case trackAudio:
 			info.Audio = append(info.Audio, media.AudioTrack{Codec: t.codec, Language: t.language()})
 		}
@@ -131,11 +167,17 @@ func (*Probe) Probe(ctx context.Context, src media.PartialSource) (*media.Info, 
 }
 
 type track struct {
+	number        uint64
 	kind          uint64
 	enabled       bool
 	codec         string
 	lang, bcp47   string
 	width, height int
+	private       []byte
+	colour        media.Colour
+	// addType and addData are the BlockAdditionMapping being read.
+	addType uint64
+	addData []byte
 }
 
 // language deliberately doesn't apply Matroska's default. The specification says an absent
@@ -166,6 +208,9 @@ type parser struct {
 	jumped bool
 	// seeks maps a top-level element ID to its absolute offset, from the SeekHead.
 	seeks map[uint32]int64
+	// resume is where the media data is to be looked for: where the walk stopped, or the
+	// first Cluster when the Tracks were found behind it. segEnd is where the Segment ends.
+	resume, segEnd int64
 }
 
 // element is one element header.
@@ -229,7 +274,11 @@ func (p *parser) readElement(off int64) (element, error) {
 }
 
 func (p *parser) value(e element) ([]byte, error) {
-	if e.size == unknownSize || e.size > maxValue {
+	return p.bytes(e, maxValue)
+}
+
+func (p *parser) bytes(e element, limit uint64) ([]byte, error) {
+	if e.size == unknownSize || e.size > limit {
 		return nil, fmt.Errorf("%w: element %#x has implausible size %d", media.ErrUnrecognized, e.id, e.size)
 	}
 	return p.read(e.data, int(e.size))
@@ -324,6 +373,7 @@ func (p *parser) segment(ctx context.Context) error {
 	if seg.size != unknownSize {
 		segEnd = seg.end()
 	}
+	p.segEnd = segEnd
 	segData := seg.data
 	stack := []frame{{idSegment, segEnd}}
 	var (
@@ -340,6 +390,8 @@ func (p *parser) segment(ctx context.Context) error {
 			switch stack[len(stack)-1].id {
 			case idTrackEntry:
 				cur = nil
+			case idBlockAdditionMapping:
+				cur.mapping()
 			case idTracks:
 				p.sawTracks = true
 			case idInfo:
@@ -357,10 +409,12 @@ func (p *parser) segment(ctx context.Context) error {
 			// Everything wanted is in hand. Stopping here, not at the first Cluster,
 			// matters when large attachments such as subtitle fonts sit in between.
 			if p.sawTracks && p.sawInfo {
+				p.stopped(pos)
 				return nil
 			}
 		}
 		if len(stack) == 0 {
+			p.stopped(pos)
 			return nil
 		}
 		parent := stack[len(stack)-1]
@@ -370,6 +424,7 @@ func (p *parser) segment(ctx context.Context) error {
 		}
 		if e.id == idCluster && parent.id == idSegment {
 			if p.sawTracks {
+				p.stopped(pos)
 				return nil
 			}
 			// Tracks normally precede the media, but nothing requires it. The SeekHead
@@ -382,7 +437,7 @@ func (p *parser) segment(ctx context.Context) error {
 				log.Debug("matroska tracks follow the media data, deferring", "offset", off)
 				return media.ErrMetadataDeferred
 			}
-			p.jumped, pos = true, off
+			p.jumped, p.resume, pos = true, pos, off
 			continue
 		}
 		if e.size == unknownSize {
@@ -450,6 +505,135 @@ func (p *parser) leaf(parent uint32, e element, cur *track, seekID *uint32, seek
 	case parent == idVideo && e.id == idPixelHeight:
 		v, err = p.uint(e)
 		cur.height = int(v)
+	case parent == idTrackEntry && e.id == idTrackNumber:
+		cur.number, err = p.uint(e)
+	case parent == idTrackEntry && e.id == idCodecPrivate:
+		if e.size > maxCodecPrivate {
+			log.Debug("skipping an implausibly large codec configuration", "size", e.size)
+			break
+		}
+		cur.private, err = p.bytes(e, maxCodecPrivate)
+	case parent == idColour && e.id == idTransfer:
+		v, err = p.uint(e)
+		cur.colour.ContainerTransfer = int(v)
+	case parent == idColour && e.id == idPrimaries:
+		v, err = p.uint(e)
+		cur.colour.ContainerPrimaries = int(v)
+	case parent == idColour && e.id == idMaxCLL:
+		v, err = p.uint(e)
+		cur.colour.LightLevel = cur.colour.LightLevel || v > 0
+	case parent == idColour && e.id == idMasteringMetadata:
+		// Its presence is what matters, and its values are the mastering display's.
+		cur.colour.Mastering = true
+	case parent == idBlockAdditionMapping && e.id == idBlockAddIDType:
+		cur.addType, err = p.uint(e)
+	case parent == idBlockAdditionMapping && e.id == idBlockAddIDExtraData:
+		cur.addData, err = p.value(e)
 	}
 	return err
+}
+
+// mapping takes in a finished BlockAdditionMapping, which is where Matroska keeps a Dolby
+// Vision configuration record.
+func (t *track) mapping() {
+	if t.addType == addDVCC || t.addType == addDVVC || t.addType == addDVWC {
+		if dv, err := media.ParseDolbyVision(t.addData); err != nil {
+			log.Debug("skipping an unreadable dolby vision record", "error", err)
+		} else {
+			t.colour.DolbyVision = dv
+		}
+	}
+	t.addType, t.addData = 0, nil
+}
+
+// stopped records where the walk of the Segment's front ended, which is where the media data
+// is looked for, unless the Tracks were found behind it.
+func (p *parser) stopped(pos int64) {
+	if !p.jumped {
+		p.resume = pos
+	}
+}
+
+// video is the enabled video track with the greatest height, the one verification judges.
+func (p *parser) video() *track {
+	var best *track
+	for _, t := range p.tracks {
+		if t.kind == trackVideo && t.enabled && (best == nil || t.height > best.height) {
+			best = t
+		}
+	}
+	return best
+}
+
+// stream reads the track's codec configuration and its first frames into its colour. See
+// media.StreamRead for what becomes of a failure.
+func (p *parser) stream(ctx context.Context, t *track) error {
+	lengthSize := 4
+	if t.private != nil {
+		var err error
+		if lengthSize, err = media.HEVCConfig(&t.colour, t.private); err != nil {
+			log.Debug("couldn't read the HEVC configuration", "error", err)
+			lengthSize = 4
+		}
+	}
+	return media.StreamRead(ctx, p.src, &t.colour, p.frames(ctx, t, lengthSize))
+}
+
+// frames reads the video track's first frames, from where the walk stopped. Clusters and
+// BlockGroups are entered and everything else skipped by its size, so the walk is flat: a
+// Cluster's end is simply where the next top-level element starts. It stops at the first
+// random access point, or after MaxFrames.
+func (p *parser) frames(ctx context.Context, t *track, lengthSize int) error {
+	for pos := p.resume; pos < p.segEnd && t.colour.Frames < media.MaxFrames; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		e, err := p.readElement(pos)
+		if err != nil {
+			return err
+		}
+		switch {
+		case e.id == idCluster || e.id == idBlockGroup:
+			// A live-muxed Cluster's size is unknown, which entering it doesn't need.
+			pos = e.data
+			continue
+		case e.size == unknownSize:
+			return fmt.Errorf("%w: element %#x of unknown size among the media", media.ErrUnrecognized, e.id)
+		case e.id == idSimpleBlock || e.id == idBlock:
+			irap, err := p.block(e, t, lengthSize)
+			if err != nil || irap {
+				return err
+			}
+		}
+		pos = e.end()
+	}
+	return nil
+}
+
+// block reads one block's frame when it belongs to the track. A block's header is the track
+// number as an EBML variable-length integer, a 16-bit timestamp and a flags byte.
+func (p *parser) block(e element, t *track, lengthSize int) (irap bool, err error) {
+	head, err := p.read(e.data, int(min(e.size, 11)))
+	if err != nil {
+		return false, err
+	}
+	n := bits.LeadingZeros8(head[0]) + 1
+	if n > 8 || len(head) < n+3 {
+		return false, fmt.Errorf("%w: malformed block at %d", media.ErrUnrecognized, e.off)
+	}
+	number := uint64(head[0]) & (0xFF >> n)
+	for _, b := range head[1:n] {
+		number = number<<8 | uint64(b)
+	}
+	if number != t.number {
+		return false, nil
+	}
+	// Laced blocks pack several frames, which video practically never does. Skipping one
+	// costs a frame, not the stream.
+	if flags := head[n+2]; flags&0x06 != 0 {
+		log.Trace("skipping a laced video block", "offset", e.off)
+		return false, nil
+	}
+	start := e.data + int64(n) + 3
+	return media.AccessUnit(&t.colour, p.src, start, e.end()-start, lengthSize)
 }

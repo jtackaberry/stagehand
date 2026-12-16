@@ -101,8 +101,10 @@ var (
 
 	queueRetryCmd = &cobra.Command{
 		Use:   "retry <series> <code>...",
-		Short: "Give failed and exhausted candidates another go, and download",
-		Long: "Resets the episodes' failed candidates, and those out of attempts, to pending, then " +
+		Short: "Give failed versions another go, and download them now",
+		Long: "Gives failed versions another go and downloads them now. Inside run, the queue picks " +
+			"them up.\n\n" +
+			"Resets the episodes' failed candidates, and those out of attempts, to pending, then " +
 			"downloads as download does, searching first if nothing is left to try and the episode " +
 			"wasn't searched within searchers.results_ttl (--force-search searches regardless). A " +
 			"candidate that's no longer available stays that way: the search is what finds what's " +
