@@ -379,7 +379,7 @@ func rowActionAttrs(p rowActionProps) templ.Attributes {
 // ignoreText says what ignoring a queued episode does to what's already downloaded.
 func ignoreText(r queueRow) string {
 	if r.State.State == manager.StateDownloading {
-		return "Its download stops. What's downloaded so far is kept, in case you want it again."
+		return "Its download stops, and what's downloaded so far is deleted."
 	}
 	return "It won't be downloaded unless you want it again."
 }

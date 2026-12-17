@@ -45,13 +45,13 @@ func (d *Downloader) Recover(ctx context.Context) ([]*Result, error) {
 			if wanted, err := d.stillWanted(ctx, claim); err != nil || wanted {
 				continue
 			}
-			// Nobody will come for this one: its episodes aren't wanted any more. Let it go,
-			// keeping the partial in case they are again.
+			// Nobody will come for this one: its episodes aren't wanted any more, which is as
+			// good as cancelling it, so the partial goes too.
 			if _, err := d.opts.Store.TakeOverClaim(ctx, c.ID, d.opts.Owner, before); err == nil {
 				log.Info("letting go of an interrupted download that's no longer wanted", "candidate_id", c.ID)
 				attempt := &Attempt{}
 				if err := d.releaser(ctx, c, attempt)(store.Release{Disposition: tv.DispositionPending,
-					Reason: "no longer wanted", Refund: true, KeepTemp: true}); err != nil {
+					Reason: "no longer wanted", Refund: true}); err != nil {
 					log.Info("couldn't let go of a download", "candidate_id", c.ID, "error", err)
 				}
 			}

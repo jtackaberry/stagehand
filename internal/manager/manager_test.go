@@ -787,6 +787,61 @@ func TestRemoveSeriesMidDownload(t *testing.T) {
 	}
 }
 
+// Ignoring an episode is cancelling its download: the one under way stops at once and its
+// partial is deleted, and so is one an earlier pause left behind, which nothing would resume.
+func TestIgnoreDeletesPartials(t *testing.T) {
+	e := newEnv(t, 2)
+	ctx := context.Background()
+	hd := fixture(t, "hd-eng-fre.mkv")
+	dir := filepath.Join(e.tvdir, "Some_Show", "s1")
+	parts := func() []string { p, _ := filepath.Glob(filepath.Join(dir, ".stagehand-*.part")); return p }
+
+	// A partial held by a candidate nobody is downloading.
+	e.offer("e2", hd, e.eps[1])
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := e.st.ClaimCandidate(ctx, e.eps[1], store.ClaimOptions{Owner: "dead", Dir: dir, MaxAttempts: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idle := claim.Primary().TempPath
+	if err := os.WriteFile(idle, []byte("some of it"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.ReleaseCandidate(ctx, claim.Primary().ID, "dead",
+		store.Release{Disposition: tv.DispositionPending, Refund: true, KeepTemp: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// And a download under way.
+	e.offer("e1", hd, e.eps[0])
+	e.mu.Lock()
+	e.stall["/e1"] = true
+	e.mu.Unlock()
+	f := e.m.Download(download.Request{EpisodeID: e.eps[0]})
+	for deadline := time.Now().Add(5 * time.Second); len(parts()) < 2; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the download never started: partials %q", parts())
+		}
+	}
+
+	if err := e.m.IgnoreEpisodes(ctx, e.eps); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-f.Finished():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the download is still running")
+	}
+	if p := parts(); len(p) != 0 {
+		t.Errorf("partials left behind: %q", p)
+	}
+	if c := e.candidateByKey(e.eps[1], "e2"); c.TempPath != "" {
+		t.Errorf("the idle candidate still records its partial %q", c.TempPath)
+	}
+}
+
 // Subscription settings arrive as text and are validated before anything changes. Changes
 // that affect searching ask for a forced check, and unpausing for an ordinary one.
 func TestUpdateSubscription(t *testing.T) {

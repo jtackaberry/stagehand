@@ -973,7 +973,7 @@ templ ignoreButton(r seriesRow) {
 	if r.Downloading() {
 		@rowAction(rowActionProps{
 			Label: "Ignore " + r.Name(), Tip: "Ignore", URL: string(href(ctx, "/queue/cancel")), ID: r.ID(), Icon: icon.Ban,
-			Confirm: "Ignore " + r.Name() + "?", ConfirmText: "Its download stops. What's downloaded so far is kept, in case you want it again.",
+			Confirm: "Ignore " + r.Name() + "?", ConfirmText: "Its download stops, and what's downloaded so far is deleted.",
 			ConfirmLabel: "Ignore",
 		})
 	} else {

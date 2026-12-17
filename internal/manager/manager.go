@@ -264,8 +264,9 @@ func (m *Manager) Promote(ctx context.Context) (int, error) {
 
 // SetEpisodeStatus changes episodes' status and acts on it: episodes that became searchable
 // (forced, or needed and aired) are checked for soon, while Run is running. A download of an
-// episode that stopped being wanted stops, keeping the partial in case it's wanted again: at
-// once in this process, and at its next heartbeat in another.
+// episode that stopped being wanted stops and its partial is deleted, as are any the episode's
+// candidates left from an earlier pause or failure: a download stops at once in this process,
+// and at its next heartbeat in another.
 func (m *Manager) SetEpisodeStatus(ctx context.Context, ids []int64, status tv.Status) error {
 	st, err := m.store()
 	if err != nil {
@@ -276,6 +277,9 @@ func (m *Manager) SetEpisodeStatus(ctx context.Context, ids []int64, status tv.S
 	}
 	m.publishEpisodes(ctx, ids)
 	if !status.Wanted() {
+		// A download in progress deletes its own partial as it stops, and discardPartials
+		// leaves it alone while its claim is active.
+		m.discardPartials(ctx, st, ids)
 		if d := m.existingDownloader(); d != nil {
 			d.Recheck(ids)
 		}

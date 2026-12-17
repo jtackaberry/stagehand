@@ -38,6 +38,7 @@ var (
 	ErrDestinationExists = errors.New("destination already exists")
 
 	// ErrUnwanted means the download stopped because none of its episodes is wanted any more.
+	// Its partial is deleted.
 	ErrUnwanted = errors.New("no longer wanted")
 
 	// ErrSuperseded means the download stopped because the user chose another candidate for
@@ -445,11 +446,11 @@ func (d *Downloader) run(ctx context.Context, j *job, claim *store.Claim, res *R
 		attempt.Outcome, attempt.Reason = tv.DispositionActive, "taken over"
 		return cause
 	case errors.Is(cause, ErrUnwanted):
-		// Kept, and the attempt given back, in case the episode is wanted again: that's a
-		// resume rather than a fresh download.
+		// The user stopped wanting it, which is cancelling the download, so its partial goes
+		// as it would from a browser's cancel. The attempt is given back: it didn't fail.
 		log.Info("download stopped: no longer wanted", "candidate_id", c.ID)
 		return errors.Join(ErrUnwanted, release(store.Release{Disposition: tv.DispositionPending,
-			Reason: "no longer wanted", Refund: true, KeepTemp: true}))
+			Reason: "no longer wanted", Refund: true}))
 	case errors.Is(cause, ErrSuperseded):
 		log.Info("download stopped: another candidate was chosen", "candidate_id", c.ID)
 		return errors.Join(ErrSuperseded, release(store.Release{Disposition: tv.DispositionPending,

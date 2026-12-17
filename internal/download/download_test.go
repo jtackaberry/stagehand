@@ -662,7 +662,7 @@ func TestDeclinedSearch(t *testing.T) {
 	}
 }
 
-// A download whose episode stops being wanted stops, keeping its partial and refunding the
+// A download whose episode stops being wanted stops, deleting its partial and refunding the
 // attempt. The heartbeat notices on its own, and Recheck makes it notice at once, here with a
 // heartbeat an hour away.
 func TestUnwantedStopsDownload(t *testing.T) {
@@ -704,7 +704,7 @@ func TestUnwantedStopsDownload(t *testing.T) {
 				t.Fatal("the download carried on after its episode was ignored")
 			}
 			if c := e.candidate(e.eps[0], "hd"); c.Disposition != tv.DispositionPending || c.Attempts != 0 ||
-				len(e.parts()) != 1 || c.TempPath != e.parts()[0] {
+				len(e.parts()) != 0 || c.TempPath != "" {
 				t.Errorf("after stopping: %s, %d attempts, temp %q, partials %v", c.Disposition, c.Attempts, c.TempPath, e.parts())
 			}
 		})

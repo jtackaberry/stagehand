@@ -198,8 +198,8 @@ func (m *Manager) SkipCandidate(ctx context.Context, episodeID int64) (*tv.Candi
 // IgnoreEpisodes ignores the episodes, stopping whatever's queued for them. An episode that
 // isn't had (wanted, or undecided) is set to ignore. One that's had was queued only to replace
 // its file with a chosen candidate, so that choice is withdrawn and the episode keeps the file
-// it has. Either way a download in progress stops, keeping its partial in case the episode is
-// wanted again. A had episode with no replacement queued fails with ErrInvalid, as there's
+// it has. Either way a download in progress stops and its partial is deleted, as are any the
+// episodes' other candidates left behind. A had episode with no replacement queued fails with ErrInvalid, as there's
 // nothing to cancel, and then nothing changes. The change is announced once, however many
 // episodes.
 func (m *Manager) IgnoreEpisodes(ctx context.Context, episodeIDs []int64) error {
@@ -246,6 +246,9 @@ func (m *Manager) IgnoreEpisodes(ctx context.Context, episodeIDs []int64) error 
 		}
 		log.Info("replacement cancelled", "episode_id", id)
 	}
+	// A download in progress deletes its own partial as it stops, so this is for the ones
+	// nothing is downloading, left by an earlier pause or failure.
+	m.discardPartials(ctx, st, episodeIDs)
 	if d := m.existingDownloader(); d != nil {
 		d.Recheck(episodeIDs)
 	}
