@@ -108,3 +108,14 @@ func formatETA(p *manager.DownloadProgress) string {
 	}
 	return fmt.Sprintf("%dh%02dm", int(d/time.Hour), int(d%time.Hour/time.Minute))
 }
+
+// civilDay is the start of t's calendar day, in t's zone.
+func civilDay(t time.Time) time.Time {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
+}
+
+// untilMidnight is how long until the date changes, in t's zone.
+func untilMidnight(t time.Time) time.Duration {
+	return civilDay(t).AddDate(0, 0, 1).Sub(t)
+}

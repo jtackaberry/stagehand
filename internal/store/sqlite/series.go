@@ -285,6 +285,28 @@ func checkClaimed(ctx context.Context, tx *sql.Tx, src tv.SeriesSource, seriesID
 	return &store.ProviderIDClaimedError{Provider: src.Provider, ProviderID: src.ID, SeriesID: ownerID, SeriesName: ownerName}
 }
 
+// SeriesRefs implements store.Store.
+func (s *Store) SeriesRefs(ctx context.Context) (map[int64][]store.SeriesRef, error) {
+	rows, err := s.reader.QueryContext(ctx,
+		`SELECT series_id, provider, kind, value FROM series_refs ORDER BY series_id, provider, kind`)
+	if err != nil {
+		return nil, fmt.Errorf("reading series references: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64][]store.SeriesRef{}
+	for rows.Next() {
+		var id int64
+		var r store.SeriesRef
+		var kind string
+		if err := rows.Scan(&id, &r.Provider, &kind, &r.Value); err != nil {
+			return nil, fmt.Errorf("reading series references: %w", err)
+		}
+		r.Kind = tv.RefKind(kind)
+		out[id] = append(out[id], r)
+	}
+	return out, rows.Err()
+}
+
 // UpdateSubscription replaces a series' subscription settings.
 func (s *Store) UpdateSubscription(ctx context.Context, seriesID int64, sub tv.Subscription) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {

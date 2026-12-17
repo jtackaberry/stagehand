@@ -53,6 +53,10 @@ type region struct {
 	accepts func(events.Event) bool
 	// progress regions are re-rendered every progressInterval, and sent when they've changed.
 	progress bool
+	// daily regions show something that depends on the date, such as which day an episode airs
+	// on relative to today, so they're re-rendered at each midnight (in the server's time
+	// zone) whether or not anything else has changed.
+	daily bool
 	// render returns the region's content, which replaces the element's (morphed, so client
 	// state inside survives).
 	render func(ctx context.Context, v *view) (templ.Component, error)
@@ -139,6 +143,8 @@ type view struct {
 	library []manager.LibraryEntry
 	// adds are the adds the UI has started, which the add series page follows.
 	adds *addTracker
+	// clock tells the time, for the regions that show the date. Nil is the real clock.
+	clock func() time.Time
 	// series is what a series page shows of its series, once read (seriesRead), nil if the
 	// series is gone.
 	series     *manager.SeriesDetail
@@ -148,6 +154,14 @@ type view struct {
 
 func newView(m *manager.Manager, query url.Values) *view {
 	return &view{m: m, query: query}
+}
+
+// Now is the time a region should render for, which is the same whichever region asks.
+func (v *view) Now() time.Time {
+	if v.clock != nil {
+		return v.clock()
+	}
+	return time.Now()
 }
 
 // Queue returns the download queue, reading it on first use.
@@ -192,10 +206,12 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 	fresh := func() *view {
 		v := newView(w.manager, query)
 		v.adds = w.adds
+		v.clock = w.clock
 		return v
 	}
 
 	topics := []events.Topic{events.TopicToast}
+	var resetMidnight func()
 	wantProgress := false
 	for _, rg := range s.regions {
 		for _, t := range rg.topics {
@@ -207,6 +223,20 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 	}
 	sub := w.manager.Events().Subscribe(subscriberBuffer, topics...)
 	defer sub.Close()
+	// midnight fires when the date changes, if any region depends on it.
+	var midnight <-chan time.Time
+	var dailies []region
+	for _, rg := range s.regions {
+		if rg.daily {
+			dailies = append(dailies, rg)
+		}
+	}
+	if len(dailies) > 0 {
+		timer := time.NewTimer(untilMidnight(w.now()))
+		defer timer.Stop()
+		midnight = timer.C
+		resetMidnight = func() { timer.Reset(untilMidnight(w.now())) }
+	}
 	var ticks <-chan []manager.QueueEntry
 	if wantProgress {
 		var stop func()
@@ -275,6 +305,15 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 			}
 			clear(stale)
 			if !s.pushEvents(due, fresh(), everything) {
+				return
+			}
+		case <-midnight:
+			// The date has changed under whatever the page shows. Whatever the clock says
+			// now, the next one is the midnight after it, so a timer that fires a hair early
+			// just fires again.
+			log.Debug("midnight, re-rendering the regions that show the date", "page", page, "regions", len(dailies))
+			resetMidnight()
+			if !s.push(dailies, fresh(), false) {
 				return
 			}
 		case q := <-ticks:

@@ -1,0 +1,187 @@
+package web
+
+import (
+	"strconv"
+	"time"
+)
+
+// upcomingPage is the Upcoming page. Its one region holds everything below the heading, and
+// comes rendered, so the page loads complete and the live stream keeps it so.
+templ upcomingPage(p page, content map[string]templ.Component) {
+	@layout(p) {
+		<h1 class="text-2xl font-semibold tracking-tight">{ p.Title }</h1>
+		<div id="upcoming" class="mt-6">
+			@content["upcoming"]
+		</div>
+	}
+}
+
+// upcomingList is the groups of episodes, and what the page says when there's nothing to come.
+templ upcomingList(uv upcomingView) {
+	if uv.NoSeries {
+		@emptyState() {
+			No series yet.
+		}
+		<div class="mt-3">
+			@addSeriesLink()
+		</div>
+	} else {
+		for _, g := range uv.Groups {
+			@upcomingGroupSection(g, uv.Now)
+		}
+		if uv.NothingAhead {
+			<div class="mt-8 first:mt-0">
+				@emptyState() {
+					Nothing airs in the next two weeks.
+				}
+				if n := uv.Next; n != nil {
+					<p class="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm text-foreground/90">
+						Next up:
+						<a
+							href={ seriesHref(ctx, n.SeriesID) }
+							class="rounded-sm font-medium underline decoration-foreground/30 underline-offset-4 outline-none hover:decoration-foreground/60 focus-visible:ring-2 focus-visible:ring-ring"
+						>{ n.Series }</a>
+						@episodeChip(n.Code)
+						<span>
+							on
+							<time datetime={ n.Air.Format(time.DateOnly) }>{ n.When }</time>
+						</span>
+					</p>
+				}
+			</div>
+		}
+	}
+}
+
+// upcomingGroupSection is a day's episodes, or the recently aired ones. Its id is stable, so
+// morphing matches the section, and the cards in it, from one push to the next.
+templ upcomingGroupSection(g upcomingGroup, now time.Time) {
+	<section id={ g.ID } class="mt-8 first:mt-0">
+		@sectionHeading(g.Label, len(g.Cards))
+		<ul class="mt-3 flex flex-col gap-3">
+			for _, c := range g.Cards {
+				@upcomingCardItem(c, now)
+			}
+		</ul>
+	</section>
+}
+
+// upcomingScrim is the dark gradient over a banner, from the side the text is on. It's the
+// background of the card's content block, which is only as wide as its text (and phones'
+// full width), so it darkens exactly what the text sits on and leaves the rest of the banner
+// as it is. It's solid wherever text can be, then fades over the last 5rem, which holds none.
+// Measured over a plain white banner, the smallest text on it (the state badges, text-xs in
+// their family's colour on a 15% tint of it) needs the gradient at 92% or more to keep 4.5:1,
+// and the body text has room to spare. That leaves 5 to 8% of the banner showing through
+// where the text is, which is as much as the contrast allows. On phones the text fills the
+// card, so the gradient doesn't fade.
+const upcomingScrim = "bg-gradient-to-r from-scrim/95 via-background/93 via-[length:calc(100%-5rem)] to-transparent max-sm:to-background/92 sm:pr-20"
+
+// upcomingCardItem is one episode: the series' banner across the card under a gradient, its
+// poster on the left, and what the episode is and what's become of it. The card isn't one
+// link. The banner underneath is a link to the series, and the content over it lets clicks
+// through (pointer-events-none) except on what's interactive, so a click on the art goes to
+// the series and the controls stay their own.
+templ upcomingCardItem(c upcomingCard, now time.Time) {
+	{{ id := "up-" + strconv.FormatInt(c.ID, 10) }}
+	<li
+		id={ id }
+		class="group/card relative isolate overflow-hidden rounded-lg border border-border bg-card"
+		data-muted?={ c.Muted }
+	>
+		if c.Banner.Shown {
+			<a href={ seriesHref(ctx, c.SeriesID) } tabindex="-1" aria-hidden="true" class="absolute inset-0 -z-10 block">
+				<img
+					src={ seriesImageURL(ctx, c.SeriesID, "banner", c.Banner.Hash) }
+					alt=""
+					loading="lazy"
+					decoding="async"
+					class="size-full object-cover object-center group-data-muted/card:opacity-40"
+				/>
+			</a>
+		}
+		<div class={ "pointer-events-none relative flex gap-3 p-3 group-data-muted/card:opacity-75 sm:w-fit sm:max-w-full", templ.KV(upcomingScrim, c.Banner.Shown) }>
+			<a href={ seriesHref(ctx, c.SeriesID) } tabindex="-1" aria-hidden="true" class="pointer-events-auto block w-[72px] shrink-0 self-start sm:w-24">
+				if c.Poster.Shown {
+					<img
+						src={ seriesImageURL(ctx, c.SeriesID, "poster", c.Poster.Hash) }
+						alt=""
+						loading="lazy"
+						decoding="async"
+						class="aspect-[3/4] w-full rounded-md bg-muted object-cover"
+					/>
+				} else {
+					<span class="flex aspect-[3/4] w-full items-center justify-center rounded-md bg-muted text-2xl font-semibold text-muted-foreground">{ initial(c.Series) }</span>
+				}
+			</a>
+			<div class="min-w-0 max-sm:flex-1 sm:max-w-md">
+				<div class="flex min-w-0 items-center gap-2">
+					<a
+						href={ seriesHref(ctx, c.SeriesID) }
+						class="pointer-events-auto min-w-0 truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+					>{ c.Series }</a>
+				</div>
+				<div class="mt-1 flex min-w-0 items-baseline gap-3">
+					@episodeChip(c.Code)
+					if c.Title != "" {
+						<span class="min-w-0 truncate text-sm text-foreground/90">{ c.Title }</span>
+					}
+				</div>
+				<div class="mt-2 flex flex-wrap items-start gap-x-3 gap-y-1.5">
+					if c.When != "" {
+						<time
+							datetime={ upcomingDatetime(c) }
+							if !c.DateOnly {
+								title={ absTime(c.Air) }
+							}
+							class="py-0.5 text-xs text-foreground/80 tabular-nums"
+						>{ c.When }</time>
+					}
+					// The status is left-aligned here, where a row's is at the end: the text is
+					// on the card's left, over the darkest part of the scrim.
+					<div
+						class={ "pointer-events-auto min-w-0 sm:[&>div]:items-start sm:[&_.status-detail]:text-left", templ.KV(statusOpenerClass, opensVersions(c.State)) }
+						{ statusOpener(ctx, c.ID, c.State)... }
+					>
+						@episodeStatus(c.ID, c.State, now)
+					</div>
+				</div>
+				if c.Overview != "" {
+					// The toggle is client state on a constant x-data, so it survives pushes.
+					// It only shows when the text is longer than its two lines.
+					<div x-data="overview" x-on:htmx:after:swap.document="measure()" class="pointer-events-auto mt-2 text-sm">
+						<p
+							x-ref="text"
+							id={ id + "-overview" }
+							class="text-foreground/80 line-clamp-2 data-expanded:line-clamp-none"
+							:data-expanded="expanded"
+						>{ c.Overview }</p>
+						<button
+							type="button"
+							x-cloak
+							x-show="overflowing || expanded"
+							aria-expanded="false"
+							:aria-expanded="expanded"
+							aria-controls={ id + "-overview" }
+							x-on:click="toggle()"
+							class="mt-0.5 rounded-sm text-xs text-foreground underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						>
+							<span x-text="expanded ? 'less' : 'more'">more</span>
+							<span class="sr-only">{ " of the overview of " + c.Series + " " + c.Code }</span>
+						</button>
+					</div>
+				}
+			</div>
+		</div>
+	</li>
+}
+
+// upcomingDatetime is the card's air time as a <time> element's datetime: the moment when it's
+// known, and the date alone otherwise.
+func upcomingDatetime(c upcomingCard) string {
+	if c.DateOnly {
+		return c.Air.Format(time.DateOnly)
+	}
+	return isoTime(c.Air)
+}
+

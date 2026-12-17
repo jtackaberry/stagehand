@@ -32,9 +32,20 @@ type Web struct {
 	progress *progressFeed
 	// adds follows the series the UI is adding.
 	adds *addTracker
+	// clock tells the time to what depends on the date, so a test can move the date. Nil is
+	// the real clock.
+	clock func() time.Time
 	// done is closed when the server shuts down, which ends the live update streams.
 	done     chan struct{}
 	shutdown sync.Once
+}
+
+// now is the time by the web UI's clock.
+func (w *Web) now() time.Time {
+	if w.clock != nil {
+		return w.clock()
+	}
+	return time.Now()
 }
 
 // New returns the UI for m, served under base (such as "/stagehand", or "" for the root).
@@ -82,7 +93,7 @@ func (w *Web) Routes(mux *http.ServeMux) {
 	handle("POST /series/{id}/remove", w.handleSeriesRemove)
 	handle("POST /series/{id}/search", w.action("Couldn't search again", w.handleSeriesSearch))
 	handle("POST /episodes/status", w.action("Couldn't change what's wanted", w.handleEpisodeStatus))
-	handle("GET /upcoming", w.page(page{Title: "Upcoming", Section: sectionUpcoming}))
+	handle("GET /upcoming", w.handleUpcoming)
 	handle("GET /settings", w.handleSettings)
 	handle("POST /settings/test-toast", w.handleTestToast)
 	handle("GET /img/series/{id}/{kind}", w.handleSeriesImage)

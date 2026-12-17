@@ -211,6 +211,10 @@ type Store interface {
 	// image's hash (as SeriesImage.Hash), so a page can leave out the images it would only get
 	// a 404 for, and name the version of those it shows.
 	SeriesWithImage(ctx context.Context, kind ImageKind) (map[int64]string, error)
+	// SeriesRefs returns the cross-references providers published, by series: its id in other
+	// catalogues (IMDb, TheTVDB), as each provider that knows one says it. Two providers can
+	// disagree about a kind, so every claim is listed, in provider then kind order.
+	SeriesRefs(ctx context.Context) (map[int64][]SeriesRef, error)
 	// SeriesImage returns one of a series' cached images, or ErrNotFound.
 	SeriesImage(ctx context.Context, seriesID int64, kind ImageKind) (*SeriesImage, error)
 	// SetSeriesImage caches an image of a series, replacing any of the same kind.
@@ -562,11 +566,22 @@ type EpisodeFilter struct {
 	Statuses []tv.Status
 	// HasAirdate keeps only episodes whose air date is known.
 	HasAirdate bool
+	// AirdateFrom and AirdateTo (YYYY-MM-DD, inclusive) keep only episodes whose air date is in
+	// the range, which leaves out those with none. Empty leaves that end open.
+	AirdateFrom, AirdateTo string
 	// Wanted keeps only episodes whose status says to search for them.
 	Wanted bool
 	// Conflicted keeps only episodes reconciliation flagged.
 	Conflicted bool
 	Orphaned   *bool
+}
+
+// SeriesRef is one provider's claim of a series' id in another catalogue.
+type SeriesRef struct {
+	// Provider is who published it, and Kind the catalogue it's an id in.
+	Provider string
+	Kind     tv.RefKind
+	Value    string
 }
 
 // EpisodeCounts is how many of a series' episodes are had and how many are wanted, which is

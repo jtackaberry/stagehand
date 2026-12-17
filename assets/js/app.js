@@ -7,6 +7,7 @@ import './versions.js';
 import './library.js';
 import './add.js';
 import './series.js';
+import './upcoming.js';
 import './picker.js';
 import './range.js';
 

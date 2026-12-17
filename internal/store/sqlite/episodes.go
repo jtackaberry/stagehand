@@ -303,6 +303,12 @@ func (s *Store) ListEpisodes(ctx context.Context, f store.EpisodeFilter) ([]*tv.
 	if f.HasAirdate {
 		where = append(where, "airdate IS NOT NULL")
 	}
+	if f.AirdateFrom != "" {
+		where, args = append(where, "airdate >= ?"), append(args, f.AirdateFrom)
+	}
+	if f.AirdateTo != "" {
+		where, args = append(where, "airdate <= ?"), append(args, f.AirdateTo)
+	}
 	if f.Wanted {
 		where, args = append(where, "status IN (?, ?)"), append(args, int(tv.StatusNeed), int(tv.StatusNeedForced))
 	}
