@@ -106,10 +106,17 @@ templ checkButton(busy bool) {
 	}
 }
 
+// textOverArt is the shadow a row's text carries when banner art sits behind it (rowBanner). It's
+// thin and in the page's own background colour, which is what lets the art be as strong as it is:
+// the shadow separates the letters from whatever the art does under them. Text shadow inherits, so
+// it goes on the card and covers everything in it. To tune it, change the two shadows here, and
+// the opacity in rowBannerImage. Every card with banner art uses it.
+const textOverArt = "text-shadow-[0_0_2px_var(--background),0_2px_2px_var(--background)]"
+
 // rowShell is the card of a row with controls either side of its content, which goes in
 // rowGrid: the selection controls ahead of it on queue rows, and the actions after it. A
 // selected row takes the accent colour.
-const rowShell = "relative isolate flex items-start gap-2 overflow-hidden rounded-lg border border-border bg-card px-3 py-2.5 data-selected:border-primary/40 data-selected:bg-accent"
+const rowShell = "relative isolate flex items-start gap-2 overflow-hidden rounded-lg border border-border bg-card px-3 py-2.5 " + textOverArt + " data-selected:border-primary/40 data-selected:bg-accent"
 
 // rowGrid lays out a row's content inside rowShell: a card on phones, stacked, and from sm up
 // one line, with what the episode is on the left and its state or details at the end.

@@ -12,7 +12,7 @@ const libraryCols = "sm:grid sm:grid-cols-[minmax(0,1fr)_6rem_4.5rem_4rem_5rem] 
 
 // libraryRowClass is a row's card. Its name is a link stretched over the whole row, so the
 // row is one target, and it rings when that link is focused.
-const libraryRowClass = "relative isolate flex flex-wrap items-center gap-x-3 gap-y-1 overflow-hidden rounded-lg border border-border bg-card px-3 py-2.5 transition-colors hover:bg-accent/40 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring"
+const libraryRowClass = "relative isolate flex flex-wrap items-center gap-x-3 gap-y-1 overflow-hidden rounded-lg border border-border bg-card px-3 py-2.5 " + textOverArt + " transition-colors hover:bg-accent/40 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring"
 
 // libraryColumn is a column of the table, as the header and the sort name it.
 type libraryColumn struct {
