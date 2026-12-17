@@ -393,7 +393,8 @@ func currentSeason(eps []manager.EpisodeFacts, now time.Time, sched tv.Schedule)
 	return highest
 }
 
-// groupSeasons groups rows, in episode order, into seasons: newest first, specials last.
+// groupSeasons groups rows into seasons, newest first with the specials last, and each
+// season's episodes newest first (see newestFirst).
 func groupSeasons(rows []seriesRow, current int) []seasonView {
 	var seasons []seasonView
 	at := map[int]int{}
@@ -417,6 +418,7 @@ func groupSeasons(rows []seriesRow, current int) []seasonView {
 		return cmp.Compare(b.Number, a.Number)
 	})
 	for i := range seasons {
+		slices.SortStableFunc(seasons[i].Rows, func(a, b seriesRow) int { return newestFirst(a.Facts.Episode, b.Facts.Episode) })
 		n := map[string]int{}
 		family := map[string]stateFamily{}
 		for _, r := range seasons[i].Rows {
@@ -431,6 +433,23 @@ func groupSeasons(rows []seriesRow, current int) []seasonView {
 		}
 	}
 	return seasons
+}
+
+// newestFirst orders episodes by air date, latest first, as a list that starts at what's new
+// wants. One with no date yet is furthest ahead, so it comes first. Episodes aired the same day,
+// as a season dropped at once is, go by episode number, highest first, so each day still reads
+// backwards.
+func newestFirst(a, b *tv.Episode) int {
+	if a.Airdate != b.Airdate {
+		switch {
+		case a.Airdate == "":
+			return -1
+		case b.Airdate == "":
+			return 1
+		}
+		return cmp.Compare(b.Airdate, a.Airdate)
+	}
+	return cmp.Compare(b.Episode, a.Episode)
 }
 
 // seriesViewFor reads the series and builds its view, which is nil when the series is gone.

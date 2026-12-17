@@ -3,6 +3,7 @@ package web
 import (
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +49,31 @@ func TestSeasons(t *testing.T) {
 	}
 	if s := seasons[2]; !s.Current || len(s.Rows) != 2 || len(s.Counts) != 1 || s.Counts[0].N != 2 {
 		t.Errorf("season 1 = %+v, want current with its 2 episodes counted", s)
+	}
+}
+
+// Each season lists its episodes by air date, latest first: an episode with no date yet at the
+// top, and those aired the same day by episode number, highest first.
+func TestEpisodesNewestFirst(t *testing.T) {
+	ep := func(episode int, airdate string) seriesRow {
+		return seriesRow{Facts: manager.EpisodeFacts{Episode: &tv.Episode{ID: int64(episode), Season: 1, Episode: episode, Airdate: airdate}}}
+	}
+	rows := []seriesRow{ep(1, "2026-01-01"), ep(2, "2026-01-08"), ep(3, "2026-01-08"), ep(4, "2026-01-15"), ep(5, ""), ep(6, "")}
+	var got []int
+	for _, r := range groupSeasons(rows, 1)[0].Rows {
+		got = append(got, r.Facts.Episode.Episode)
+	}
+	if want := []int{6, 5, 4, 3, 2, 1}; !slices.Equal(got, want) {
+		t.Errorf("episodes %v, want %v", got, want)
+	}
+	// Dates win over numbers when they disagree, as they do when an episode is reordered.
+	rows = []seriesRow{ep(1, "2026-02-01"), ep(2, "2026-01-01")}
+	got = nil
+	for _, r := range groupSeasons(rows, 1)[0].Rows {
+		got = append(got, r.Facts.Episode.Episode)
+	}
+	if want := []int{1, 2}; !slices.Equal(got, want) {
+		t.Errorf("episodes %v, want %v", got, want)
 	}
 }
 
