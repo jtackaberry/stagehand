@@ -82,6 +82,7 @@ templ seriesHeader(sv seriesView) {
 						<span class="tabular-nums">{ sv.Years }</span>
 					}
 					<span class={ "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", familyTone(sv.StatusFamily) }>{ sv.Status }</span>
+					@externalLinks(sv.Series.Name, sv.Detail.External)
 					// The common settings at a glance, which open the drawer to change them.
 					<button
 						id="series-settings-summary"

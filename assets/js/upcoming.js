@@ -1,5 +1,5 @@
-// The Upcoming page's episode cards. A card's overview is clamped to two lines, with a toggle
-// to show the rest that only appears when there's more to show.
+// The Upcoming page's episode cards. A card's overview is clamped to two lines, and clicking it
+// (or pressing Enter or Space on it) shows the rest, when there is any.
 //
 // The server re-renders the cards on every push, so what the user chose has to live in client
 // state that survives a morph: the component sits on the overview's element, whose x-data never
@@ -41,17 +41,16 @@ document.addEventListener('alpine:init', () => {
     },
 
     /**
-     * Toggles when the text itself is clicked, as the button does, but not when there's
-     * nothing more to show, or when the click ends selecting some of it.
+     * Toggles when the text is clicked, unless the click ends selecting some of it.
      */
     clickText() {
-      if (!this.overflowing && !this.expanded) return;
       if (window.getSelection()?.toString()) return;
-      this.toggle();
+      this.toggleIfPossible();
     },
 
-    /** Shows or hides the rest of the overview. */
-    toggle() {
+    /** Shows or hides the rest of the overview, if there's any more to show or hide. */
+    toggleIfPossible() {
+      if (!this.overflowing && !this.expanded) return;
       this.expanded = !this.expanded;
       this.$nextTick(() => this.measure());
     },

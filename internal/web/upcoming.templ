@@ -123,6 +123,7 @@ templ upcomingCardItem(c upcomingCard, now time.Time) {
 						href={ seriesHref(ctx, c.SeriesID) }
 						class="pointer-events-auto min-w-0 truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
 					>{ c.Series }</a>
+					@externalLinks(c.Series, c.External)
 				</div>
 				<div class="mt-1 flex min-w-0 items-baseline gap-3">
 					@episodeChip(c.Code)
@@ -150,30 +151,26 @@ templ upcomingCardItem(c upcomingCard, now time.Time) {
 					</div>
 				</div>
 				if c.Overview != "" {
-					// The toggle is client state on a constant x-data, so it survives pushes.
-					// It only shows when the text is longer than its two lines.
+					// The overview is its own toggle. The ellipsis says there's more, and the text
+					// answers the pointer when there is, so there's nothing to add to the card once
+					// it has painted. Whether it can toggle is only known once the browser has laid
+					// the text out, and is client state on a constant x-data, so it survives pushes.
+					// Until then (and always, when the text fits) it's plain text. Once it can, it's
+					// a button for the keyboard and screen readers, which the bindings below say.
 					<div x-data="overview" x-on:htmx:after:swap.document="measure()" class="pointer-events-auto mt-2 text-sm">
 						<p
 							x-ref="text"
 							id={ id + "-overview" }
-							class="text-foreground/80 line-clamp-2 data-expanded:line-clamp-none data-toggleable:cursor-pointer"
+							class="-mx-1 rounded-sm px-1 text-foreground/80 line-clamp-2 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring data-expanded:line-clamp-none data-toggleable:cursor-pointer data-toggleable:hover:bg-foreground/5 data-toggleable:hover:text-foreground"
 							:data-expanded="expanded"
 							:data-toggleable="overflowing || expanded"
+							:role="overflowing || expanded ? 'button' : null"
+							:tabindex="overflowing || expanded ? 0 : null"
+							:aria-expanded="overflowing || expanded ? expanded : null"
 							x-on:click="clickText()"
+							x-on:keydown.enter.prevent="toggleIfPossible()"
+							x-on:keydown.space.prevent="toggleIfPossible()"
 						>{ c.Overview }</p>
-						<button
-							type="button"
-							x-cloak
-							x-show="overflowing || expanded"
-							aria-expanded="false"
-							:aria-expanded="expanded"
-							aria-controls={ id + "-overview" }
-							x-on:click="toggle()"
-							class="mt-0.5 rounded-sm text-xs text-foreground underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-						>
-							<span x-text="expanded ? 'less' : 'more'">more</span>
-							<span class="sr-only">{ " of the overview of " + c.Series + " " + c.Code }</span>
-						</button>
 					</div>
 				}
 			</div>

@@ -361,6 +361,8 @@ type SeriesDetail struct {
 	Releases map[int64]string
 	// Banner is the hash of the series' cached banner, empty when it has none.
 	Banner string
+	// External are the series' ids in other catalogues, for linking to them.
+	External ExternalIDs
 	// Audio is the series' audio preference resolved to languages, most preferred first, and
 	// Original the language "original" stands for, empty when that's unknown. DefaultAudio is
 	// the preference the series inherits when it has none of its own.
@@ -416,6 +418,13 @@ func (m *Manager) SeriesDetail(ctx context.Context, seriesID int64) (*SeriesDeta
 	} else {
 		log.Debug("couldn't read which series have banners", "error", err)
 	}
+	// Links are decoration, so a failure to read the references only costs the ones that
+	// come from them.
+	refs, err := st.SeriesRefs(ctx)
+	if err != nil {
+		log.Debug("couldn't read the series' references", "error", err)
+	}
+	out.External = externalIDs(s, refs[s.ID])
 	cfg := m.config(ctx)
 	out.DefaultAudio = cfg.Misc.Audio
 	out.Audio, out.Original = s.AudioLanguages(cfg.Misc.Audio, cfg.Misc.Language)

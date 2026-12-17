@@ -169,3 +169,31 @@ func TestUntilMidnight(t *testing.T) {
 		}
 	}
 }
+
+// The icons link to the catalogues a series has an id in, each named for where it goes, and a
+// series with neither gets no links.
+func TestExternalLinks(t *testing.T) {
+	render := func(ids manager.ExternalIDs) string {
+		var b strings.Builder
+		if err := externalLinks("Severance", ids).Render(context.Background(), &b); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	both := render(manager.ExternalIDs{IMDb: "tt11280740", TheTVDB: "371980"})
+	for _, want := range []string{
+		`href="https://www.imdb.com/title/tt11280740/"`, `aria-label="Severance on IMDb"`,
+		`href="https://thetvdb.com/dereferrer/series/371980"`, `aria-label="Severance on TheTVDB"`,
+		`target="_blank"`, `rel="noopener noreferrer"`,
+	} {
+		if !strings.Contains(both, want) {
+			t.Errorf("links lack %s:\n%s", want, both)
+		}
+	}
+	if only := render(manager.ExternalIDs{IMDb: "tt1"}); strings.Contains(only, "TheTVDB") || !strings.Contains(only, "IMDb") {
+		t.Errorf("a series with only an IMDb id got %s", only)
+	}
+	if none := render(manager.ExternalIDs{}); strings.TrimSpace(none) != "" {
+		t.Errorf("a series with no ids got %s", none)
+	}
+}

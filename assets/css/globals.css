@@ -52,7 +52,7 @@
   --color-sidebar-ring: var(--sidebar-ring);
 
   /* Stagehand's own tokens. One per episode state family, plus the warning colour and the
-     scrim that sits over the banner art. */
+     scrim that sits over the banner art, and the brand colours of the catalogues we link to. */
   --color-state-active: var(--state-active);
   --color-state-waiting: var(--state-waiting);
   --color-state-failed: var(--state-failed);
@@ -60,6 +60,8 @@
   --color-state-notfound: var(--state-notfound);
   --color-warning: var(--warning);
   --color-scrim: var(--scrim);
+  --color-brand-imdb: var(--brand-imdb);
+  --color-brand-tvdb: var(--brand-tvdb);
 }
 
 :root {
@@ -182,6 +184,9 @@
   --warning: oklch(0.84 0.15 80);
   /* A dark tint to lay over the banner art, so labels stay readable wherever its bubbles fall. */
   --scrim: oklch(0.1 0.02 305);
+  /* The colours IMDb and TheTVDB use for themselves, which their icons turn to on hover. */
+  --brand-imdb: #f5c518;
+  --brand-tvdb: #6cd591;
 
   --chart-1: oklch(0.67 0.24 322);
   --chart-2: oklch(0.8 0.12 235);
