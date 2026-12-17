@@ -341,3 +341,13 @@
     );
   }
 }
+
+/* Toasts sit above dialogs and drawers, which are z-50 as well and come later in the page, so
+   at the same level they paint over the toast, and a dialog's backdrop blurs it. A toast is
+   about something that just happened, wherever the user is looking, and one raised by what
+   they did inside a dialog is the one they most need to see. Dismissing on an outside press is
+   unaffected: modal dialogs and drawers close only on their own backdrop. This is a rule here
+   and not an edit to the shadcn component, which a reinstall would overwrite. */
+[data-slot="toast-viewport"] {
+  z-index: 100;
+}
