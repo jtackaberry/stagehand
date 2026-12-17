@@ -66,16 +66,17 @@ templ upcomingGroupSection(g upcomingGroup, now time.Time) {
 	</section>
 }
 
-// upcomingScrim is the dark gradient over a banner, from the side the text is on. It's the
-// background of the card's content block, which is only as wide as its text (and phones'
-// full width), so it darkens exactly what the text sits on and leaves the rest of the banner
-// as it is. It's solid wherever text can be, then fades over the last 5rem, which holds none.
+// upcomingScrim is the dark gradient over a banner (.banner-scrim in the stylesheet), from the
+// side the text is on. It's the background of the card's content block, which is the same width
+// on every card, so the fade starts in the same place whether or not a card has an overview to
+// fill the width. The block is wider than the text column, and the gradient eases out over its
+// last 16rem, which starts under the end of the description.
 // Measured over a plain white banner, the smallest text on it (the state badges, text-xs in
 // their family's colour on a 15% tint of it) needs the gradient at 92% or more to keep 4.5:1,
 // and the body text has room to spare. That leaves 5 to 8% of the banner showing through
-// where the text is, which is as much as the contrast allows. On phones the text fills the
-// card, so the gradient doesn't fade.
-const upcomingScrim = "bg-gradient-to-r from-scrim/95 via-background/93 via-[length:calc(100%-5rem)] to-transparent max-sm:to-background/92 sm:pr-20"
+// where the text is solid, which is as much as the contrast allows, and the text under the fade
+// has less than that.
+const upcomingScrim = "banner-scrim"
 
 // upcomingCardItem is one episode: the series' banner across the card under a gradient, its
 // poster on the left, and what the episode is and what's become of it. The card isn't one
@@ -84,6 +85,8 @@ const upcomingScrim = "bg-gradient-to-r from-scrim/95 via-background/93 via-[len
 // the series and the controls stay their own.
 templ upcomingCardItem(c upcomingCard, now time.Time) {
 	{{ id := "up-" + strconv.FormatInt(c.ID, 10) }}
+	// 46rem is the content block's width: the padding, the poster, the gap and the text column
+	// (max-w-md) come to 35.5rem, and the rest is the fade's room.
 	<li
 		id={ id }
 		class="group/card relative isolate overflow-hidden rounded-lg border border-border bg-card"
@@ -100,7 +103,7 @@ templ upcomingCardItem(c upcomingCard, now time.Time) {
 				/>
 			</a>
 		}
-		<div class={ "pointer-events-none relative flex gap-3 p-3 group-data-muted/card:opacity-75 sm:w-fit sm:max-w-full", templ.KV(upcomingScrim, c.Banner.Shown) }>
+		<div class={ "pointer-events-none relative flex gap-3 p-3 group-data-muted/card:opacity-75 sm:w-[min(100%,46rem)]", templ.KV(upcomingScrim, c.Banner.Shown) }>
 			<a href={ seriesHref(ctx, c.SeriesID) } tabindex="-1" aria-hidden="true" class="pointer-events-auto block w-[72px] shrink-0 self-start sm:w-24">
 				if c.Poster.Shown {
 					<img
@@ -153,8 +156,10 @@ templ upcomingCardItem(c upcomingCard, now time.Time) {
 						<p
 							x-ref="text"
 							id={ id + "-overview" }
-							class="text-foreground/80 line-clamp-2 data-expanded:line-clamp-none"
+							class="text-foreground/80 line-clamp-2 data-expanded:line-clamp-none data-toggleable:cursor-pointer"
 							:data-expanded="expanded"
+							:data-toggleable="overflowing || expanded"
+							x-on:click="clickText()"
 						>{ c.Overview }</p>
 						<button
 							type="button"

@@ -62,7 +62,7 @@ templ regionError() {
 
 // sectionHeading is a section's title, with a count when there's anything to count.
 templ sectionHeading(title string, count int) {
-	<h2 class="flex items-baseline gap-2 text-lg font-medium">
+	<h2 class="flex items-center gap-2 text-lg font-medium">
 		{ title }
 		if count > 0 {
 			<span class="rounded-full bg-muted px-2 py-0.5 text-xs font-normal text-muted-foreground tabular-nums">{ strconv.Itoa(count) }</span>

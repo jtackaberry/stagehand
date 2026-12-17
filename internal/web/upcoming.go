@@ -119,7 +119,7 @@ func renderUpcoming(ctx context.Context, v *view) (templ.Component, error) {
 }
 
 // dayLabel names a day for a heading: Today, Tomorrow, the weekday for the rest of this
-// week (weeks run Monday to Sunday), and after that the date, like "Mon 28 Dec". A weekday
+// week (weeks run Monday to Sunday), and after that the date, like "Mon Dec 28". A weekday
 // name alone would be ambiguous once it could mean either this week's or next's.
 func dayLabel(day, today time.Time) string {
 	switch {
@@ -132,7 +132,7 @@ func dayLabel(day, today time.Time) string {
 	if ty, tw := today.ISOWeek(); dy == ty && dw == tw {
 		return day.Format("Monday")
 	}
-	return day.Format("Mon 2 Jan")
+	return day.Format("Mon Jan 2")
 }
 
 // buildUpcoming groups the episodes: those that aired before today newest first, then a group
@@ -156,9 +156,9 @@ func buildUpcoming(up *manager.Upcoming, now time.Time) upcomingView {
 		recentCard := day.Before(today)
 		switch {
 		case recentCard && e.TimeKnown:
-			card.When = e.Air.Format("Mon 2 Jan, 15:04")
+			card.When = e.Air.Format("Mon Jan 2, 15:04")
 		case recentCard:
-			card.When, card.DateOnly = e.Air.Format("Mon 2 Jan"), true
+			card.When, card.DateOnly = e.Air.Format("Mon Jan 2"), true
 		case e.TimeKnown:
 			card.When = e.Air.Format("15:04")
 		default:
@@ -183,9 +183,9 @@ func buildUpcoming(up *manager.Upcoming, now time.Time) upcomingView {
 	}
 	uv.Groups = append(uv.Groups, days...)
 	if n := up.Next; n != nil {
-		when := n.Air.Format("Mon 2 Jan")
+		when := n.Air.Format("Mon Jan 2")
 		if n.Air.Year() != now.Year() {
-			when += " " + n.Air.Format("2006")
+			when += n.Air.Format(", 2006")
 		}
 		uv.Next = &upcomingNext{SeriesID: n.SeriesID, Series: n.Series, Code: n.Code, When: when, Air: n.Air}
 	}

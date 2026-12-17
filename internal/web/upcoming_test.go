@@ -57,12 +57,12 @@ func TestUpcomingGroups(t *testing.T) {
 		got = append(got, g.Label+": "+strings.Join(cards, " "))
 	}
 	want := []string{
-		"Recently aired: Newer(Wed 16 Dec) Old(Mon 14 Dec, 21:00)",
+		"Recently aired: Newer(Wed Dec 16) Old(Mon Dec 14, 21:00)",
 		"Today: Tonight(20:00)",
 		"Tomorrow: Tomorrow(09:00)",
 		"Sunday: Weekend()",
-		"Mon 21 Dec: Next Week(20:00)",
-		"Thu 31 Dec: Late(20:00)",
+		"Mon Dec 21: Next Week(20:00)",
+		"Thu Dec 31: Late(20:00)",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("groups:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -78,14 +78,14 @@ func TestUpcomingGroups(t *testing.T) {
 	up.Episodes = up.Episodes[:2]
 	up.Next = &manager.NextAiring{SeriesID: 9, Series: "Far", Code: "2x3", Air: time.Date(2027, 1, 8, 20, 0, 0, 0, est)}
 	uv = buildUpcoming(up, now)
-	if !uv.NothingAhead || uv.Next == nil || uv.Next.When != "Fri 8 Jan 2027" || len(uv.Groups) != 1 {
+	if !uv.NothingAhead || uv.Next == nil || uv.Next.When != "Fri Jan 8, 2027" || len(uv.Groups) != 1 {
 		t.Errorf("view = %+v, want just the recent group, nothing ahead, and the next one named with its year", uv)
 	}
 	var html strings.Builder
 	if err := upcomingList(uv).Render(withBase(context.Background(), ""), &html); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Recently aired", "Nothing airs in the next two weeks.", "Next up:", `href="/series/9"`, "Fri 8 Jan 2027"} {
+	for _, want := range []string{"Recently aired", "Nothing airs in the next two weeks.", "Next up:", `href="/series/9"`, "Fri Jan 8, 2027"} {
 		if !strings.Contains(html.String(), want) {
 			t.Errorf("the page doesn't say %q", want)
 		}

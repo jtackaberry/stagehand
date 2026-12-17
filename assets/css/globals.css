@@ -309,3 +309,30 @@
 [data-range]:has(input[value="UHD"]:checked):not(:has(input[value="SDR"]:checked)) [data-range-note="skip-sdr"] {
   display: grid;
 }
+
+/* The dark gradient over a banner on an Upcoming card, from the text side. It's solid where the
+   text starts and eases out over the last 16rem of the block, which reaches under the end of
+   the text column: a straight two-stop fade has a visible edge on bright art, and an eased one
+   (stops at a smoothstep's quarters) doesn't. On phones the text fills the card, so it's a flat
+   tint. */
+.banner-scrim {
+  --scrim-fade: 16rem;
+  background-image: linear-gradient(
+    to right,
+    color-mix(in oklab, var(--scrim) 95%, transparent),
+    color-mix(in oklab, var(--background) 93%, transparent) calc(100% - var(--scrim-fade)),
+    color-mix(in oklab, var(--background) 78%, transparent) calc(100% - var(--scrim-fade) * 0.75),
+    color-mix(in oklab, var(--background) 47%, transparent) calc(100% - var(--scrim-fade) * 0.5),
+    color-mix(in oklab, var(--background) 15%, transparent) calc(100% - var(--scrim-fade) * 0.25),
+    transparent
+  );
+}
+@media (width < 40rem) {
+  .banner-scrim {
+    background-image: linear-gradient(
+      to right,
+      color-mix(in oklab, var(--scrim) 95%, transparent),
+      color-mix(in oklab, var(--background) 92%, transparent)
+    );
+  }
+}

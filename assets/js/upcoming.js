@@ -40,6 +40,16 @@ document.addEventListener('alpine:init', () => {
       this.overflowing = text.scrollHeight > text.clientHeight + 1;
     },
 
+    /**
+     * Toggles when the text itself is clicked, as the button does, but not when there's
+     * nothing more to show, or when the click ends selecting some of it.
+     */
+    clickText() {
+      if (!this.overflowing && !this.expanded) return;
+      if (window.getSelection()?.toString()) return;
+      this.toggle();
+    },
+
     /** Shows or hides the rest of the overview. */
     toggle() {
       this.expanded = !this.expanded;
