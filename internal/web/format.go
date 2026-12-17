@@ -67,12 +67,17 @@ func airDate(date string) string {
 	return t.Format(dateLayout)
 }
 
-// formatSize gives a size in MB, or in GB from 1000 MB, with one decimal. The switch comes a
-// little before a full gigabyte so nothing reads as "1023.9 MB".
+// formatSize gives a size in whole KB below a megabyte, whole MB below a gigabyte, and GB with
+// one decimal from there. A decimal on a smaller size is noise that costs room, and those sit
+// in cramped places. Each unit switches a little before the next so nothing reads as "1023 KB"
+// or "1023 MB".
 func formatSize(bytes int64) string {
-	const mb, gb = 1 << 20, 1 << 30
-	if bytes < 1000*mb {
-		return fmt.Sprintf("%.1f MB", float64(bytes)/mb)
+	const kb, mb, gb = 1 << 10, 1 << 20, 1 << 30
+	switch {
+	case bytes < 1000*kb:
+		return fmt.Sprintf("%.0f KB", float64(bytes)/kb)
+	case bytes < 1000*mb:
+		return fmt.Sprintf("%.0f MB", float64(bytes)/mb)
 	}
 	return fmt.Sprintf("%.1f GB", float64(bytes)/gb)
 }
