@@ -123,6 +123,18 @@ templ checkTimes(st manager.EpisodeState, now time.Time) {
 	}
 }
 
+// progressPending is a download that has no progress to show yet, or is stopping.
+templ progressPending(word string) {
+	<div class="flex flex-col gap-1 in-[.status-compact]:hidden">
+		// The track itself pulses and has no fill inside. A fill here, even a full-width one, would
+		// be morphed into the real bar's, and its width transition would run from full to the
+		// first percentage. With none, the real fill is a new element that starts where it is.
+		<div class="h-1.5 w-full animate-pulse rounded-full bg-state-active/30 motion-reduce:animate-none" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100"></div>
+		<div class="text-foreground/80">{ word }</div>
+	</div>
+	<span class="hidden w-fit rounded-full bg-state-active/15 px-2 py-0.5 font-medium text-state-active sm:in-[.status-compact]:mx-auto in-[.status-compact]:block">{ word }</span>
+}
+
 // progressCellBox is the element live progress updates aim at, holding the cell.
 templ progressCellBox(episodeID int64, q *manager.QueueEntry) {
 	<div id={ progressCellID(episodeID) } class="w-full sm:w-64 sm:in-[.status-compact]:w-full">
@@ -132,15 +144,20 @@ templ progressCellBox(episodeID int64, q *manager.QueueEntry) {
 
 // progressCell is a download's progress: a bar, the percentage and the rate. It's pushed
 // about once a second while the download runs.
+//
+// Until there's progress to show it says it's starting (or pausing), in the shape of what
+// replaces it, so nothing moves when the bar arrives: beside a badge, as on the downloads page,
+// that's an empty bar with the word where the numbers will go. In a .status-compact column,
+// where the badge is hidden because this cell is the state, it's a pill like the badge's, in the
+// badge's place, so the row goes from "Ignored" to "Starting" to the bar without the label
+// jumping around.
 templ progressCell(q *manager.QueueEntry) {
 	if q == nil || q.Progress == nil {
-		<span class="text-foreground/80">
-			if q != nil && q.State == manager.QueuePausing {
-				pausing
-			} else {
-				starting
-			}
-		</span>
+		if q != nil && q.State == manager.QueuePausing {
+			@progressPending("Pausing")
+		} else {
+			@progressPending("Starting")
+		}
 	} else {
 		<div class="flex flex-col gap-1">
 			<div
