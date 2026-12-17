@@ -30,8 +30,11 @@ templ addPage(p page, content map[string]templ.Component) {
 				Library
 			</a>
 		</div>
+		// grid-cols-1 is minmax(0, 1fr): the implicit single column would be as wide as its
+		// widest content, and a result's name, truncated though it is, counts at its full length,
+		// so a long one would stretch the page past a phone's width.
 		<div
-			class="mt-6 grid gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-start"
+			class="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-start"
 			x-data="addSeries"
 			x-on:htmx:after:swap.document="revealDetail($event)"
 		>
