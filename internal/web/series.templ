@@ -347,7 +347,7 @@ templ settingField(s settingsView, field string) {
 		case "audio":
 			@audioSetting(s)
 		case "search_string":
-			@textSetting(s, field, "Search strings", "Other names, comma-separated", "Other names to search under, comma-separated.", s.searchedAs())
+			@textSetting(s, field, "Search strings", "Other names, comma-separated", "Comma-separated list of names that will be used for searching instead of the default derived from the show title.", s.searchedAs())
 		case "path":
 			@textSetting(s, field, "Directory", "", "Relative to the library unless absolute. Files already there aren't moved.",
 				"Files go in "+s.Detail.Dir+".")
