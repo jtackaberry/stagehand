@@ -35,8 +35,8 @@ type libraryRow struct {
 	// Status is what the series' status column says: paused outranks what the provider says.
 	Status       string
 	StatusFamily stateFamily
-	// Resolutions are the resolutions the series accepts, as the column shows them.
-	Resolutions string
+	// Resolutions are the resolutions the series accepts, best first, as the column shows them.
+	Resolutions []string
 	// ResolutionRank orders series by the best resolution they accept, then by how many they
 	// accept, which is what sorting by resolution means.
 	ResolutionRank int
@@ -79,7 +79,7 @@ func libraryRows(entries []manager.LibraryEntry) []libraryRow {
 	for i, e := range entries {
 		status, family := seriesStatusLabel(e.Series)
 		rows[i] = libraryRow{ID: e.Series.ID, Name: e.Series.Name, Status: status, StatusFamily: family,
-			Resolutions: strings.Join(rangeValues(e.Series.Resolutions), ", "), ResolutionRank: resolutionRank(e.Series.Resolutions),
+			Resolutions: rangeValues(e.Series.Resolutions), ResolutionRank: resolutionRank(e.Series.Resolutions),
 			Have: e.Have, Wanted: e.Wanted, Banner: seriesBanner{Shown: e.Banner != "", Hash: e.Banner}}
 	}
 	return rows
@@ -154,3 +154,14 @@ func seriesHref(ctx context.Context, id int64) templ.SafeURL {
 
 // lower is a name as the filter compares it.
 func lower(s string) string { return strings.ToLower(s) }
+
+// resolutionTone is a resolution chip's colouring. A resolution it doesn't know gets the plainest.
+func resolutionTone(name string) string {
+	switch name {
+	case string(tv.ResolutionUHD):
+		return "bg-res-uhd/15 text-res-uhd"
+	case string(tv.ResolutionHD):
+		return "bg-res-hd/15 text-res-hd"
+	}
+	return "bg-res-sd/15 text-res-sd"
+}

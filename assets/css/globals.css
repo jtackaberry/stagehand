@@ -62,6 +62,9 @@
   --color-scrim: var(--scrim);
   --color-brand-imdb: var(--brand-imdb);
   --color-brand-tvdb: var(--brand-tvdb);
+  --color-res-uhd: var(--res-uhd);
+  --color-res-hd: var(--res-hd);
+  --color-res-sd: var(--res-sd);
 }
 
 :root {
@@ -187,6 +190,11 @@
   /* The colours IMDb and TheTVDB use for themselves, which their icons turn to on hover. */
   --brand-imdb: #f5c518;
   --brand-tvdb: #6cd591;
+  /* One colour per resolution, for the chips that name them. They avoid the hues the episode
+     states use, since a row shows both. */
+  --res-uhd: oklch(0.83 0.18 310);
+  --res-hd: oklch(0.8 0.1 230);
+  --res-sd: oklch(0.75 0.02 305);
 
   --chart-1: oklch(0.67 0.24 322);
   --chart-2: oklch(0.8 0.12 235);

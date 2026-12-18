@@ -6,9 +6,9 @@ import (
 )
 
 // libraryCols is the table's columns from sm up: the name takes what's left, and the rest are
-// fixed, so the header and every row line up without sharing a grid. On phones a row is a
-// card, and the columns are gone.
-const libraryCols = "sm:grid sm:grid-cols-[minmax(0,1fr)_6rem_4.5rem_4rem_5rem] sm:items-center sm:gap-x-3"
+// fixed, so the header and every row line up without sharing a grid. The resolution column is
+// wide enough for all three chips. On phones a row is a card, and the columns are gone.
+const libraryCols = "sm:grid sm:grid-cols-[minmax(0,1fr)_6rem_7.5rem_4rem_5rem] sm:items-center sm:gap-x-3"
 
 // libraryRowClass is a row's card. Its name is a link stretched over the whole row, so the
 // row is one target, and it rings when that link is focused.
@@ -18,14 +18,15 @@ const libraryRowClass = "relative isolate flex flex-wrap items-center gap-x-3 ga
 type libraryColumn struct {
 	Key   string
 	Label string
-	// Right aligns the column's numbers.
-	Right bool
+	// Centred centres the column's heading and what's under it. The name is the one column
+	// that isn't.
+	Centred bool
 }
 
 var libraryColumns = []libraryColumn{
 	{"name", "Name", false},
-	{"status", "Status", false},
-	{"resolution", "Resolution", false},
+	{"status", "Status", true},
+	{"resolution", "Resolution", true},
 	{"have", "Have", true},
 	{"need", "Wanted", true},
 }
@@ -77,7 +78,7 @@ templ libraryPage(p page, content map[string]templ.Component) {
 					// The heading row has the rows' padding and border, so their columns meet.
 					<div role="row" class={ "border border-transparent px-3 pb-1.5 text-xs text-muted-foreground", libraryCols }>
 						for _, c := range libraryColumns {
-							<div role="columnheader" aria-sort="none" :aria-sort={ "ariaSort('" + c.Key + "')" } class={ templ.KV("sm:flex sm:justify-end", c.Right) }>
+							<div role="columnheader" aria-sort="none" :aria-sort={ "ariaSort('" + c.Key + "')" } class={ templ.KV("sm:flex sm:justify-center", c.Centred) }>
 								<button
 									type="button"
 									x-on:click={ "toggle('" + c.Key + "')" }
@@ -137,15 +138,19 @@ templ libraryRowItem(r libraryRow, index int) {
 				class="block truncate font-medium outline-none after:absolute after:inset-0 after:content-['']"
 			>{ r.Name }</a>
 		</div>
-		<div role="cell">
+		<div role="cell" class="sm:text-center">
 			<span class={ "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", familyTone(r.StatusFamily) }>{ r.Status }</span>
 		</div>
-		<div role="cell" class="text-sm text-foreground/80">{ r.Resolutions }</div>
+		<div role="cell" class="flex gap-1 sm:justify-center">
+			for _, res := range r.Resolutions {
+				@resolutionChip(res)
+			}
+		</div>
 		// The counts name themselves on phones, where there's no heading above them.
-		<div role="cell" class="text-sm text-foreground/90 tabular-nums sm:text-right">
+		<div role="cell" class="text-sm text-foreground/90 tabular-nums sm:text-center">
 			{ itoa(r.Have) }<span class="text-foreground/80 sm:hidden">{ " have" }</span>
 		</div>
-		<div role="cell" class="text-sm text-foreground/90 tabular-nums sm:text-right">
+		<div role="cell" class="text-sm text-foreground/90 tabular-nums sm:text-center">
 			{ itoa(r.Wanted) }<span class="text-foreground/80 sm:hidden">{ " wanted" }</span>
 		</div>
 	</div>
@@ -161,4 +166,10 @@ templ libraryEmpty(empty bool) {
 			@addSeriesLink()
 		</div>
 	}
+}
+
+// resolutionChip names a resolution in its own colour. It's squarer than the status pill beside
+// it, so the two read as different things.
+templ resolutionChip(name string) {
+	<span class={ "inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium", resolutionTone(name) }>{ name }</span>
 }
