@@ -515,10 +515,18 @@ templ unfoundSection(rows []unfoundRow, now time.Time) {
 								@episodeStatus(r.Facts.Episode.ID, r.State, now)
 							</div>
 						</div>
-						// Versions is there with no versions too: its dialog's Search again is this
-						// row's only action, and the status's click needs a keyboard route.
-						<div class="flex w-8 shrink-0 items-center justify-end self-center">
+						// Versions is there with no versions too: its dialog's Search again is a way to
+						// act on the row, and the status's click needs a keyboard route. Ignoring asks
+						// nothing first, since no download stops, and the series page wants it again.
+						<div class="flex shrink-0 items-center gap-1 self-center">
 							@versionsOpener(r.Facts.Episode.ID, "Versions of "+r.Facts.Series+" "+r.Code, "Versions", icon.Layers)
+							@rowAction(rowActionProps{
+								Label: "Ignore " + r.Facts.Series + " " + r.Code,
+								Tip:   "Ignore episode",
+								URL:   string(href(ctx, "/queue/cancel")),
+								ID:    strconv.FormatInt(r.Facts.Episode.ID, 10),
+								Icon:  icon.Ban,
+							})
 						</div>
 					</li>
 				}
