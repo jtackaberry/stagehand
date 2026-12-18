@@ -21,7 +21,7 @@ func TestDefaultRange(t *testing.T) {
 		all  = "DV,HDR10+,HDR,SDR"
 		none = ""
 	)
-	const olderSD = "SD added: older series are often only available in SD"
+	const olderSD = "SD added: older shows usually only in SD"
 	for _, tc := range []struct {
 		name                      string
 		series                    provider.Series
@@ -49,12 +49,12 @@ func TestDefaultRange(t *testing.T) {
 			Formats: []string{"story-based comedy"}, Distribution: other}, def, all, none},
 		{"no premiere date", provider.Series{Distribution: streaming}, def, all, none},
 		{"The Daily Show", provider.Series{Started: "2023-01-17", Genres: []string{"comedy", "talk show"}, Distribution: other},
-			"HD", all, "UHD left out: talk shows rarely come in 4K"},
+			"HD", all, "UHD excluded: talk shows rarely come in 4K"},
 		// Both adjustments apply to a series that is both old and unscripted. SD is added
 		// to what's left.
 		{"The Daily Show (1996)", provider.Series{Started: "1996-07-22", Genres: []string{"news", "comedy", "talk show"},
 			Formats: []string{"late night"}, Distribution: other},
-			"HD,SD", all, "UHD left out: talk shows rarely come in 4K. " + olderSD},
+			"HD,SD", all, "UHD excluded: talk shows rarely come in 4K. " + olderSD},
 	} {
 		got := DefaultRange(BuiltinRange(), &tc.series)
 		if got.Resolutions.String() != tc.resolutions || got.DynamicRange.String() != tc.dynamic || got.Rule != tc.why {
@@ -85,11 +85,11 @@ func TestDefaultRangeFromUser(t *testing.T) {
 		{"UHD alone, talk show keeps it", user(tv.Resolutions{tv.ResolutionUHD}, tv.DynamicRangeHDR, tv.DynamicRangeSDR), talk,
 			"UHD", "HDR,SDR", ""},
 		{"UHD alone, old talk show keeps it and gains SD", user(tv.Resolutions{tv.ResolutionUHD}, tv.DynamicRangeSDR), oldTalk,
-			"UHD,SD", "SDR", "SD added: older series are often only available in SD"},
+			"UHD,SD", "SDR", "SD added: older shows usually only in SD"},
 		{"order is kept", user(tv.Resolutions{tv.ResolutionHD, tv.ResolutionUHD}, tv.DynamicRangeSDR, tv.DynamicRangeHDR), talk,
-			"HD", "SDR,HDR", "UHD left out: talk shows rarely come in 4K"},
+			"HD", "SDR,HDR", "UHD excluded: talk shows rarely come in 4K"},
 		{"old series, no SDR: both added", user(tv.Resolutions{tv.ResolutionHD}, tv.DynamicRangeHDR), old,
-			"HD,SD", "HDR,SDR", "SD added: older series are often only available in SD. SDR added: older series predate HDR"},
+			"HD,SD", "HDR,SDR", "SD/SDR added: older shows usually only in SD"},
 		{"SD already there, so SDR isn't added", user(tv.Resolutions{tv.ResolutionSD, tv.ResolutionHD}, tv.DynamicRangeHDR), old,
 			"SD,HD", "HDR", ""},
 		{"SD already there", user(tv.Resolutions{tv.ResolutionSD, tv.ResolutionHD}, tv.DynamicRangeSDR), old,
