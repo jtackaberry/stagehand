@@ -509,7 +509,7 @@ templ unfoundSection(rows []unfoundRow, now time.Time) {
 						@rowBanner(r.Facts.Episode.SeriesID, r.Banner)
 						<div class={ rowGrid }>
 							@episodeHeading(r.Facts.Episode.SeriesID, r.Facts.Series, r.Code, r.Facts.Episode.Name) {
-								<div class="text-xs text-muted-foreground">aired { airDate(r.Facts.Episode.Airdate) }</div>
+								<div class="text-xs text-muted-foreground">{ airDate(r.Facts.Episode.Airdate) }</div>
 							}
 							<div class={ rowEnd, templ.KV(statusOpenerClass, opensVersions(r.State)) } { statusOpener(ctx, r.Facts.Episode.ID, r.State)... }>
 								@episodeStatus(r.Facts.Episode.ID, r.State, now)
@@ -584,7 +584,7 @@ templ completedRowItem(r completedRow, now time.Time) {
 		@rowBanner(r.SeriesID, r.Banner)
 		<div class={ rowGrid }>
 			@episodeHeading(r.SeriesID, r.Series, r.Code, r.Title) {
-				<div class="truncate text-xs text-muted-foreground" title={ r.Release }>{ r.Release }</div>
+				<div class="text-xs text-muted-foreground">{ airDate(r.Airdate) }</div>
 			}
 			if r.Deleted() {
 				<div class={ rowEnd }>
@@ -593,9 +593,11 @@ templ completedRowItem(r completedRow, now time.Time) {
 			} else {
 				<div class={ rowEnd, "flex gap-3 text-xs text-foreground/80 tabular-nums sm:flex-col sm:items-end sm:gap-1" }>
 					<span>{ formatSize(r.Size) }</span>
-					<span>
+					// The tooltip is the release it came from, and the exact time under it. The
+					// time has no tooltip of its own here, which would cover this one.
+					<span title={ r.Release + "\n" + absTime(r.FinishedAt) }>
 						{ "downloaded " }
-						@timeAgo(now, r.FinishedAt)
+						<time datetime={ isoTime(r.FinishedAt) }>{ relTime(now, r.FinishedAt) }</time>
 					</span>
 				</div>
 			}

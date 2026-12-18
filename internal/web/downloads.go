@@ -200,12 +200,14 @@ func renderUnfound(ctx context.Context, v *view) (templ.Component, error) {
 // episode downloaded twice (replaced with another version) has one row, for the download that
 // made the file it has now. One whose file was deleted since keeps its row, marked deleted.
 type completedRow struct {
-	EpisodeID  int64
-	SeriesID   int64
-	Series     string
-	Code       string
-	Title      string
-	Release    string
+	EpisodeID int64
+	SeriesID  int64
+	Series    string
+	Code      string
+	Title     string
+	Release   string
+	// Airdate is when the episode aired, as the store has it.
+	Airdate    string
 	Size       int64
 	FinishedAt time.Time
 	Banner     seriesBanner
@@ -248,7 +250,7 @@ func groupRetrievals(rs []store.Retrieval) []completedRow {
 		seen[r.EpisodeID] = true
 		ep := &tv.Episode{Season: r.Season, Episode: r.Episode, Airdate: r.Airdate}
 		rows = append(rows, completedRow{EpisodeID: r.EpisodeID, SeriesID: r.SeriesID, Series: r.Series,
-			Code: tv.DisplayCode(r.Identifier, ep), Title: r.Title, Release: r.Release, Size: r.Size,
+			Code: tv.DisplayCode(r.Identifier, ep), Title: r.Title, Release: r.Release, Airdate: r.Airdate, Size: r.Size,
 			FinishedAt: r.RetrievedAt, Filename: r.Filename})
 	}
 	for i := range rows {
