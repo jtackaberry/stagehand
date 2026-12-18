@@ -356,7 +356,6 @@ templ addFormFields(f addForm) {
 templ addSubmitButton(busy bool) {
 	@button.Button(button.Props{
 		Type:     button.TypeSubmit,
-		Variant:  button.VariantSecondary,
 		Disabled: busy,
 		Class:    "group-[.htmx-request]/add:pointer-events-none group-[.htmx-request]/add:opacity-70",
 		Attributes: templ.Attributes{
