@@ -229,12 +229,33 @@ func renderCompleted(ctx context.Context, v *view) (templ.Component, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := groupRetrievals(got)
+	queue, err := v.Queue(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows := leaveOutQueued(groupRetrievals(got), queue)
 	banners := v.Banners(ctx)
 	for i := range rows {
 		rows[i].Banner = bannerFor(banners, rows[i].SeriesID)
 	}
 	return completedSection(rows, rg, now), nil
+}
+
+// leaveOutQueued drops the rows of episodes that have a queue entry, so an episode is on the
+// page once and the queue wins: a Download again, a replacement and a failure waiting to retry
+// are shown in the queue until they leave it, and then the episode is here again, as its new
+// latest download if it finished, or as it was if it was ignored or cancelled. It runs after
+// the rows are grouped, so an episode that shares a file with a hidden one still names it, and
+// deleting its file still says what else goes.
+func leaveOutQueued(rows []completedRow, queue []manager.QueueEntry) []completedRow {
+	if len(queue) == 0 {
+		return rows
+	}
+	queued := make(map[int64]bool, len(queue))
+	for _, e := range queue {
+		queued[e.EpisodeID] = true
+	}
+	return slices.DeleteFunc(rows, func(r completedRow) bool { return queued[r.EpisodeID] })
 }
 
 // groupRetrievals makes one row per episode from the history, which is most recent first, so

@@ -1,9 +1,11 @@
 package web
 
 import (
+	"slices"
 	"testing"
 	"time"
 
+	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/store"
 )
 
@@ -33,5 +35,43 @@ func TestGroupRetrievals(t *testing.T) {
 	}
 	if len(rows[1].Shared) != 1 || rows[1].Shared[0].EpisodeID != 4 || len(rows[0].Shared) != 0 {
 		t.Errorf("shared %+v / %+v, want episodes 3 and 4 to name each other only", rows[1].Shared, rows[0].Shared)
+	}
+}
+
+// An episode with a queue entry isn't in Completed, and is again once the entry goes. An
+// episode sharing a file with a hidden one still names it, since deleting its file deletes
+// the other's too.
+func TestLeaveOutQueued(t *testing.T) {
+	now := time.Now()
+	retrievals := []store.Retrieval{
+		{EpisodeID: 1, SeriesID: 1, CandidateID: 1, RetrievedAt: now.Add(-time.Hour), Filename: "s1/e1.mkv", Season: 1, Episode: 1},
+		{EpisodeID: 2, SeriesID: 1, CandidateID: 2, RetrievedAt: now.Add(-2 * time.Hour), Filename: "", Season: 1, Episode: 2},
+		{EpisodeID: 3, SeriesID: 1, CandidateID: 3, RetrievedAt: now.Add(-3 * time.Hour), Filename: "s1/e3-4.mkv", Season: 1, Episode: 3},
+		{EpisodeID: 4, SeriesID: 1, CandidateID: 3, RetrievedAt: now.Add(-3 * time.Hour), Filename: "s1/e3-4.mkv", Season: 1, Episode: 4},
+	}
+	ids := func(rows []completedRow) []int64 {
+		var out []int64
+		for _, r := range rows {
+			out = append(out, r.EpisodeID)
+		}
+		return out
+	}
+	entry := func(ep int64) manager.QueueEntry {
+		return manager.QueueEntry{QueueItem: store.QueueItem{EpisodeID: ep}}
+	}
+
+	// Episode 2 was deleted and is being downloaded again, and 4 is being replaced.
+	got := leaveOutQueued(groupRetrievals(retrievals), []manager.QueueEntry{entry(2), entry(4)})
+	if want := []int64{1, 3}; !slices.Equal(ids(got), want) {
+		t.Fatalf("with 2 and 4 queued: episodes %v, want %v", ids(got), want)
+	}
+	if len(got[1].Shared) != 1 || got[1].Shared[0].EpisodeID != 4 {
+		t.Errorf("episode 3 shares %+v, want it to still name 4", got[1].Shared)
+	}
+
+	// Cancelled, so the deleted episode is back as it was.
+	got = leaveOutQueued(groupRetrievals(retrievals), nil)
+	if want := []int64{1, 2, 3, 4}; !slices.Equal(ids(got), want) || !got[1].Deleted() {
+		t.Errorf("nothing queued: episodes %v (2 deleted: %v), want %v", ids(got), got[1].Deleted(), want)
 	}
 }
