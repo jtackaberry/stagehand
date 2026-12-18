@@ -55,6 +55,16 @@ web:
   base_prefix: ""
   shutdown_grace_period: 0s
 
+defaults:
+  # What a new series starts from, most preferred first. The Add series form shows these and
+  # says what it changed for the series at hand, and each series can then be set on its own.
+  # Resolutions from UHD, HD and SD.
+  resolutions: [UHD, HD]
+  # From DV, HDR10+, HDR and SDR. Keep this to what your display can show: leave out DV if
+  # your TV has no Dolby Vision, for example. Including a format that doesn't yield
+  # results won't hurt anything, although excluding one will refuse those results.
+  dynamic_range: [DV, HDR10+, HDR, SDR]
+
 naming:
   rename: true
   # separator: "_" on Unix, " " on Windows -- computed

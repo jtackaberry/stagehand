@@ -325,9 +325,12 @@ templ addFormFields(f addForm) {
 				@fieldError(f, "dynamic_range")
 			</fieldset>
 			@rangeNotes()
-			if f.RangeRule != "" {
-				<p class="text-xs text-muted-foreground">{ "Defaults for " + f.RangeRule }</p>
-			}
+			<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+				if f.RangeRule != "" {
+					<p class="text-xs text-muted-foreground">{ f.RangeRule }</p>
+				}
+				@rangeDefaults(f.Saved, f.defaultsSaved())
+			</div>
 		</div>
 		<fieldset aria-describedby={ describedBy(f, "identifier") }>
 			<legend class="mb-1 text-sm font-medium">Releases name episodes by</legend>
@@ -407,4 +410,41 @@ templ addStatusDone(seriesID int64, toast string) {
 		@icon.Check(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-hidden": "true"}})
 		Added. Opening the series...
 	</p>
+}
+
+// rangeDefaultsID is the Make these my defaults control, which saving replaces.
+const rangeDefaultsID = "range-defaults"
+
+// rangeDefaults is the line saying where the boxes stand against the user's saved defaults:
+// "Using your defaults" while they're the same, and the button that saves them as the defaults
+// when they aren't. Both are in the markup and one is hidden, which range.js swaps as boxes are
+// clicked, comparing them with the saved lists named in the data attributes. It's polite live
+// so a screen reader hears the change.
+//
+// What the button saves is the boxes and not the defaults the rule line reports: if the rule
+// added SD, SD is checked and is saved.
+templ rangeDefaults(saved library.UserRange, same bool) {
+	<div
+		id={ rangeDefaultsID }
+		class="text-xs"
+		aria-live="polite"
+		data-saved-resolutions={ saved.Resolutions.String() }
+		data-saved-dynamic-range={ saved.DynamicRange.String() }
+	>
+		<span class="text-muted-foreground" data-defaults-same hidden?={ !same }>Using your defaults</span>
+		@button.Button(button.Props{
+			Variant: button.VariantLink,
+			Size:    button.SizeXs,
+			Class:   "h-auto p-0 text-xs " + bulkBusy,
+			Attributes: templ.Attributes{
+				"title":                "Save the resolutions and dynamic ranges checked here, including anything this series changed, as what every new series starts from.",
+				"hx-post":              string(href(ctx, "/library/add/defaults")),
+				"hx-swap":              "none",
+				"data-defaults-differ": true,
+				"hidden":               same,
+			},
+		}) {
+			Make these my defaults
+		}
+	</div>
 }

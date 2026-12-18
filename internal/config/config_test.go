@@ -35,6 +35,9 @@ func TestValidation(t *testing.T) {
 		{"loglevel", "misc:\n  loglevel: chatty\n", "misc.loglevel"},
 		{"database type", "database:\n  type: mysql\n", "database.type"},
 		{"search hour out of range", "searchers:\n  hours: [4, 25]\n", "searchers.hours"},
+		{"defaults resolution", "defaults:\n  resolutions: [UHD, 4K]\n", "defaults.resolutions"},
+		{"defaults resolutions empty", "defaults:\n  resolutions: []\n", "defaults.resolutions"},
+		{"defaults dynamic range twice", "defaults:\n  dynamic_range: [HDR, SDR, HDR]\n", "defaults.dynamic_range"},
 		// Malformed template syntax.
 		{"naming syntax", "naming:\n  code_style: \"s{{.Season\"\n", "naming.code_style"},
 		// Valid syntax naming a field that doesn't exist. Parsing alone lets this through,
@@ -149,4 +152,18 @@ func TestSearchHours(t *testing.T) {
 			t.Errorf("hours = %v, want [2 14]", got)
 		}
 	})
+}
+
+// The lists a new series starts from arrive as typed on the command line, in the order given,
+// and come out in the series' own spellings.
+func TestDefaultsRange(t *testing.T) {
+	t.Parallel()
+	cfg := mustLoad(t, nil, []string{"defaults.resolutions=hd,uhd", "defaults.dynamic_range=HDR10Plus,sdr"})
+	rs, ds, err := cfg.Defaults.Range()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rs.String() != "HD,UHD" || ds.String() != "HDR10+,SDR" {
+		t.Errorf("defaults = %s and %s, want HD,UHD and HDR10+,SDR", rs, ds)
+	}
 }

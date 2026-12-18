@@ -23,6 +23,9 @@ type Preview struct {
 	// Range is the resolutions and dynamic range a subscription would accept if the user
 	// doesn't say, and why.
 	Range RangeDefaults
+	// Defaults is what the user has set as their own, which Range is that adjusted for this
+	// series. The Add form compares its boxes with it.
+	Defaults UserRange
 }
 
 // Preview fetches a series from a provider to describe it. It goes through the same cache a
@@ -33,11 +36,12 @@ func (l *Library) Preview(ctx context.Context, providerName, id string) (*Previe
 	if err != nil {
 		return nil, err
 	}
+	user := l.userRange(ctx)
 	return &Preview{
 		Provider: providerName, ID: id, Name: s.Name, Overview: s.Overview, Started: s.Started,
 		Status: s.Status, Genres: slices.Clone(s.Genres),
 		Identifier: defaultIdentifier([]source{{providerName, s}}),
-		Range:      DefaultRange(s),
+		Range:      DefaultRange(user, s), Defaults: user,
 	}, nil
 }
 

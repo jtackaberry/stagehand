@@ -146,8 +146,8 @@ var (
 
 func init() {
 	f := seriesAddCmd.Flags()
-	f.StringVar(&seriesFlags.resolutions, "resolutions", "", `resolutions to accept, most preferred first: UHD, HD, SD (default: guessed from the series)`)
-	f.StringVar(&seriesFlags.dynamicRange, "dynamic-range", "", `dynamic ranges to accept, most preferred first: DV, HDR10+, HDR, SDR (default: guessed from the series)`)
+	f.StringVar(&seriesFlags.resolutions, "resolutions", "", `resolutions to accept, most preferred first: UHD, HD, SD (default: defaults.resolutions, adjusted for the series)`)
+	f.StringVar(&seriesFlags.dynamicRange, "dynamic-range", "", `dynamic ranges to accept, most preferred first: DV, HDR10+, HDR, SDR (default: defaults.dynamic_range)`)
 	f.StringVar(&seriesFlags.quality, "quality", "", `replaced by --resolutions`)
 	_ = f.MarkHidden("quality")
 	f.StringVar(&seriesFlags.path, "path", "", `series directory (default: derived from the series name)`)

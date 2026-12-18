@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -286,9 +287,12 @@ type addForm struct {
 	// Resolutions and DynamicRange are the boxes checked in each row.
 	Resolutions  []string
 	DynamicRange []string
-	// RangeRule says which kind of series the resolutions and dynamic range were defaulted
-	// for, as the preview worked it out. Like Auto, it's only read back to say so again.
-	RangeRule  string
+	// RangeRule says what the preview changed from the user's defaults for this series, and
+	// why. Like Auto, it's only read back to say so again.
+	RangeRule string
+	// Saved is the user's defaults as they are saved, which the boxes are compared with to
+	// say whether Make these my defaults has anything to do.
+	Saved      library.UserRange
 	Identifier string
 	Audio      string
 	// Auto is the identifier "automatic" means for this series, as the preview worked it out.
@@ -304,7 +308,8 @@ type addForm struct {
 func newAddForm(p *manager.SeriesPreview) addForm {
 	return addForm{Provider: p.Provider, ID: p.ID, Catalogue: string(library.CatalogueNone),
 		Resolutions: rangeValues(p.Range.Resolutions), DynamicRange: rangeValues(p.Range.DynamicRange), RangeRule: p.Range.Rule,
-		Auto: string(p.Identifier), DefaultAudio: strings.Join(p.DefaultAudio, ", ")}
+		Saved: p.Defaults,
+		Auto:  string(p.Identifier), DefaultAudio: strings.Join(p.DefaultAudio, ", ")}
 }
 
 func addFormFrom(values url.Values) addForm {
@@ -374,6 +379,7 @@ func (w *Web) handleAdd(rw http.ResponseWriter, r *http.Request) {
 	ctx := withBase(r.Context(), w.base)
 	req, ok := form.request()
 	if !ok {
+		form.Saved = w.manager.RangeDefaults(r.Context())
 		log.Debug("add series refused", "provider", form.Provider, "id", form.ID, "errors", form.Errors)
 		fragment(rw)
 		rw.WriteHeader(http.StatusUnprocessableEntity)
@@ -401,4 +407,52 @@ func (w *Web) handleAdd(rw http.ResponseWriter, r *http.Request) {
 	partial("#"+addSubmitID(key), "innerMorph").Render(templ.WithChildren(ctx, addSubmitButton(true)), rw)
 	partial("#add-status", "innerMorph").Render(templ.WithChildren(ctx, addStatusRunning(a.Message())), rw)
 	partial("#live", "outerHTML").Render(templ.WithChildren(ctx, liveConnection(liveURLFor(ctx, "/library/add", q))), rw)
+}
+
+// sameRange says whether the boxes checked are the user's saved defaults. The boxes can't
+// say which comes first, so the order doesn't count.
+func sameRange[T ~string](checked []string, saved []T) bool {
+	if len(checked) != len(saved) {
+		return false
+	}
+	for _, s := range saved {
+		if !slices.Contains(checked, string(s)) {
+			return false
+		}
+	}
+	return true
+}
+
+// defaultsSaved says whether the form's boxes are already what a new series starts from.
+func (f addForm) defaultsSaved() bool {
+	return sameRange(f.Resolutions, f.Saved.Resolutions) && sameRange(f.DynamicRange, f.Saved.DynamicRange)
+}
+
+// handleSaveRangeDefaults saves the form's resolutions and dynamic range as what a new series
+// starts from. The answer replaces the button with the line saying they are now, which holds
+// until the boxes change, and carries the toast, so it shows in the tab that asked and no other.
+func (w *Web) handleSaveRangeDefaults(rw http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		actionError(rw, "Couldn't save the defaults", badRequestError{"couldn't read the form: " + err.Error()})
+		return
+	}
+	rs, err := tv.ParseResolutions(strings.Join(nonEmpty(r.PostForm["resolutions"]), ","))
+	var ds tv.DynamicRanges
+	if err == nil {
+		ds, err = tv.ParseDynamicRanges(strings.Join(nonEmpty(r.PostForm["dynamic_range"]), ","))
+	}
+	if err != nil {
+		actionError(rw, "Couldn't save the defaults", badRequestError{strings.TrimPrefix(err.Error(), "tv: ")})
+		return
+	}
+	if err := w.manager.SaveRangeDefaults(r.Context(), rs, ds); err != nil {
+		actionError(rw, "Couldn't save the defaults", err)
+		return
+	}
+	ctx := withBase(r.Context(), w.base)
+	fragment(rw)
+	partial("#"+rangeDefaultsID, "outerHTML").Render(templ.WithChildren(ctx,
+		rangeDefaults(library.UserRange{Resolutions: rs, DynamicRange: ds}, true)), rw)
+	partial("#toast-sink", "beforeend").Render(templ.WithChildren(ctx,
+		toastMarker(events.Toast{Type: events.ToastSuccess, Title: "Defaults saved"})), rw)
 }

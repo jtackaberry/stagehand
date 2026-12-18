@@ -40,6 +40,11 @@ func validate(cfg *Root, last Root) error {
 	if err := tv.ValidateAudio(cfg.Misc.Audio); err != nil {
 		return fmt.Errorf("config: misc.audio: %w", err)
 	}
+	// The lists a new series starts from follow the series' own rules, so a bad one fails here
+	// and not when the first series is added.
+	if _, _, err := cfg.Defaults.Range(); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
 	if cfg.Retrievers.MaxAttempts < 1 {
 		return fmt.Errorf("config: retrievers.max_attempts: %d would never try anything (want 1 or more)",
 			cfg.Retrievers.MaxAttempts)

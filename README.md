@@ -89,8 +89,11 @@ once per batch. Kodi rescans the series' directories (or everything, without
 - Show a series' settings, including its resolved audio preference: `stagehand series show 3`
 - Change the resolutions it accepts, most preferred first: `stagehand series set 3 resolutions=UHD,HD`
 - Accept only standard dynamic range: `stagehand series set 3 dynamic_range=SDR` (from `DV`, `HDR10+`,
-  `HDR` and `SDR`). A new series gets both from what the provider says about it, unless
-  `series add` is given `--resolutions` or `--dynamic-range`.
+  `HDR` and `SDR`). A new series starts from your `defaults.resolutions` and
+  `defaults.dynamic_range` (`config set defaults.dynamic_range HDR,SDR`), unless `series add` is
+  given `--resolutions` or `--dynamic-range`. Two things adjust the resolutions for the series
+  at hand: SD is added for one that premiered before 2000, and UHD is excluded for talk, news,
+  reality and game shows.
 - Prefer an English dub, falling back to the original audio: `stagehand series set 3 audio=en,original`
 - Search under other spellings: `stagehand series set 3 "search_string=Sousou no Frieren,Frieren"`
 - Pause, so nothing is searched or downloaded: `stagehand series set 3 paused=true`

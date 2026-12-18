@@ -83,6 +83,7 @@ func (w *Web) Routes(mux *http.ServeMux) {
 	handle("GET /library/add/preview", w.handleAddPreview)
 	handle("GET /library/add/banner", w.handleAddBanner)
 	handle("POST /library/add", w.handleAdd)
+	handle("POST /library/add/defaults", w.handleSaveRangeDefaults)
 	handle("GET /series/{id}", w.handleSeries)
 	handle("POST /series/{id}/settings", w.handleSeriesSetting)
 	handle("POST /series/{id}/settings/done", w.handleSeriesSettingsDone)

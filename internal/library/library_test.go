@@ -188,7 +188,7 @@ func TestAddAppliesCatalogue(t *testing.T) {
 	if got, want := statuses(t, st, s.ID), "[s00e01:ignore s01e01:ignore s01e02:none s01e03:none]"; got != want {
 		t.Errorf("default catalogue: %s, want %s", got, want)
 	}
-	if s.Path != "Some_Show_Part_2" || s.Resolutions.String() != "HD" || s.DynamicRange.String() != "SDR" ||
+	if s.Path != "Some_Show_Part_2" || s.Resolutions.String() != "UHD,HD" || s.DynamicRange.String() != "DV,HDR10+,HDR,SDR" ||
 		s.Identifier != tv.IdentifierEpcode {
 		t.Errorf("subscription defaults: path %q resolutions %s dynamic range %s identifier %q", s.Path, s.Resolutions,
 			s.DynamicRange, s.Identifier)

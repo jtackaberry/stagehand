@@ -3,9 +3,11 @@ package config
 import (
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	"go.urandom.ca/stagehand/internal/naming"
+	"go.urandom.ca/stagehand/internal/tv"
 )
 
 // Root is the whole configuration surface.
@@ -23,15 +25,16 @@ import (
 // will declare for themselves, but they are not those structs. Plugin packages never
 // import config -- app translates.
 type Root struct {
-	Database   Database   `mapstructure:"database"`
-	Misc       Misc       `mapstructure:"misc"`
-	Web        Web        `mapstructure:"web"`
-	Naming     Naming     `mapstructure:"naming"`
-	Scoring    Scoring    `mapstructure:"scoring"`
-	Providers  Providers  `mapstructure:"providers"`
-	Searchers  Searchers  `mapstructure:"searchers"`
-	Retrievers Retrievers `mapstructure:"retrievers"`
-	Notifiers  Notifiers  `mapstructure:"notifiers"`
+	Database   Database       `mapstructure:"database"`
+	Misc       Misc           `mapstructure:"misc"`
+	Web        Web            `mapstructure:"web"`
+	Defaults   SeriesDefaults `mapstructure:"defaults"`
+	Naming     Naming         `mapstructure:"naming"`
+	Scoring    Scoring        `mapstructure:"scoring"`
+	Providers  Providers      `mapstructure:"providers"`
+	Searchers  Searchers      `mapstructure:"searchers"`
+	Retrievers Retrievers     `mapstructure:"retrievers"`
+	Notifiers  Notifiers      `mapstructure:"notifiers"`
 }
 
 // Database selects and locates the store. Every database.* key is a bootstrap setting: it
@@ -71,6 +74,28 @@ type Proxy struct {
 	Port     string `mapstructure:"port"`
 	Username string `mapstructure:"username"`
 	Password string `mapstructure:"password" sensitive:"true"`
+}
+
+// SeriesDefaults are what a new series starts from. They're kept as text lists, in the spellings a
+// series' own settings use, and Range turns them into the typed form.
+type SeriesDefaults struct {
+	Resolutions  []string `mapstructure:"resolutions"`
+	DynamicRange []string `mapstructure:"dynamic_range"`
+}
+
+// Range parses the defaults the way a series' own lists are parsed, returning them as the
+// canonical spellings in the order written. Validation has already run it, so an error here
+// is only seen by a caller that didn't load the configuration through the loader.
+func (d SeriesDefaults) Range() (tv.Resolutions, tv.DynamicRanges, error) {
+	rs, err := tv.ParseResolutions(strings.Join(d.Resolutions, ","))
+	if err != nil {
+		return nil, nil, fmt.Errorf("defaults.resolutions: %w", err)
+	}
+	ds, err := tv.ParseDynamicRanges(strings.Join(d.DynamicRange, ","))
+	if err != nil {
+		return nil, nil, fmt.Errorf("defaults.dynamic_range: %w", err)
+	}
+	return rs, ds, nil
 }
 
 // Web configures the HTTP server. There is no username or password: the rewrite has no

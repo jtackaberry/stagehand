@@ -168,6 +168,42 @@ func (m *Manager) Tasks() *task.Registry { return m.tasks }
 
 func (m *Manager) config(ctx context.Context) config.Root { return m.app.Settings.Config(ctx) }
 
+// rangeDefaults is what a new series starts from, as the settings have it now. Settings that
+// can't be read as lists fall back to the built-in ones, which only happens to a caller that
+// didn't load the configuration through its validation.
+func (m *Manager) rangeDefaults(ctx context.Context) library.UserRange {
+	rs, ds, err := m.config(ctx).Defaults.Range()
+	if err != nil {
+		log.Warn("defaults for new series are unusable, using the built-in ones", "error", err)
+		return library.BuiltinRange()
+	}
+	return library.UserRange{Resolutions: rs, DynamicRange: ds}
+}
+
+// RangeDefaults is what a new series starts from, as the settings have it now.
+func (m *Manager) RangeDefaults(ctx context.Context) library.UserRange { return m.rangeDefaults(ctx) }
+
+// SaveRangeDefaults stores the resolutions and dynamic range a new series starts from
+// (defaults.resolutions and defaults.dynamic_range), as database overrides like any other
+// setting changed from the interface. Both lists are checked before either is stored, so a
+// refusal leaves the old pair as it was.
+func (m *Manager) SaveRangeDefaults(ctx context.Context, rs tv.Resolutions, ds tv.DynamicRanges) error {
+	if err := rs.Validate(); err != nil {
+		return fmt.Errorf("resolutions: %w", err)
+	}
+	if err := ds.Validate(); err != nil {
+		return fmt.Errorf("dynamic range: %w", err)
+	}
+	if err := m.app.Settings.Set(ctx, "defaults.resolutions", rs.String()); err != nil {
+		return err
+	}
+	if err := m.app.Settings.Set(ctx, "defaults.dynamic_range", ds.String()); err != nil {
+		return err
+	}
+	log.Info("saved defaults for new series", "resolutions", rs.String(), "dynamic_range", ds.String())
+	return nil
+}
+
 func (m *Manager) store() (store.Store, error) {
 	if m.app.Store == nil {
 		return nil, store.ErrNotInitialized
@@ -227,7 +263,7 @@ func (m *Manager) Library(ctx context.Context) (*library.Library, error) {
 		return nil, err
 	}
 	m.library = library.New(st, providers, m.tasks, library.Options{Separator: cfg.Naming.Separator,
-		Images: images, Language: cfg.Misc.Language, Changed: m.publishSeries})
+		Images: images, Language: cfg.Misc.Language, Defaults: m.rangeDefaults, Changed: m.publishSeries})
 	return m.library, nil
 }
 

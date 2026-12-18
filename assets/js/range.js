@@ -39,6 +39,50 @@ function markLone(row) {
   }
 }
 
+/**
+ * The values checked in one of a form's rows, by the row's field name.
+ *
+ * @param {HTMLElement} scope
+ * @param {string} name
+ * @returns {string[]}
+ */
+function checkedIn(scope, name) {
+  const boxes = scope.querySelectorAll(`input[type=checkbox][name="${name}"]`);
+  return Array.from(boxes).filter((b) => b instanceof HTMLInputElement && b.checked).map((b) => /** @type {HTMLInputElement} */ (b).value);
+}
+
+/**
+ * Whether the boxes checked are the same set as a saved list, which is written as a
+ * comma-separated string. The boxes can't say which comes first, so the order doesn't count.
+ *
+ * @param {string[]} checked
+ * @param {string|undefined} saved
+ * @returns {boolean}
+ */
+function sameSet(checked, saved) {
+  const want = (saved ?? '').split(',').filter(Boolean);
+  return checked.length === want.length && want.every((v) => checked.includes(v));
+}
+
+/**
+ * Keeps the line under the boxes in step with them: "Using your defaults" while they're the
+ * saved lists, and the button that saves them as the defaults when they aren't. The server
+ * renders it the same way to begin with, and replaces it, saved lists and all, when it saves.
+ *
+ * @param {HTMLElement} row
+ */
+function syncDefaults(row) {
+  const scope = row.closest('[data-range]');
+  const line = scope?.querySelector('[data-saved-resolutions]');
+  if (!(scope instanceof HTMLElement) || !(line instanceof HTMLElement)) return;
+  const same = sameSet(checkedIn(scope, 'resolutions'), line.dataset.savedResolutions) &&
+    sameSet(checkedIn(scope, 'dynamic_range'), line.dataset.savedDynamicRange);
+  const saying = line.querySelector('[data-defaults-same]');
+  const button = line.querySelector('[data-defaults-differ]');
+  if (saying instanceof HTMLElement) saying.hidden = !same;
+  if (button instanceof HTMLElement) button.hidden = same;
+}
+
 // A click is what both the mouse and the space bar send, so this covers the keyboard too. By
 // the time a checkbox's click is dispatched the box has already toggled, so the last box is
 // the one now unchecked, and cancelling the click puts it back without a change event.
@@ -49,5 +93,7 @@ document.addEventListener('click', (ev) => {
 
 document.addEventListener('change', (ev) => {
   const t = toggleOf(ev.target);
-  if (t) markLone(t.row);
+  if (!t) return;
+  markLone(t.row);
+  syncDefaults(t.row);
 });

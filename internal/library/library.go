@@ -76,6 +76,9 @@ type Options struct {
 	// CacheTTL and CacheMaxStale bound the use of cached provider data, zero meaning
 	// DefaultCacheTTL and DefaultCacheMaxStale.
 	CacheTTL, CacheMaxStale time.Duration
+	// Defaults, when set, gives what a new series starts from at the moment of asking, so a
+	// change the user makes reaches the next series added. Nil means BuiltinRange.
+	Defaults func(ctx context.Context) UserRange
 	// Changed, when set, is told the id of each series whose stored details or episodes the
 	// library has just changed: added, refreshed, renumbered, promoted or given artwork. It's
 	// how a live view learns to re-read a series, so it must return quickly.
@@ -102,6 +105,14 @@ func New(st Store, providers Providers, tasks *task.Registry, opts Options) *Lib
 	opts.CacheTTL = cmp.Or(opts.CacheTTL, DefaultCacheTTL)
 	opts.CacheMaxStale = cmp.Or(opts.CacheMaxStale, DefaultCacheMaxStale)
 	return &Library{store: st, providers: providers, tasks: tasks, opts: opts}
+}
+
+// userRange is what a new series starts from, as the user has it set now.
+func (l *Library) userRange(ctx context.Context) UserRange {
+	if l.opts.Defaults == nil {
+		return BuiltinRange()
+	}
+	return l.opts.Defaults(ctx)
 }
 
 // changed reports a change to a series to whoever asked to hear.
@@ -142,7 +153,8 @@ type AddRequest struct {
 
 	// Subscription holds the settings. Preferred is ignored (see Provider), and an empty
 	// Resolutions, DynamicRange, Identifier or Path takes the default. Resolutions and dynamic
-	// range default from what the provider says about the series (see DefaultRange).
+	// range default from the user's defaults and what the provider says about the series (see
+	// DefaultRange).
 	Subscription tv.Subscription
 
 	Catalogue Catalogue
@@ -185,7 +197,7 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 		}
 	}
 	if len(sub.Resolutions) == 0 || len(sub.DynamicRange) == 0 {
-		d := DefaultRange(fetched)
+		d := DefaultRange(l.userRange(ctx), fetched)
 		log.Debug("range defaults", "series", fetched.Name, "provider", req.Provider, "rule", d.Rule,
 			"distribution", fetched.Distribution, "resolutions", d.Resolutions, "dynamic_range", d.DynamicRange)
 		if len(sub.Resolutions) == 0 {

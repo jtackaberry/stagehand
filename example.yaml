@@ -74,6 +74,17 @@ web:
   # Keep serving for this long after SIGTERM before exiting, for rolling deployments.
   shutdown_grace_period: 0s
 
+defaults:
+  # What a new series starts from, most preferred first. The Add series form shows these, says
+  # what it changed for the series at hand, and can save its boxes back here ("Make these my
+  # defaults"). Resolutions are from UHD, HD and SD.
+  resolutions: [UHD, HD]
+
+  # From DV, HDR10+, HDR and SDR. This should match your display: leave out DV if your TV
+  # has no Dolby Vision, for example. Including a format that doesn't yield results won't
+  # hurt anything, although excluding one will refuse those results.
+  dynamic_range: [DV, HDR10+, HDR, SDR]
+
 naming:
   # Rename downloaded files into the library layout. Turning this off leaves them where they
   # landed, which mostly defeats the point.
