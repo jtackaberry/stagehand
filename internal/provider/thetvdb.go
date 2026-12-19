@@ -333,6 +333,13 @@ func (t *TheTVDB) authToken(ctx context.Context, forceRefresh bool) (token strin
 	return t.token, forceRefresh, nil
 }
 
+// Login logs in afresh, bypassing any token held and the response cache, which is how to
+// check that TheTVDB accepts the PIN.
+func (t *TheTVDB) Login(ctx context.Context) error {
+	_, _, err := t.authToken(ctx, true)
+	return err
+}
+
 // get fetches a path and decodes its data element into out.
 //
 // A 401 means the token was refused, so the answer is to log in again, bypassing the response

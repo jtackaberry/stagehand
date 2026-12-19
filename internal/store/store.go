@@ -387,6 +387,10 @@ type Store interface {
 	// gone.
 	ForgetTempPath(ctx context.Context, path string) error
 
+	// KeptPartials lists the temp paths candidates outside a claim keep: partial downloads
+	// held for resuming later.
+	KeptPartials(ctx context.Context) ([]string, error)
+
 	// SetRetrievalError records why retrieval left episodes still wanted. An empty message
 	// clears it.
 	SetRetrievalError(ctx context.Context, episodeIDs []int64, message string) error

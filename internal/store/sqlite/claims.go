@@ -721,6 +721,25 @@ func (s *Store) ForgetTempPath(ctx context.Context, path string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error { return forgetTempPath(ctx, tx, path) })
 }
 
+// KeptPartials implements store.Store.
+func (s *Store) KeptPartials(ctx context.Context) ([]string, error) {
+	rows, err := s.reader.QueryContext(ctx, `SELECT DISTINCT temp_path FROM episode_candidates
+		WHERE temp_path IS NOT NULL AND disposition != 'active' ORDER BY temp_path`)
+	if err != nil {
+		return nil, fmt.Errorf("listing kept partial downloads: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // RetryCandidates implements store.Store.
 func (s *Store) RetryCandidates(ctx context.Context, episodeIDs []int64) (int64, error) {
 	var n int64

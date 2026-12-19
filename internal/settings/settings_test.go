@@ -266,8 +266,10 @@ func TestCacheQueriesOncePerWindow(t *testing.T) {
 	if got := s.Config(ctx).Misc.Language; got != "pt" {
 		t.Errorf("language = %q after Set, want pt", got)
 	}
-	if got := st.readCount(); got != 2 {
-		t.Errorf("read %d times after a write, want 2", got)
+	// One read for Set, which validates against what's stored now, and one for the
+	// re-resolve.
+	if got := st.readCount(); got != 3 {
+		t.Errorf("read %d times after a write, want 3", got)
 	}
 }
 

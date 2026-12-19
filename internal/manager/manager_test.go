@@ -142,9 +142,14 @@ func newEnv(t *testing.T, episodes int, settings ...string) *env {
 	e.url = srv.URL
 
 	loader := config.New()
+	// The TV folder comes from a file rather than an override, which would outrank a value
+	// stored from the Settings page.
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(file, []byte("misc:\n  tvdir: "+strconv.Quote(e.tvdir)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	overrides := slices.Clone([]string{
 		"database.sqlite.path=" + filepath.Join(t.TempDir(), "db.sqlite"),
-		"misc.tvdir=" + e.tvdir,
 		"misc.logdir=",
 		"searchers.enabled=",
 	})
@@ -153,7 +158,7 @@ func newEnv(t *testing.T, episodes int, settings ...string) *env {
 	for _, set := range settings {
 		overrides = append(overrides, strings.NewReplacer("{url}", e.url, "{port}", port).Replace(set))
 	}
-	if _, err := loader.Load(nil, overrides); err != nil {
+	if _, err := loader.Load([]string{file}, overrides); err != nil {
 		t.Fatal(err)
 	}
 	a, err := app.Open(ctx, loader, app.Options{Migrate: true})

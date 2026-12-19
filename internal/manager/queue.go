@@ -43,6 +43,9 @@ type queue struct {
 	haltHeld map[int64]bool
 	// batch is what downloads produced since the processor was last idle.
 	batch []*download.Result
+	// moving counts the changes to misc.tvdir under way, which stop new downloads starting
+	// until the downloads under the old directory are stopped and their partials gone.
+	moving int
 
 	serving  bool
 	limit    int
@@ -292,7 +295,7 @@ func (m *Manager) align(ctx context.Context, st store.Store) (bool, error) {
 	if err != nil {
 		return busy, err
 	}
-	canStart := q.halted == nil && ctx.Err() == nil && (q.limit == 0 || q.count < q.limit)
+	canStart := q.halted == nil && q.moving == 0 && ctx.Err() == nil && (q.limit == 0 || q.count < q.limit)
 
 	// The head of the queue: what's running here, and what could be started, in queue order.
 	// A download running elsewhere, or a held episode, takes no place in it. A running download

@@ -237,6 +237,43 @@ func (e *Easynews) query(ctx context.Context, keywords string, aliases []string,
 	return found, total >= easynewsPageSize, nil
 }
 
+// Login checks that Easynews accepts the credentials, with a search that finds nothing: a
+// made-up word, posted today. Easynews has no lighter request that needs a login.
+func (e *Easynews) Login(ctx context.Context) error {
+	target := strings.NewReplacer(
+		"{keywords}", "stagehandlogincheck",
+		"{subject}", "",
+		"{date}", url.QueryEscape(time.Now().Format(time.DateOnly)),
+		"{size}", "100M",
+		"{res}", "",
+		"{extensions}", url.QueryEscape(easynewsExtensions),
+	).Replace(e.template)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return fmt.Errorf("search: easynews: %w", err)
+	}
+	req.SetBasicAuth(e.username, e.password)
+	// The development response cache would otherwise answer for credentials it saw before.
+	req.Header.Set("Cache-Control", "no-cache")
+	resp, err := e.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("search: easynews: %w", err)
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return fmt.Errorf("%w by easynews (HTTP %d)", ErrAuth, resp.StatusCode)
+	case resp.StatusCode < 200 || resp.StatusCode > 299:
+		return fmt.Errorf("search: easynews: HTTP %d", resp.StatusCode)
+	}
+	if _, _, err := parseEasynews(io.LimitReader(resp.Body, 64<<20)); err != nil {
+		// A login page or a captive portal answers 200 too.
+		return fmt.Errorf("search: easynews: the answer isn't a search result: %w", err)
+	}
+	log.Debug("easynews accepted the credentials")
+	return nil
+}
+
 type easynewsRSS struct {
 	Items []struct {
 		Title     string `xml:"title"`

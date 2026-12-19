@@ -116,17 +116,13 @@ func (m *Manager) Run(ctx context.Context) error {
 		hours   = []int{-1}
 		running *task.Future[CycleResult]
 		checked bool
-		logging = loggingOf(m.config(ctx))
 	)
 	for {
 		now := time.Now()
+		// Reading the settings each pass is also what notices a change another process
+		// stored, once the cache expires, and the change is applied as it's noticed (see
+		// applySettings). The hours are the loop's own to act on.
 		cfg := m.config(ctx)
-		if l := loggingOf(cfg); l != logging {
-			logging = l
-			// Said before it takes effect, so lowering the level doesn't hide its own news.
-			log.Info("logging changing", "loglevel", cfg.Misc.LogLevel, "file", l.file)
-			m.app.ApplyLogging(ctx)
-		}
 
 		// The minute is chosen afresh for each check, so checks don't all land on the hour.
 		if !slices.Equal(cfg.Searchers.Hours, hours) {

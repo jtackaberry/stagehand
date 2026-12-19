@@ -3,11 +3,10 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 
-	"go.urandom.ca/stagehand/internal/naming"
+	"go.urandom.ca/stagehand/internal/download"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
@@ -60,10 +59,6 @@ func runNamingPreview(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	cfg := stagehand.Settings.Config(ctx)
-	namer, err := naming.Compile(cfg.Naming.Format())
-	if err != nil {
-		return err
-	}
 	groups := make([][]*tv.Episode, 0, len(eps))
 	if namingFlags.together {
 		groups = append(groups, eps)
@@ -72,18 +67,13 @@ func runNamingPreview(cmd *cobra.Command, args []string) error {
 			groups = append(groups, []*tv.Episode{e})
 		}
 	}
-	dir := s.Path
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(cfg.Misc.TVDir, dir)
-	}
 	var out []namingPreview
 	for _, g := range groups {
-		rel, err := namer.Path(naming.Request{Show: s.Name, Identifier: s.Identifier, Episodes: g,
-			Ext: namingFlags.ext, Release: namingFlags.release})
+		path, err := download.LibraryPath(cfg, s, g, namingFlags.ext, namingFlags.release)
 		if err != nil {
 			return usageErrorf("%v", err)
 		}
-		p := namingPreview{Path: filepath.Join(dir, rel)}
+		p := namingPreview{Path: path}
 		for _, e := range g {
 			p.Codes = append(p.Codes, e.Code())
 		}

@@ -105,6 +105,11 @@ func (m *Manager) NoticeExternalChanges(ctx context.Context) bool {
 	w.mu.Unlock()
 	if changed {
 		log.Debug("another process changed the database, refreshing live views", "data_version", v)
+		// The change may be a stored setting (config set), which this process would otherwise
+		// only notice when its settings cache expires. Refreshing applies and announces it.
+		if err := m.app.Settings.Refresh(ctx); err != nil {
+			log.Warn("rereading stored settings failed", "error", err)
+		}
 		m.publishQueue()
 		m.publishLibrary()
 		// Which series changed isn't known, so this is a series event for none in particular,

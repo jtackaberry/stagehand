@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.urandom.ca/stagehand/internal/app"
@@ -88,6 +89,11 @@ type Manager struct {
 	// shorten).
 	deferred     deferred
 	deferredWait time.Duration
+	// tvdirMove is the change of misc.tvdir under way, if there is one.
+	tvdirMove tvdirMove
+	// stale says the settings the providers and library were built from have changed, so
+	// they're to be built again on next use.
+	stale atomic.Bool
 
 	mu         sync.Mutex
 	providers  *provider.Registry
@@ -108,6 +114,9 @@ func New(ctx context.Context, a *app.App, opts Options) *Manager {
 	m := &Manager{app: a, opts: opts, events: bus, tasks: task.NewRegistry(ctx), cancel: cancel,
 		loop: newLoop(), queue: newQueue(), ctx: ctx}
 	m.tasks.Observe(m.publishTask)
+	if a.Settings != nil {
+		a.Settings.Observe(m.observeSettings)
+	}
 	return m
 }
 
@@ -218,7 +227,16 @@ func (m *Manager) Providers(ctx context.Context) (*provider.Registry, error) {
 	return m.providersLocked(ctx)
 }
 
+// dropStaleLocked forgets the providers and library when the settings they were built from
+// have changed. Call it with m.mu held.
+func (m *Manager) dropStaleLocked() {
+	if m.stale.Swap(false) {
+		m.providers, m.library = nil, nil
+	}
+}
+
 func (m *Manager) providersLocked(ctx context.Context) (*provider.Registry, error) {
+	m.dropStaleLocked()
 	if m.providers != nil {
 		return m.providers, nil
 	}
@@ -243,6 +261,7 @@ func (m *Manager) providersLocked(ctx context.Context) (*provider.Registry, erro
 func (m *Manager) Library(ctx context.Context) (*library.Library, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.dropStaleLocked()
 	if m.library != nil {
 		return m.library, nil
 	}
@@ -254,9 +273,8 @@ func (m *Manager) Library(ctx context.Context) (*library.Library, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The separator and language are captured here, so in a long-running process changing
-	// them takes a restart. Series directories are derived only when subscribing, and banners
-	// chosen only while a series has none, so that's rarely felt.
+	// The separator and language are captured here, and a change to either has the library
+	// built again (see applySettings).
 	cfg := m.config(ctx)
 	images, err := m.client(cfg, purposeProviders)
 	if err != nil {

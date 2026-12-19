@@ -14,6 +14,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -48,7 +50,28 @@ var (
 
 	// ErrUnknownKey reports a key that is not part of the configuration surface.
 	ErrUnknownKey = errors.New("settings: not a configuration key")
+
+	// ErrInvalid reports a value refused before it was stored, because it, or the
+	// configuration it would make, doesn't hold up.
+	ErrInvalid = errors.New("settings: invalid value")
 )
+
+// invalidError is an ErrInvalid whose message is only the problem.
+type invalidError struct{ err error }
+
+func (e invalidError) Error() string        { return e.err.Error() }
+func (e invalidError) Unwrap() error        { return e.err }
+func (e invalidError) Is(target error) bool { return target == ErrInvalid }
+
+// Observer hears that the resolved configuration changed, with what it was and what it is
+// now. It's called after the change is resolved, on the goroutine whose read noticed it, so it
+// must return quickly and must not wait on anything that reads settings.
+type Observer func(old, new config.Root)
+
+// change is a resolved configuration change not yet told to the observers.
+type change struct {
+	old, new config.Root
+}
 
 // Settings resolves the configuration, layering database overrides over a snapshot of
 // everything else.
@@ -87,6 +110,12 @@ type Settings struct {
 	// lastErr is what the last attempt produced, so a read inside the window gets the same
 	// answer the attempt gave rather than repeating the work.
 	lastErr error
+
+	// pending is a change resolved under the lock, for the observers once it's released.
+	pending *change
+
+	observersMu sync.Mutex
+	observers   []Observer
 }
 
 // New captures the loaded configuration and returns a settings layer over it.
@@ -119,6 +148,7 @@ func New(loader *config.Loader, st store.SettingsStore, ttl time.Duration) *Sett
 // window, so treat them as read-only.
 func (s *Settings) Config(ctx context.Context) config.Root {
 	s.mu.Lock()
+	defer s.notify()
 	defer s.mu.Unlock()
 
 	switch err := s.ensure(ctx); {
@@ -133,6 +163,34 @@ func (s *Settings) Config(ctx context.Context) config.Root {
 	}
 }
 
+// Observe has fn told about every change to the resolved configuration from now on, whatever
+// made it: a write through Set or Unset, or another process's, noticed when the cache is next
+// refreshed.
+func (s *Settings) Observe(fn Observer) {
+	s.observersMu.Lock()
+	defer s.observersMu.Unlock()
+	s.observers = append(s.observers, fn)
+}
+
+// notify tells the observers about a pending change. Deferred by every method that can
+// resolve, so it runs once the lock is released: an observer that read settings while it was
+// held would deadlock.
+func (s *Settings) notify() {
+	s.mu.Lock()
+	c := s.pending
+	s.pending = nil
+	s.mu.Unlock()
+	if c == nil || reflect.DeepEqual(c.old, c.new) {
+		return
+	}
+	s.observersMu.Lock()
+	observers := slices.Clone(s.observers)
+	s.observersMu.Unlock()
+	for _, fn := range observers {
+		fn(c.old, c.new)
+	}
+}
+
 // Refresh re-reads the stored overrides and re-resolves the configuration, returning any
 // error rather than falling back. Startup and the config subcommands use this, so a bad
 // stored value is reported rather than quietly tolerated.
@@ -141,6 +199,7 @@ func (s *Settings) Config(ctx context.Context) config.Root {
 // wants current values, not whatever the cache is holding.
 func (s *Settings) Refresh(ctx context.Context) error {
 	s.mu.Lock()
+	defer s.notify()
 	defer s.mu.Unlock()
 	return s.refresh(ctx)
 }
@@ -183,6 +242,14 @@ func (s *Settings) resolve(ctx context.Context) error {
 	cfg, err := s.loader.Decode(merged)
 	if err != nil {
 		return err
+	}
+	if s.valid {
+		// Changes that pile up before anyone is told are told as one, from the first old to
+		// the latest new.
+		if s.pending == nil {
+			s.pending = &change{old: s.resolved}
+		}
+		s.pending.new = cfg
 	}
 	s.merged = merged
 	s.resolved = cfg
@@ -265,6 +332,9 @@ func (s *Settings) apply(stored map[string]any) (map[string]any, map[string]any)
 // The value is stored as the string it arrived as, which is what makes a stored value
 // resolve through exactly the same conversions as a flag or an environment variable: "45s"
 // becomes a duration, "4,11,16,21" becomes a list of integers, "off" becomes false.
+//
+// A value refused for what it is, or for the configuration it would make, fails with an
+// error that is ErrInvalid.
 func (s *Settings) Set(ctx context.Context, key, value string) error {
 	key = strings.ToLower(key)
 	if s.store == nil {
@@ -278,20 +348,17 @@ func (s *Settings) Set(ctx context.Context, key, value string) error {
 		// ignores keys it doesn't recognise.
 		return fmt.Errorf("%w: %s", ErrUnknownKey, key)
 	}
+	if def, ok := Lookup(key); ok {
+		if err := def.Check(value); err != nil {
+			return invalidError{err}
+		}
+	}
 
 	s.mu.Lock()
+	defer s.notify()
 	defer s.mu.Unlock()
 
-	// Validate before writing. A value that fails here would otherwise break the next
-	// startup, and the operator would have no obvious way to connect the two.
-	//
-	// The question asked is whether the value would be valid, not whether it takes effect
-	// right now. A flag masking this key in the current invocation is deliberately not
-	// considered: the value outlives the invocation, so accepting a broken one because
-	// something happens to be shadowing it today would just defer the failure.
-	candidate := copyTree(s.frozen)
-	setPath(candidate, key, value)
-	if _, err := s.loader.Decode(candidate); err != nil {
+	if _, err := s.candidate(ctx, map[string]string{key: value}); err != nil {
 		return err
 	}
 
@@ -306,6 +373,53 @@ func (s *Settings) Set(ctx context.Context, key, value string) error {
 	return nil
 }
 
+// Candidate returns the configuration as it would be with these values stored, validated as
+// it would be at the next startup, without storing anything. It's for trying out values
+// before saving them: previewing a naming template, or testing a password. A configuration
+// that doesn't hold up fails with an error that is ErrInvalid.
+func (s *Settings) Candidate(ctx context.Context, values map[string]string) (config.Root, error) {
+	for key := range values {
+		if !Overridable(key) || !s.loader.IsKnownKey(key) {
+			return config.Root{}, fmt.Errorf("%w: %s", ErrUnknownKey, key)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.candidate(ctx, values)
+}
+
+// candidate resolves the configuration with values stored over every row already stored.
+// Callers must hold s.mu.
+//
+// The rows are read afresh rather than taken from the cache, so a value is judged against
+// what's stored now, another process's writes included, and so it works for a caller that
+// never resolved at all (config set, repairing a broken row). The question asked is whether
+// the configuration would be valid at the next startup, not whether it takes effect right
+// now, so a flag masking a key in this invocation is deliberately not considered: the value
+// outlives the invocation, and accepting a broken one because something happens to be
+// shadowing it today would just defer the failure.
+func (s *Settings) candidate(ctx context.Context, values map[string]string) (config.Root, error) {
+	stored, err := s.fetch(ctx)
+	if err != nil {
+		return config.Root{}, err
+	}
+	tree := copyTree(s.frozen)
+	for key, val := range stored {
+		if _, replaced := values[key]; replaced || !Overridable(key) || !s.loader.IsKnownKey(key) {
+			continue
+		}
+		setPath(tree, key, val)
+	}
+	for key, val := range values {
+		setPath(tree, strings.ToLower(key), val)
+	}
+	cfg, err := s.loader.Decode(tree)
+	if err != nil {
+		return config.Root{}, invalidError{err}
+	}
+	return cfg, nil
+}
+
 // Unset removes a stored override, leaving the file, environment or default value in effect.
 func (s *Settings) Unset(ctx context.Context, key string) error {
 	key = strings.ToLower(key)
@@ -313,6 +427,7 @@ func (s *Settings) Unset(ctx context.Context, key string) error {
 		return ErrNoStore
 	}
 	s.mu.Lock()
+	defer s.notify()
 	defer s.mu.Unlock()
 
 	if err := s.store.DeleteSetting(ctx, key); err != nil {

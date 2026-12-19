@@ -32,6 +32,8 @@ const (
 	TopicTask Topic = "task"
 	// TopicToast asks open pages to show a toast. Toast says what, and to which tab.
 	TopicToast Topic = "toast"
+	// TopicSettings means a setting changed. Setting names it, and never carries its value.
+	TopicSettings Topic = "settings"
 )
 
 // Event is one change. Only the field its topic calls for is set.
@@ -40,6 +42,8 @@ type Event struct {
 	SeriesID int64
 	Task     *Task
 	Toast    *Toast
+	// Setting is the configuration key that changed, such as retrievers.parallel.
+	Setting string
 }
 
 // TaskState is where an operation is in its life.

@@ -53,6 +53,7 @@ type Entry struct {
 // and every config command doing the same.
 func (s *Settings) Provenance(ctx context.Context) ([]Entry, error) {
 	s.mu.Lock()
+	defer s.notify()
 	defer s.mu.Unlock()
 
 	if err := s.ensure(ctx); err != nil {

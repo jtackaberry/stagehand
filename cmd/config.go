@@ -63,15 +63,27 @@ var (
 		RunE:  runConfigUnset,
 	}
 
+	configExportCmd = &cobra.Command{
+		Use:   "export",
+		Short: "Print the stored overrides as a config file fragment",
+		Long: "Prints the values stored in the database as YAML to paste into a config file, " +
+			"after which they can be unset. Secrets are left out, and named in a comment, " +
+			"unless --secrets is given.",
+		Args: cobra.NoArgs,
+		RunE: runConfigExport,
+	}
+
 	configFlags struct {
 		effective bool
+		secrets   bool
 	}
 )
 
 func init() {
 	configDumpCmd.Flags().BoolVar(&configFlags.effective, "effective", false,
 		`list every key with its resolved value and where that value came from`)
-	configCmd.AddCommand(configDumpCmd, configGetCmd, configSetCmd, configUnsetCmd)
+	configExportCmd.Flags().BoolVar(&configFlags.secrets, "secrets", false, `include passwords and other secrets`)
+	configCmd.AddCommand(configDumpCmd, configGetCmd, configSetCmd, configUnsetCmd, configExportCmd)
 	rootCmd.AddCommand(configCmd)
 }
 
@@ -216,10 +228,26 @@ func runConfigUnset(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+func runConfigExport(cmd *cobra.Command, args []string) error {
+	ctx := context.Background()
+	stagehand, err := openForConfigWrite(ctx)
+	if err != nil {
+		return storeError(err)
+	}
+	defer stagehand.Close()
+	out, err := stagehand.Settings.Export(ctx, configFlags.secrets)
+	if err != nil {
+		return configWriteError(err)
+	}
+	fmt.Fprint(cmd.OutOrStdout(), out)
+	return nil
+}
+
 // configWriteError maps a settings failure onto an exit code.
 func configWriteError(err error) error {
 	switch {
-	case errors.Is(err, settings.ErrNotOverridable), errors.Is(err, settings.ErrUnknownKey):
+	case errors.Is(err, settings.ErrNotOverridable), errors.Is(err, settings.ErrUnknownKey),
+		errors.Is(err, settings.ErrInvalid):
 		return exitWith(exitUsage, err)
 	case errors.Is(err, settings.ErrNoStore):
 		return exitWith(exitNotFound, err)

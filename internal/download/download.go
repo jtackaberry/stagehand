@@ -50,6 +50,12 @@ var (
 	// important needs its slot. The claim is let go, keeping the partial and giving back the
 	// attempt, so the episode resumes where it stopped when its turn comes again.
 	ErrPreempted = errors.New("preempted")
+
+	// ErrLibraryMoved is the cause to stop a download with when misc.tvdir changes under it.
+	// It's a preemption, keeping the partial and giving back the attempt, so the partial can
+	// be found and discarded afterwards, and the episode downloads again under the new
+	// directory.
+	ErrLibraryMoved = fmt.Errorf("the TV folder changed: %w", ErrPreempted)
 )
 
 // Options configure a Downloader.
@@ -175,6 +181,18 @@ func SeriesDir(cfg config.Root, s *tv.Series) string {
 		return s.Path
 	}
 	return filepath.Join(cfg.Misc.TVDir, s.Path)
+}
+
+// LibraryPath is where a file holding eps would be filed in the library, absolute, by the
+// naming settings in cfg: under the series' directory, named from a release with the given
+// name and extension (without the dot). It's for showing a name before there's a file.
+func LibraryPath(cfg config.Root, s *tv.Series, eps []*tv.Episode, ext, release string) (string, error) {
+	namer, err := naming.Compile(cfg.Naming.Format())
+	if err != nil {
+		return "", err
+	}
+	j := &job{series: s, seriesDir: SeriesDir(cfg, s), cfg: cfg, namer: namer}
+	return j.path(eps, ext, release)
 }
 
 // Episode downloads an episode: it resumes a claim another process abandoned, if there is one,
@@ -455,6 +473,10 @@ func (d *Downloader) run(ctx context.Context, j *job, claim *store.Claim, res *R
 		log.Info("download stopped: another candidate was chosen", "candidate_id", c.ID)
 		return errors.Join(ErrSuperseded, release(store.Release{Disposition: tv.DispositionPending,
 			Reason: "another candidate was chosen", Refund: true}))
+	case errors.Is(cause, ErrLibraryMoved):
+		log.Info("download stopped: the TV folder changed", "candidate_id", c.ID)
+		return errors.Join(ErrLibraryMoved, release(store.Release{Disposition: tv.DispositionPending,
+			Reason: "the TV folder changed", Refund: true, KeepTemp: true}))
 	case errors.Is(cause, ErrPreempted):
 		log.Info("download paused for another", "candidate_id", c.ID)
 		return errors.Join(ErrPreempted, release(store.Release{Disposition: tv.DispositionPending,
