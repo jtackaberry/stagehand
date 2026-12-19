@@ -116,6 +116,7 @@ func runRun(cmd *cobra.Command, args []string) error {
 			WithRequestLogging(cfg.Web.Logging).
 			WithShutdownGrace(cfg.Web.ShutdownGracePeriod).
 			WithBuildDate(versionBuildDate).
+			WithVersion(versionString).
 			Run(ctx)
 	}()
 	runErr := stagehand.Run(ctx)

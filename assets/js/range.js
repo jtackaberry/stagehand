@@ -71,7 +71,7 @@ function sameSet(checked, saved) {
  *
  * @param {HTMLElement} row
  */
-function syncDefaults(row) {
+export function syncDefaults(row) {
   const scope = row.closest('[data-range]');
   const line = scope?.querySelector('[data-saved-resolutions]');
   if (!(scope instanceof HTMLElement) || !(line instanceof HTMLElement)) return;

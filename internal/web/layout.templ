@@ -261,27 +261,6 @@ templ notFoundPage(path string) {
 	}
 }
 
-templ settingsPage(p page) {
-	@layout(p) {
-		<h1 class="text-2xl font-semibold tracking-tight">{ p.Title }</h1>
-		<p class="mt-2 text-muted-foreground">Nothing here yet.</p>
-		<section class="mt-8">
-			<h2 class="text-lg font-medium">Notifications</h2>
-			<p class="mt-1 text-sm text-muted-foreground">
-				Shows a toast in every open Stagehand page. Kodi and email aren't sent anything.
-			</p>
-			@button.Button(button.Props{
-				Class:      "mt-3",
-				Variant:    button.VariantOutline,
-				Attributes: templ.Attributes{"hx-post": string(href(ctx, "/settings/test-toast")), "hx-swap": "none"},
-			}) {
-				@icon.BellRing(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
-				Send test toast
-			}
-		</section>
-	}
-}
-
 // confirmDialog is the one dialog every confirmation uses. A button asks for it with
 // hx-confirm, which is the question, and may add data-confirm-text (a line under it),
 // data-confirm-label (the button that goes ahead, OK by default) and data-confirm-destructive

@@ -25,6 +25,7 @@ type Server struct {
 	requestLogging bool
 	shutdownGrace  time.Duration
 	buildDate      string
+	version        string
 }
 
 // NewServer returns a server for the web UI, whose handlers act through m.
@@ -63,6 +64,12 @@ func (s *Server) WithShutdownGrace(grace time.Duration) *Server {
 // is the one running.
 func (s *Server) WithBuildDate(date string) *Server {
 	s.buildDate = date
+	return s
+}
+
+// WithVersion sets the version the Settings page reports.
+func (s *Server) WithVersion(version string) *Server {
+	s.version = version
 	return s
 }
 
@@ -139,7 +146,7 @@ func (s *Server) Run(ctx context.Context) error {
 	// Suppress logging for health check endpoint
 	router.HandleFunc("GET /healthz", middleware.SilenceLoggingHandlerFunc(s.handleHealthZ))
 	// Everything else is the UI, which claims the remaining paths for its 404 page.
-	ui := web.New(s.manager, s.basePrefix)
+	ui := web.New(s.manager, s.basePrefix).WithBuild(s.version, s.buildDate)
 	ui.Routes(router)
 	// Shutdown waits for responses to finish, and the UI's live update streams don't until
 	// told to, so without this a shutdown would wait on any open tab forever.

@@ -34,7 +34,18 @@ func init() {
 		{id: "add-status", topics: []events.Topic{events.TopicTask}, progress: true, render: renderAddStatus,
 			reports: addReports},
 		{id: "add-submit", topics: []events.Topic{events.TopicTask}, progress: true, parts: renderAddSubmit},
+		{id: "add-defaults", topics: []events.Topic{events.TopicSettings}, accepts: defaultsChanged, render: renderAddDefaults},
 	}
+}
+
+// defaultsChanged says whether a settings event is about the defaults a new series starts from.
+func defaultsChanged(ev events.Event) bool {
+	return ev.Setting == "" || slices.Contains(rangeKeys, ev.Setting)
+}
+
+// renderAddDefaults is the defaults as they stand now, for a form that's open to follow.
+func renderAddDefaults(ctx context.Context, v *view) (templ.Component, error) {
+	return addDefaultsMarker(v.m.RangeDefaults(ctx)), nil
 }
 
 // addReports is the add the page follows. The page says it's done by moving on to the new
@@ -254,6 +265,24 @@ func (w *Web) handleAddPreview(rw http.ResponseWriter, r *http.Request) {
 	ctx := withBase(r.Context(), w.base)
 	fragment(rw)
 	partial("#add-detail", "innerHTML").Render(templ.WithChildren(ctx, addDetail(p, newAddForm(p))), rw)
+}
+
+// handleAddRange answers with a series' resolutions and dynamic range as a new subscription
+// would have them now: the defaults, adjusted for the series. The form asks when the defaults
+// change under boxes the user hasn't touched, so they follow the change.
+func (w *Web) handleAddRange(rw http.ResponseWriter, r *http.Request) {
+	provider, id, err := seriesRef(r, r.URL.Query())
+	var p *manager.SeriesPreview
+	if err == nil {
+		p, err = w.manager.PreviewSeries(r.Context(), provider, id)
+	}
+	if err != nil {
+		actionError(rw, "Couldn't look up the series", err)
+		return
+	}
+	ctx := withBase(r.Context(), w.base)
+	fragment(rw)
+	partial("#add-range", "outerMorph").Render(templ.WithChildren(ctx, addRangeBlock(newAddForm(p))), rw)
 }
 
 // handleAddBanner serves the banner of a series that isn't subscribed to yet. The page's

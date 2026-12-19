@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,7 +19,6 @@ import (
 	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
-	"go.urandom.ca/stagehand/internal/notify"
 )
 
 // Web holds what the UI's handlers need.
@@ -35,9 +33,17 @@ type Web struct {
 	// clock tells the time to what depends on the date, so a test can move the date. Nil is
 	// the real clock.
 	clock func() time.Time
+	// build is which build is running, for the Settings page to say.
+	build buildInfo
 	// done is closed when the server shuts down, which ends the live update streams.
 	done     chan struct{}
 	shutdown sync.Once
+}
+
+// WithBuild says which build is running, as the Settings page reports it.
+func (w *Web) WithBuild(version, built string) *Web {
+	w.build = buildInfo{Version: version, Built: built}
+	return w
 }
 
 // now is the time by the web UI's clock.
@@ -82,6 +88,7 @@ func (w *Web) Routes(mux *http.ServeMux) {
 	handle("POST /library/add/search", w.handleAddSearch)
 	handle("GET /library/add/preview", w.handleAddPreview)
 	handle("GET /library/add/banner", w.handleAddBanner)
+	handle("GET /library/add/range", w.handleAddRange)
 	handle("POST /library/add", w.handleAdd)
 	handle("POST /library/add/defaults", w.handleSaveRangeDefaults)
 	handle("GET /series/{id}", w.handleSeries)
@@ -96,7 +103,6 @@ func (w *Web) Routes(mux *http.ServeMux) {
 	handle("POST /episodes/status", w.action("Couldn't change what's wanted", w.handleEpisodeStatus))
 	handle("GET /upcoming", w.handleUpcoming)
 	handle("GET /settings", w.handleSettings)
-	handle("POST /settings/test-toast", w.handleTestToast)
 	handle("GET /settings/values", w.handleSettingsList)
 	handle("GET /settings/values/{key}", w.handleSettingGet)
 	handle("POST /settings/values/{key}", w.handleSettingSet)
@@ -219,25 +225,15 @@ func asset(ctx context.Context, name string) string {
 }
 
 func (w *Web) handleSettings(rw http.ResponseWriter, r *http.Request) {
-	w.render(rw, r, http.StatusOK, settingsPage(page{Title: "Settings", Section: sectionSettings}))
-}
-
-// handleTestToast sends a test notification through the web notifier only, so it shows a
-// toast in the tab that asked and never reaches Kodi or email.
-func (w *Web) handleTestToast(rw http.ResponseWriter, r *http.Request) {
-	notifiers, err := w.manager.Notifiers(r.Context(), notify.WebName)
-	if err == nil {
-		ev := notify.Event{Kind: notify.KindTest, Message: "Test toast sent at " + time.Now().Format("15:04:05")}
-		for _, n := range notifiers {
-			err = errors.Join(err, n.Notify(r.Context(), ev))
-		}
-	}
+	v := newView(w.manager, nil)
+	v.build = w.build
+	d, err := v.Settings(r.Context())
 	if err != nil {
-		actionError(rw, "Couldn't send a test toast", err)
+		log.Info("couldn't read the settings for the page", "error", err)
+		actionError(rw, "Couldn't read the settings", err)
 		return
 	}
-	log.Debug("test toast sent")
-	rw.WriteHeader(http.StatusNoContent)
+	w.render(rw, r, http.StatusOK, settingsPage(page{Title: "Settings", Section: sectionSettings}, d))
 }
 
 // importMap returns the import map that resolves our modules' relative imports to the hashed

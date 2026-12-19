@@ -194,8 +194,18 @@ quoting in a shell. A multi-episode file is one file named for its range, such a
 
 ## Settings
 
+The Settings page in the web interface edits most settings: the download defaults, the search
+hours, credentials, notifiers, naming and the log level. Each field says where its value comes
+from (the default, the config file, the environment, or set there), when a change applies, and
+how to put back the file's value. Changes take effect without a restart. *Copy as YAML* turns
+what you've set there into a fragment to paste into the config file.
+
+**The web interface has no login.** Anyone who can reach the Settings page can change these
+settings, passwords included, and everything else in the interface besides. If Stagehand is
+reachable beyond your own machine, put it behind an authenticating proxy.
+
 Settings stored in the database win over the configuration file. That's for tweaks you want to
-keep without editing the file.
+keep without editing the file, and it's what the Settings page does.
 
 - Show the resolved configuration: `stagehand config dump`
 - Read one value: `stagehand config get retrievers.max_attempts`

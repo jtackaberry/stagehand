@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/a-h/templ"
+
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/settings"
@@ -17,11 +19,70 @@ import (
 // The rest serve the page's dialogs and buttons: what changing misc.tvdir would affect, the
 // stored settings as YAML, a naming preview of values not saved yet, and the test buttons.
 //
+// The page's requests (htmx sends HX-Request) are answered with HTML for it to put in place: the
+// setting's field, the preview's examples, a test's result. Anything else gets JSON, which is
+// what a script or curl wants. The statuses are the same either way.
+//
 // A secret's value only ever travels towards the server. Nothing here answers with one, except
 // the YAML export when it's asked to include them, and nothing here logs one.
 
 // settingValueField is the form field a save sends the value in.
 const settingValueField = "value"
+
+// fromPage says whether the request is one the page made, which wants HTML back.
+func fromPage(r *http.Request) bool { return r.Header.Get("HX-Request") == "true" }
+
+// writeField answers with the field a setting is shown in, as it is in d, for the page to put
+// in place of the one it has.
+func (w *Web) writeField(rw http.ResponseWriter, r *http.Request, status int, key string, d *pageSettings) {
+	ctx := withBase(r.Context(), w.base)
+	fragment(rw)
+	rw.WriteHeader(status)
+	partial("#"+slotID(key), "innerMorph").Render(templ.WithChildren(ctx, settingContent(d, slotKey(key))), rw)
+}
+
+// answerPref answers a save or reset that ended in err (nil for success) for the setting
+// key. The page gets its field, with the refusal beside it if the value was turned down.
+// entered is what was sent, to show again.
+func (w *Web) answerPref(rw http.ResponseWriter, r *http.Request, title, key string, entered []string, s manager.Setting, err error) {
+	var se *manager.SettingError
+	refused := errors.As(err, &se)
+	if err != nil && !refused {
+		actionError(rw, title, err)
+		return
+	}
+	if !fromPage(r) {
+		if refused {
+			settingFailed(rw, title, err)
+			return
+		}
+		writeJSON(rw, http.StatusOK, s)
+		return
+	}
+	d, lerr := loadSettings(r.Context(), w.manager)
+	if lerr != nil {
+		actionError(rw, title, lerr)
+		return
+	}
+	status := http.StatusOK
+	if refused {
+		status = http.StatusUnprocessableEntity
+		d.refuse(key, entered, refusalText(key, se))
+	}
+	w.writeField(rw, r, status, key, d)
+}
+
+// refusalText is a refusal worded to stand beside the field it's shown at. When the value is
+// refused for what another setting holds, that setting is named.
+func refusalText(key string, se *manager.SettingError) string {
+	if se.Key == "" || strings.EqualFold(se.Key, key) {
+		return se.Message
+	}
+	if def, ok := settings.Lookup(se.Key); ok {
+		return def.Label + " " + se.Message
+	}
+	return se.Key + " " + se.Message
+}
 
 // writeJSON answers with v as JSON.
 func writeJSON(rw http.ResponseWriter, status int, v any) {
@@ -89,16 +150,14 @@ func (w *Web) handleSettingSet(rw http.ResponseWriter, r *http.Request) {
 			// offered, and reads back the same however the boxes were ticked.
 			value = strings.Join(inChoiceOrder(def, vals), ",")
 		case def.Kind == settings.KindOrderedList || def.Kind == settings.KindAudio:
-			value = strings.Join(vals, ",")
+			// A list sends an empty value ahead of its boxes, so choosing none still says
+			// which setting it's for.
+			value = strings.Join(nonEmpty(vals), ",")
 		}
 	}
 	log.Debug("setting from the web UI", "key", key)
 	s, err := w.manager.SetSetting(r.Context(), key, value)
-	if err != nil {
-		settingFailed(rw, "Couldn't save the setting", err)
-		return
-	}
-	writeJSON(rw, http.StatusOK, s)
+	w.answerPref(rw, r, "Couldn't save the setting", key, vals, s, err)
 }
 
 // inChoiceOrder sorts values into the order def offers them in, leaving any it doesn't offer at
@@ -118,12 +177,9 @@ func inChoiceOrder(def settings.Def, vals []string) []string {
 }
 
 func (w *Web) handleSettingReset(rw http.ResponseWriter, r *http.Request) {
-	s, err := w.manager.ResetSetting(r.Context(), r.PathValue("key"))
-	if err != nil {
-		settingFailed(rw, "Couldn't reset the setting", err)
-		return
-	}
-	writeJSON(rw, http.StatusOK, s)
+	key := r.PathValue("key")
+	s, err := w.manager.ResetSetting(r.Context(), key)
+	w.answerPref(rw, r, "Couldn't reset the setting", key, nil, s, err)
 }
 
 func (w *Web) handleTVDirImpact(rw http.ResponseWriter, r *http.Request) {
@@ -177,11 +233,33 @@ func (w *Web) handleNamingPreview(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	examples, err := w.manager.PreviewNaming(r.Context(), values)
-	if err != nil {
+	var se *manager.SettingError
+	switch {
+	case errors.As(err, &se) && fromPage(r):
+		w.writePreviews(rw, r, http.StatusUnprocessableEntity, values, namingView{Err: se.Message}, se.Key)
+	case err != nil:
 		settingFailed(rw, "Couldn't preview the naming", err)
-		return
+	case fromPage(r):
+		w.writePreviews(rw, r, http.StatusOK, values, namingView{Examples: examples}, "")
+	default:
+		writeJSON(rw, http.StatusOK, namingPreview{Examples: examples})
 	}
-	writeJSON(rw, http.StatusOK, namingPreview{Examples: examples})
+}
+
+// writePreviews answers a preview for the page: the examples under each field it was sent a
+// value for, or the error under the field that has it.
+func (w *Web) writePreviews(rw http.ResponseWriter, r *http.Request, status int, values map[string]string, n namingView, errKey string) {
+	ctx := withBase(r.Context(), w.base)
+	fragment(rw)
+	rw.WriteHeader(status)
+	for key := range values {
+		view := n
+		if errKey != "" && !strings.EqualFold(key, errKey) {
+			// Another field's template is the one that's wrong, which this one has to wait for.
+			view = namingView{Err: ""}
+		}
+		partial("#"+fieldID(key, "preview"), "innerMorph").Render(templ.WithChildren(ctx, namingExamplesView(view)), rw)
+	}
 }
 
 // testResult is a test's answer when it went well.
@@ -210,13 +288,31 @@ func (w *Web) handleSettingsTest(rw http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var se *manager.SettingError
 		if errors.As(err, &se) {
+			if fromPage(r) {
+				w.writeTestResult(rw, r, http.StatusUnprocessableEntity, name, refusalText("", se), true)
+				return
+			}
 			settingFailed(rw, "Test failed", err)
 			return
 		}
 		actionError(rw, "Test failed", testFailure{err})
 		return
 	}
+	if fromPage(r) {
+		w.writeTestResult(rw, r, http.StatusOK, name, msg, false)
+		return
+	}
 	writeJSON(rw, http.StatusOK, testResult{Message: msg})
+}
+
+// writeTestResult answers a test for the page: what it said, beside the button. A test that
+// went wrong for a reason of its own (the login was refused, the host didn't answer) is shown
+// as an error toast instead, like any action that fails.
+func (w *Web) writeTestResult(rw http.ResponseWriter, r *http.Request, status int, name, text string, failed bool) {
+	ctx := withBase(r.Context(), w.base)
+	fragment(rw)
+	rw.WriteHeader(status)
+	partial("#test-"+name+"-result", "innerMorph").Render(templ.WithChildren(ctx, testResultView(text, failed)), rw)
 }
 
 // testFailure is a login or notification that failed when tested. That's the answer to the

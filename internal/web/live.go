@@ -152,6 +152,11 @@ type view struct {
 	seriesRead bool
 	// landing says this is the page's own response, not a push from its stream.
 	landing bool
+	// settings is what the Settings page shows, once read.
+	settings    *pageSettings
+	settingsErr error
+	// build is which build is running, which the Settings page says.
+	build buildInfo
 }
 
 func newView(m *manager.Manager, query url.Values) *view {
@@ -173,6 +178,18 @@ func (v *view) Queue(ctx context.Context) ([]manager.QueueEntry, error) {
 		v.loaded = true
 	}
 	return v.queue, v.queueErr
+}
+
+// Settings returns what the Settings page shows, reading it on first use, so a push that
+// renders several fields reads the settings once.
+func (v *view) Settings(ctx context.Context) (*pageSettings, error) {
+	if v.settings == nil && v.settingsErr == nil {
+		v.settings, v.settingsErr = loadSettings(ctx, v.m)
+		if v.settings != nil {
+			v.settings.build = v.build
+		}
+	}
+	return v.settings, v.settingsErr
 }
 
 // Banners returns the hash of each series' banner, for the series that have one, reading them
@@ -209,6 +226,7 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 		v := newView(w.manager, query)
 		v.adds = w.adds
 		v.clock = w.clock
+		v.build = w.build
 		return v
 	}
 

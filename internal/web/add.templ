@@ -36,7 +36,7 @@ templ addPage(p page, content map[string]templ.Component) {
 		<div
 			class="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-start"
 			x-data="addSeries"
-			x-on:htmx:after:swap.document="revealDetail($event)"
+			x-on:htmx:after:swap.document="revealDetail($event); followDefaults()"
 		>
 			<section aria-label="Find a series">
 				// Searching asks the providers, which isn't free, so it takes the button or Enter and
@@ -75,6 +75,10 @@ templ addPage(p page, content map[string]templ.Component) {
 			</section>
 			<section aria-label="Series details">
 				<div id="add-detail" class="scroll-mt-24"></div>
+				// The defaults the form is compared with, which a change to them updates.
+				<span id="add-defaults" hidden>
+					@content["add-defaults"]
+				</span>
 				<div id="add-status" role="status" aria-live="polite">
 					@content["add-status"]
 				</div>
@@ -312,26 +316,7 @@ templ addFormFields(f addForm) {
 			@choiceCards("catalogue", choiceStacked, catalogueChoices(f), nil)
 			@fieldError(f, "catalogue")
 		</fieldset>
-		<input type="hidden" name="range_rule" value={ f.RangeRule }/>
-		<div data-range class="grid gap-3">
-			<fieldset aria-describedby={ describedBy(f, "resolutions") }>
-				<legend class="mb-1 text-sm font-medium">Resolution</legend>
-				@toggleCards("resolutions", markToggled(resolutionChoices, f.Resolutions), "At least one resolution is needed", nil)
-				@fieldError(f, "resolutions")
-			</fieldset>
-			<fieldset aria-describedby={ describedBy(f, "dynamic_range") }>
-				<legend class="mb-1 text-sm font-medium">Dynamic range</legend>
-				@toggleCards("dynamic_range", markToggled(dynamicRangeChoices, f.DynamicRange), "At least one dynamic range is needed", nil)
-				@fieldError(f, "dynamic_range")
-			</fieldset>
-			@rangeNotes()
-			<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-				if f.RangeRule != "" {
-					<p class="text-xs text-muted-foreground">{ f.RangeRule }</p>
-				}
-				@rangeDefaults(f.Saved, f.defaultsSaved())
-			</div>
-		</div>
+		@addRangeBlock(f)
 		<fieldset aria-describedby={ describedBy(f, "identifier") }>
 			<legend class="mb-1 text-sm font-medium">Releases name episodes by</legend>
 			@choiceCards("identifier", choiceSegmented, identifierChoicesFor(f), nil)
@@ -351,6 +336,39 @@ templ addFormFields(f addForm) {
 			@addSubmitButton(false)
 		</div>
 	</form>
+}
+
+// addRangeBlock is the resolutions and dynamic range, their warnings and the line saying how
+// they stand against the user's defaults. It's one element the page can ask for again (at
+// refreshURL) when the defaults change under a form whose boxes haven't been touched.
+templ addRangeBlock(f addForm) {
+	<div id="add-range" data-range class="grid gap-3" data-refresh-url={ string(href(ctx, "/library/add/range?"+url.Values{"provider": {f.Provider}, "id": {f.ID}}.Encode())) }>
+		<input type="hidden" name="range_rule" value={ f.RangeRule }/>
+		<fieldset aria-describedby={ describedBy(f, "resolutions") }>
+			<legend class="mb-1 text-sm font-medium">Resolution</legend>
+			@toggleCards("resolutions", markToggled(resolutionChoices, f.Resolutions), "At least one resolution is needed", nil)
+			@fieldError(f, "resolutions")
+		</fieldset>
+		<fieldset aria-describedby={ describedBy(f, "dynamic_range") }>
+			<legend class="mb-1 text-sm font-medium">Dynamic range</legend>
+			@toggleCards("dynamic_range", markToggled(dynamicRangeChoices, f.DynamicRange), "At least one dynamic range is needed", nil)
+			@fieldError(f, "dynamic_range")
+		</fieldset>
+		@rangeNotes()
+		<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+			if f.RangeRule != "" {
+				<p class="text-xs text-muted-foreground">{ f.RangeRule }</p>
+			}
+			@rangeDefaults(f.Saved, f.defaultsSaved())
+		</div>
+	</div>
+}
+
+// addDefaultsMarker is the user's defaults for resolutions and dynamic range as the page last
+// heard them, in data attributes the add page's script compares with the form's. It's what
+// tells an open form its defaults changed.
+templ addDefaultsMarker(saved library.UserRange) {
+	<span data-defaults data-resolutions={ saved.Resolutions.String() } data-dynamic-range={ saved.DynamicRange.String() }></span>
 }
 
 // addSubmitButton is the button that adds the series, busy while the add runs. It's busy

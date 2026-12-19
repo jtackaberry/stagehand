@@ -1,0 +1,754 @@
+package web
+
+import (
+	"context"
+	"strconv"
+	"strings"
+
+	"go.urandom.ca/stagehand/internal/settings"
+	"go.urandom.ca/stagehand/internal/web/components/button"
+	"go.urandom.ca/stagehand/internal/web/components/dialog"
+	"go.urandom.ca/stagehand/internal/web/components/icon"
+)
+
+// exportDialogID is the Copy as YAML dialog.
+const exportDialogID = "export-dialog"
+
+// prefURL is where a setting is saved, and prefix+"/reset" where it's reset.
+func prefURL(ctx context.Context, key string) string {
+	return string(href(ctx, "/settings/values/"+key))
+}
+
+// settingsPage is the Settings page: the sections with a list of them beside, where there's
+// room. Every field is a region of its own (see settingContent), so what another tab or the
+// command line changes shows here without a reload.
+templ settingsPage(p page, d *pageSettings) {
+	@layout(p) {
+		// The component keeps the field being edited out of the live pushes.
+		<div x-data="settingsPage" x-on:focusin="editing($event, true)" x-on:focusout="editing($event, false)">
+			<div class="flex flex-wrap items-center justify-between gap-3">
+				<h1 class="text-2xl font-semibold tracking-tight">{ p.Title }</h1>
+				@button.Button(button.Props{
+					Variant:    button.VariantOutline,
+					Attributes: dialog.TriggerFor(exportDialogID),
+				}) {
+					@icon.FileCode(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
+					Copy as YAML
+				}
+			</div>
+			<p class="mt-2 text-sm text-muted-foreground">
+				Anyone who can reach this page can change these settings, passwords included. If Stagehand
+				is reachable beyond your own machine, put it behind an authenticating proxy.
+			</p>
+			// The grid's first column is the section list from lg up. Below that the list is
+			// left out and the sections stack. minmax(0, 1fr) keeps a long path in a field
+			// from stretching the page.
+			<div class="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-[10rem_minmax(0,1fr)]">
+				<nav aria-label="Sections" class="hidden lg:block">
+					<ul class="sticky top-24 flex flex-col gap-0.5 text-sm">
+						for _, sec := range settingsLayout {
+							<li>
+								<a href={ templ.SafeURL("#" + sec.ID) } class="block rounded-md px-3 py-1.5 text-foreground/80 hover:bg-accent/40 hover:text-foreground">{ sec.Title }</a>
+							</li>
+						}
+					</ul>
+				</nav>
+				<div class="grid min-w-0 grid-cols-1 gap-10">
+					for _, sec := range settingsLayout {
+						@settingsSectionView(sec, d)
+					}
+				</div>
+			</div>
+			@exportDialog()
+		</div>
+	}
+}
+
+templ settingsSectionView(sec settingsSection, d *pageSettings) {
+	<section id={ sec.ID } aria-labelledby={ sec.ID + "-title" } class="scroll-mt-24">
+		<h2 id={ sec.ID + "-title" } class="text-lg font-medium">{ sec.Title }</h2>
+		<div class="mt-3 grid grid-cols-1 gap-6 rounded-lg border border-border bg-card p-4 sm:p-5">
+			for i, b := range sec.Blocks {
+				@settingsBlockView(b, d, i > 0)
+			}
+			if sec.ID == "system" {
+				@startupValues(d)
+			}
+		</div>
+	</section>
+}
+
+// settingsBlockView is a run of fields, each in the slot its region renders into.
+templ settingsBlockView(b settingsBlock, d *pageSettings, rule bool) {
+	<div class={ "grid grid-cols-1 gap-5", templ.KV("border-t border-border pt-5", rule) }>
+		if b.Title != "" {
+			<h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{ b.Title }</h3>
+		}
+		for _, key := range b.Keys {
+			<div id={ slotID(key) } class="min-w-0">
+				@settingContent(d, key)
+			</div>
+		}
+		if b.Test != nil {
+			@settingTestRow(*b.Test)
+		}
+	</div>
+}
+
+// settingContent is what a field's slot holds, which is also what a push or a save puts there.
+templ settingContent(d *pageSettings, key string) {
+	if key == rangeKey {
+		@prefRange(d)
+	} else {
+		@settingBody(d.field(key))
+	}
+}
+
+// settingBody is a setting's field, as its kind calls for.
+templ settingBody(s fieldView) {
+	switch  {
+		case s.Key == "misc.tvdir":
+			@prefTVDir(s)
+		case s.Kind == settings.KindSecret:
+			@prefSecret(s)
+		case s.Kind == settings.KindSwitch:
+			@prefSwitch(s)
+		case s.Kind == settings.KindTemplate:
+			@prefTemplate(s)
+		case s.Kind == settings.KindChoiceList && s.Multiple:
+			@prefChecks(s)
+		case s.Kind == settings.KindChoiceList:
+			@prefChoice(s)
+		case s.Kind == settings.KindOrderedList:
+			@prefOrdered(s)
+		case s.Kind == settings.KindLanguage:
+			@prefLanguage(s)
+		case s.Kind == settings.KindAudio:
+			@prefAudio(s)
+		default:
+			@prefText(s)
+	}
+}
+
+// prefHead is a field's name, with the spinner that shows while it saves, and what it's for.
+// A field with one control names it with a label, and one with several is named by the span
+// the group points at.
+templ prefHead(s fieldView, control string) {
+	<div class="mb-1 flex items-center gap-1.5 text-sm font-medium">
+		if control != "" {
+			<label for={ control }>{ s.Label }</label>
+		} else {
+			<span id={ fieldID(s.Key, "label") }>{ s.Label }</span>
+		}
+		@icon.LoaderCircle(icon.Props{Size: 14, Class: settingSpinner, Attributes: templ.Attributes{"aria-hidden": "true"}})
+	</div>
+	if s.Help != "" {
+		<p id={ fieldID(s.Key, "help") } class="mb-1.5 text-xs text-foreground/70">{ s.Help }</p>
+	}
+}
+
+// prefFoot is what's under a field: where its value comes from and when a change to it
+// applies, the way back to the file's value, a stored value's shadow, and the refusal of
+// the last save. reset adds to the reset button's attributes, for a setting that asks first.
+templ prefFoot(s fieldView, reset templ.Attributes) {
+	<p class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+		<span data-source>{ s.SourceLabel() }</span>
+		<span aria-hidden="true">·</span>
+		<span>{ s.EffectLabel() }</span>
+		if s.CanReset() {
+			<button
+				type="button"
+				class="rounded text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring [&.htmx-request]:pointer-events-none [&.htmx-request]:opacity-60"
+				hx-post={ prefURL(ctx, s.Key) + "/reset" }
+				hx-swap="none"
+				{ reset... }
+			>{ s.ResetLabel() }</button>
+		}
+	</p>
+	{{ before, value, after := s.ShadowNote() }}
+	if before != "" {
+		<p class="mt-1 text-xs text-muted-foreground">
+			{ before }
+			if value != "" {
+				<code class="rounded bg-muted px-1 py-0.5 break-all text-foreground/90">{ value }</code>{ after }
+			}
+		</p>
+	}
+	if s.Masked {
+		<p class="mt-1 text-xs text-warning">A command-line option overrides the value saved here while this run lasts.</p>
+	}
+	if s.Error != "" {
+		<p id={ fieldID(s.Key, "error") } role="alert" class="mt-1 text-xs text-destructive">{ s.Error }</p>
+	}
+}
+
+// prefText is a setting typed in, which saves when the field is left or Enter is pressed. A
+// number or a length of time is typed in the same way and checked by the server.
+templ prefText(s fieldView) {
+	<form
+		id={ fieldID(s.Key, "form") }
+		data-key={ s.Key }
+		class="group/setting"
+		hx-post={ prefURL(ctx, s.Key) }
+		hx-trigger="change"
+		hx-swap="none"
+		x-on:submit.prevent="$el.querySelector('input[type=text]')?.blur()"
+	>
+		@prefHead(s, fieldID(s.Key, "input"))
+		<input
+			id={ fieldID(s.Key, "input") }
+			type="text"
+			name={ settingValueField }
+			value={ s.Current() }
+			autocomplete="off"
+			spellcheck="false"
+			if s.Kind == settings.KindNumber {
+				inputmode="numeric"
+			}
+			data-setting
+			class={ inputClass, settingBusy, templ.KV("sm:max-w-40", s.Kind == settings.KindNumber || s.Kind == settings.KindDuration) }
+			aria-invalid={ s.invalid() }
+			aria-describedby={ s.describedBy() }
+		/>
+		@prefFoot(s, nil)
+	</form>
+}
+
+// prefSwitch is a setting that's on or off. Unchecked, a checkbox sends nothing, so a hidden
+// field ahead of it sends false, and the server takes the last value sent.
+templ prefSwitch(s fieldView) {
+	<form
+		id={ fieldID(s.Key, "form") }
+		data-key={ s.Key }
+		class="group/setting"
+		hx-post={ prefURL(ctx, s.Key) }
+		hx-trigger="change"
+		hx-swap="none"
+	>
+		<input type="hidden" name={ settingValueField } value="false"/>
+		<label class={ "flex cursor-pointer items-start gap-3", settingBusy }>
+			<input
+				id={ fieldID(s.Key, "input") }
+				type="checkbox"
+				role="switch"
+				name={ settingValueField }
+				value="true"
+				checked?={ s.On() }
+				data-setting
+				class="peer sr-only"
+				aria-describedby={ s.describedBy() }
+			/>
+			<span
+				aria-hidden="true"
+				class="relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-muted transition-colors peer-checked:bg-primary/70 peer-focus-visible:ring-2 peer-focus-visible:ring-ring after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:bg-foreground after:transition-transform peer-checked:after:translate-x-4"
+			></span>
+			<span class="flex items-center gap-2 text-sm font-medium">
+				{ s.Label }
+				@icon.LoaderCircle(icon.Props{Size: 14, Class: settingSpinner, Attributes: templ.Attributes{"aria-hidden": "true"}})
+			</span>
+		</label>
+		<div class="pl-12">
+			if s.Help != "" {
+				<p id={ fieldID(s.Key, "help") } class="mt-0.5 text-xs text-foreground/70">{ s.Help }</p>
+			}
+			@prefFoot(s, nil)
+		</div>
+	</form>
+}
+
+// prefChoice is one of a few values, as a row of cards.
+templ prefChoice(s fieldView) {
+	<form
+		id={ fieldID(s.Key, "form") }
+		data-key={ s.Key }
+		class="group/setting"
+		hx-post={ prefURL(ctx, s.Key) }
+		hx-trigger={ choiceTrigger }
+		hx-swap="none"
+	>
+		@prefHead(s, "")
+		<div role="radiogroup" aria-labelledby={ fieldID(s.Key, "label") } aria-describedby={ s.describedBy() } class={ settingBusy }>
+			@choiceCards(settingValueField, choiceSegmented, s.choiceOptions(s.Items()), templ.Attributes{"data-setting": true})
+		</div>
+		@prefFoot(s, nil)
+	</form>
+}
+
+// prefChecks is any number of several values, as a row of boxes. Many of them (the hours of the
+// day) are small boxes, and a few (the notifiers) are as wide as the cards beside them.
+templ prefChecks(s fieldView) {
+	<form
+		id={ fieldID(s.Key, "form") }
+		data-key={ s.Key }
+		class="group/setting"
+		hx-post={ prefURL(ctx, s.Key) }
+		hx-trigger="change delay:600ms"
+		hx-swap="none"
+	>
+		@prefHead(s, "")
+		<div role="group" aria-labelledby={ fieldID(s.Key, "label") } aria-describedby={ s.describedBy() } class={ settingBusy }>
+			@checkCards(settingValueField, s.choiceOptions(s.Items()), len(s.Choices) > 6, templ.Attributes{"data-setting": true})
+		</div>
+		@prefFoot(s, nil)
+	</form>
+}
+
+// checkCards are the checkboxes of a list of choices that may be left empty, each in a card
+// that shows whether it's checked. The hidden empty value ahead of them means the form names
+// the field even with none checked, so a save always says which setting it's for. compact
+// makes the cards small, for a long list.
+templ checkCards(name string, options []choice, compact bool, attrs templ.Attributes) {
+	<input type="hidden" name={ name } value=""/>
+	<div class={ "grid gap-2", templ.KV("grid-cols-[repeat(auto-fill,minmax(4rem,1fr))] gap-1.5", compact), templ.KV(choiceColumns(len(options)), !compact) }>
+		for _, o := range options {
+			<label class="flex min-w-0 cursor-pointer items-center justify-center rounded-lg border border-border px-1.5 py-2 text-center text-sm font-medium transition-colors hover:bg-accent/40 has-checked:border-primary/40 has-checked:bg-accent/60 has-focus-visible:ring-2 has-focus-visible:ring-ring">
+				<input
+					type="checkbox"
+					name={ name }
+					value={ o.Value }
+					checked?={ o.Checked }
+					class="sr-only"
+					{ attrs... }
+				/>
+				<span>{ o.Label }</span>
+			</label>
+		}
+	</div>
+}
+
+// prefOrdered is a list whose order matters, such as which provider to ask first: a box for
+// each choice and buttons to move it. Moving a choice saves like checking one does. A choice
+// that's left unchecked isn't in the list.
+templ prefOrdered(s fieldView) {
+	<form
+		id={ fieldID(s.Key, "form") }
+		data-key={ s.Key }
+		class="group/setting"
+		x-data="orderedList"
+		hx-post={ prefURL(ctx, s.Key) }
+		hx-trigger="change delay:500ms"
+		hx-swap="none"
+	>
+		@prefHead(s, "")
+		<input type="hidden" name={ settingValueField } value=""/>
+		{{ many := len(s.Choices) > 1 }}
+		<ul role="group" aria-labelledby={ fieldID(s.Key, "label") } aria-describedby={ s.describedBy() } class={ "grid grid-cols-1 gap-2", settingBusy }>
+			for i, c := range s.orderedChoices() {
+				<li id={ fieldID(s.Key, "item-"+c.Value) } class="flex items-center gap-2 rounded-lg border border-border px-3 py-2">
+					<label class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-sm font-medium">
+						<input type="checkbox" name={ settingValueField } value={ c.Value } checked?={ c.Checked } data-setting class="size-4 shrink-0 accent-primary"/>
+						<span class="min-w-0 truncate">{ c.Label }</span>
+					</label>
+					if many {
+						@moveButton("Move "+c.Label+" up", -1, i == 0, icon.ArrowUp)
+						@moveButton("Move "+c.Label+" down", 1, i == len(s.Choices)-1, icon.ArrowDown)
+					}
+				</li>
+			}
+		</ul>
+		@prefFoot(s, nil)
+	</form>
+}
+
+templ moveButton(label string, dir int, disabled bool, ic func(...icon.Props) templ.Component) {
+	@button.Button(button.Props{
+		Variant:  button.VariantGhost,
+		Size:     button.SizeIconSm,
+		Class:    "shrink-0 text-foreground/80",
+		Disabled: disabled,
+		Attributes: templ.Attributes{
+			"aria-label":   label,
+			"title":        label,
+			"data-move":    strconv.Itoa(dir),
+			"x-on:click":   "move($el)",
+			"data-setting": true,
+		},
+	}) {
+		@ic(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
+	}
+}
+
+// prefRange is the defaults for a new series: resolutions and dynamic range, the same boxes
+// the series' own settings have, and the warnings that depend on what's checked in both.
+templ prefRange(d *pageSettings) {
+	<div data-range class="grid grid-cols-1 gap-5">
+		@prefToggles(d.field("defaults.resolutions"), resolutionChoices, "At least one resolution is needed")
+		@prefToggles(d.field("defaults.dynamic_range"), dynamicRangeChoices, "At least one dynamic range is needed")
+		@rangeNotes()
+	</div>
+}
+
+// prefToggles is a list chosen from a row of boxes, none of which may be left out of all of
+// them. The page can't order them, so they're always written in the order they're offered.
+templ prefToggles(s fieldView, options []choice, lone string) {
+	<form
+		id={ fieldID(s.Key, "form") }
+		data-key={ s.Key }
+		class="group/setting"
+		hx-post={ prefURL(ctx, s.Key) }
+		hx-trigger={ choiceTrigger }
+		hx-swap="none"
+	>
+		@prefHead(s, "")
+		<div role="group" aria-labelledby={ fieldID(s.Key, "label") } aria-describedby={ s.describedBy() } class={ settingBusy }>
+			@toggleCards(settingValueField, markToggled(options, s.Items()), lone, templ.Attributes{"data-setting": true})
+		</div>
+		@prefFoot(s, nil)
+	</form>
+}
+
+// prefLanguage is a language picked from the list the pickers elsewhere offer.
+templ prefLanguage(s fieldView) {
+	<form
+		id={ fieldID(s.Key, "form") }
+		data-key={ s.Key }
+		class="group/setting"
+		hx-post={ prefURL(ctx, s.Key) }
+		hx-trigger="change"
+		hx-swap="none"
+	>
+		@prefHead(s, fieldID(s.Key, "input"))
+		<select
+			id={ fieldID(s.Key, "input") }
+			name={ settingValueField }
+			data-setting
+			class={ inputClass, settingBusy, "sm:max-w-xs" }
+			aria-invalid={ s.invalid() }
+			aria-describedby={ s.describedBy() }
+		>
+			for _, o := range s.languageOptions() {
+				<option value={ o.Value } selected?={ strings.EqualFold(o.Value, s.Current()) }>{ o.Label }</option>
+			}
+		</select>
+		@prefFoot(s, nil)
+	</form>
+}
+
+// prefAudio is the audio preference, in the picker the series settings use. It saves once its
+// list has closed (see audioField).
+templ prefAudio(s fieldView) {
+	<form
+		id={ fieldID(s.Key, "form") }
+		data-key={ s.Key }
+		class="group/setting"
+		x-data="audioField"
+		hx-post={ prefURL(ctx, s.Key) }
+		hx-trigger={ audioTrigger }
+		hx-swap="none"
+		x-on:combobox-open-change="opened($event)"
+		x-on:change="chosen($event)"
+		x-on:focusin="focus(true, $event)"
+		x-on:focusout="focus(false, $event)"
+		x-on:htmx:after:swap.document="resync()"
+		x-on:submit.prevent="$el.querySelector('input[type=text]')?.blur()"
+	>
+		@prefHead(s, fieldID(s.Key, "input"))
+		<div class={ settingBusy }>
+			@audioPickerInput(newAudioPicker(fieldID(s.Key, "list"), fieldID(s.Key, "input"), settingValueField, s.Current(), "", "Choose languages"), s.describedBy())
+		</div>
+		@prefFoot(s, nil)
+	</form>
+}
+
+// prefTemplate is a naming template. It saves with a button, since a template is worth
+// seeing the result of first: the examples under it follow what's typed, and the button stays
+// off while the template doesn't work. The examples are the field's own, so the next push
+// leaves them alone while the field has an edit in it.
+templ prefTemplate(s fieldView) {
+	<form
+		id={ fieldID(s.Key, "form") }
+		data-key={ s.Key }
+		class="group/setting"
+		x-data="templateField"
+		data-saved={ s.Text }
+		data-preview-url={ string(href(ctx, "/settings/naming/preview")) }
+		data-preview-id={ fieldID(s.Key, "preview") }
+		hx-post={ prefURL(ctx, s.Key) }
+		hx-swap="none"
+		x-on:input="typed()"
+		x-on:htmx:after:swap.document="settle()"
+	>
+		@prefHead(s, fieldID(s.Key, "input"))
+		<div class={ "flex gap-2", settingBusy }>
+			<input
+				id={ fieldID(s.Key, "input") }
+				type="text"
+				name={ settingValueField }
+				value={ s.Current() }
+				autocomplete="off"
+				spellcheck="false"
+				data-setting
+				x-ref="input"
+				class={ inputClass, "min-w-0 flex-1 font-mono" }
+				aria-invalid={ s.invalid() }
+				aria-describedby={ strings.TrimSpace(s.describedBy() + " " + fieldID(s.Key, "preview")) }
+			/>
+			@button.Button(button.Props{
+				Type:     button.TypeSubmit,
+				Variant:  button.VariantSecondary,
+				Disabled: true,
+				Attributes: templ.Attributes{
+					":disabled": "!canSave",
+				},
+			}) {
+				Save
+			}
+		</div>
+		// The outer element is what's marked as the field's own while it has an edit, which
+		// keeps a push from replacing the examples. The preview's answer goes into the inner
+		// one, since a morph skips an element that's marked, and that one mustn't be.
+		<div x-ref="preview" class="mt-2" aria-live="polite">
+			<div id={ fieldID(s.Key, "preview") }>
+				@namingExamplesView(s.Naming)
+			</div>
+		</div>
+		@prefFoot(s, nil)
+	</form>
+}
+
+// namingExamplesView is the example episodes named with a template, or why it can't name them.
+templ namingExamplesView(n namingView) {
+	if n.Err != "" {
+		<p data-preview-error role="alert" class="text-xs text-destructive">{ n.Err }</p>
+	} else if len(n.Examples) > 0 {
+		<ul class="grid grid-cols-1 gap-2" aria-label="Examples">
+			for _, e := range n.Examples {
+				<li class="min-w-0">
+					<span class="block text-xs text-muted-foreground">{ exampleLabel(e) }</span>
+					<code class="mt-0.5 block rounded bg-muted px-2 py-1 font-mono text-xs break-all text-foreground/90">{ e.Path }</code>
+				</li>
+			}
+		</ul>
+	}
+}
+
+// prefSecret is a password or a PIN. It only says whether there's one, since its value never
+// leaves the server. Replace opens a field for the new one, which saves when Enter is pressed
+// or the field is left, and is never given a value to start from.
+templ prefSecret(s fieldView) {
+	<div x-data="secretField">
+		<div class="mb-1 flex items-center gap-1.5 text-sm font-medium">
+			<span id={ fieldID(s.Key, "label") }>{ s.Label }</span>
+		</div>
+		if s.Help != "" {
+			<p id={ fieldID(s.Key, "help") } class="mb-1.5 text-xs text-foreground/70">{ s.Help }</p>
+		}
+		<div class="flex flex-wrap items-center gap-2">
+			<span
+				data-secret-state
+				class={ "rounded-md px-2 py-1 text-sm", templ.KV("bg-muted text-foreground", s.IsSet), templ.KV("text-muted-foreground", !s.IsSet) }
+			>{ s.secretState() }</span>
+			<button
+				type="button"
+				x-show="!open"
+				x-on:click="start()"
+				class="rounded-md border border-input px-2.5 py-1 text-sm outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring"
+			>
+				if s.IsSet {
+					Replace
+					<span class="sr-only">{ " " + s.Label }</span>
+				} else {
+					Set
+					<span class="sr-only">{ " " + s.Label }</span>
+				}
+			</button>
+			<form
+				id={ fieldID(s.Key, "form") }
+				data-key={ s.Key }
+				x-cloak
+				x-show="open"
+				class="group/setting flex min-w-0 flex-1 items-center gap-2"
+				hx-post={ prefURL(ctx, s.Key) }
+				hx-trigger="secret-save"
+				hx-swap="none"
+				x-on:submit.prevent="commit()"
+				x-on:htmx:after:request="saved($event)"
+			>
+				<input
+					id={ fieldID(s.Key, "input") }
+					type="password"
+					name={ settingValueField }
+					autocomplete="new-password"
+					spellcheck="false"
+					placeholder="New value"
+					data-setting
+					data-secret-input
+					x-ref="input"
+					x-on:keydown.enter.prevent="commit()"
+					x-on:keydown.escape.prevent="cancel()"
+					x-on:blur="commit($event)"
+					class={ inputClass, "min-w-0 flex-1", settingBusy }
+					aria-labelledby={ fieldID(s.Key, "label") }
+					aria-invalid={ s.invalid() }
+					aria-describedby={ s.describedBy() }
+				/>
+				// Pressing it mustn't take focus from the field, which would save what's typed
+				// before the click is heard.
+				<button
+					type="button"
+					x-on:mousedown.prevent
+					x-on:click="cancel()"
+					class="rounded-md px-2 py-1 text-sm text-foreground/80 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+				>Cancel</button>
+			</form>
+		</div>
+		@prefFoot(s, nil)
+	</div>
+}
+
+// prefTVDir is the TV folder. Changing it stops downloads and leaves files behind, so it
+// asks first, with what that comes to (see tvdirField). That goes for taking the stored one
+// away as well.
+templ prefTVDir(s fieldView) {
+	<div x-data="tvdirField" data-impact-url={ string(href(ctx, "/settings/tvdir")) }>
+		<form
+			id={ fieldID(s.Key, "form") }
+			data-key={ s.Key }
+			class="group/setting"
+			data-saved={ s.Text }
+			hx-post={ prefURL(ctx, s.Key) }
+			hx-trigger="ask-done"
+			hx-swap="none"
+			x-on:submit.prevent="ask($el)"
+		>
+			@prefHead(s, fieldID(s.Key, "input"))
+			<div class={ "flex gap-2", settingBusy }>
+				<input
+					id={ fieldID(s.Key, "input") }
+					type="text"
+					name={ settingValueField }
+					value={ s.Current() }
+					autocomplete="off"
+					spellcheck="false"
+					data-setting
+					class={ inputClass, "min-w-0 flex-1 font-mono" }
+					aria-invalid={ s.invalid() }
+					aria-describedby={ s.describedBy() }
+				/>
+				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantSecondary}) {
+					Save
+				}
+			</div>
+			@prefFoot(s, templ.Attributes{"hx-trigger": "ask-done", "x-on:click": "ask($el)"})
+		</form>
+	</div>
+}
+
+// startupValues are the settings that are only read when Stagehand starts, which the page shows
+// but can't change, and which build is running.
+templ startupValues(d *pageSettings) {
+	<div class="grid grid-cols-1 gap-4 border-t border-border pt-5">
+		<div>
+			<h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Startup values</h3>
+			<p class="mt-1 text-xs text-foreground/70">
+				These are read once when Stagehand starts, so they're set in the config file and a change
+				needs a restart.
+			</p>
+		</div>
+		<dl class="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
+			for _, def := range readOnlyDefs() {
+				{{ s := d.field(def.Key) }}
+				<div class="min-w-0">
+					<dt class="text-sm font-medium">{ s.Label }</dt>
+					<dd class="mt-0.5 text-sm break-all text-foreground/90">
+						<span id={ fieldID(s.Key, "value") }>{ s.readOnlyText() }</span>
+					</dd>
+					<dd class="text-xs text-muted-foreground">
+						<code>{ s.Key }</code>
+						· Set in the config file
+					</dd>
+				</div>
+			}
+		</dl>
+		<p class="text-sm text-muted-foreground" id="build-info">
+			Stagehand { d.build.Version }, built { d.build.Built }.
+		</p>
+	</div>
+}
+
+// settingTestRow is the button that tries out the settings above it with what's in their
+// fields, saved or not, and says how it went beside the button. A test that fails is an
+// error toast instead.
+templ settingTestRow(t settingsTest) {
+	<div
+		class="flex flex-wrap items-center gap-3"
+		x-data="settingTest"
+		data-url={ string(href(ctx, "/settings/test/"+t.Name)) }
+		data-prefix={ t.Prefix }
+		data-result={ "test-" + t.Name + "-result" }
+	>
+		@button.Button(button.Props{
+			Variant: button.VariantOutline,
+			Class:   "[&.htmx-request]:pointer-events-none [&.htmx-request]:opacity-70",
+			// Pressing it mustn't take focus from a secret's field, whose typed value the test
+			// uses and which would otherwise be saved by leaving it, tested or not.
+			Attributes: templ.Attributes{
+				"x-on:click":             "run($el)",
+				"data-keeps-secret":      true,
+				"x-on:mousedown.prevent": "",
+			},
+		}) {
+			@icon.LoaderCircle(icon.Props{Class: "hidden animate-spin group-[.htmx-request]/button:inline-block", Attributes: templ.Attributes{"aria-hidden": "true"}})
+			{ t.Label }
+		}
+		<span id={ "test-" + t.Name + "-result" } role="status" aria-live="polite" class="min-w-0 text-sm"></span>
+	</div>
+}
+
+// testResultView is what a test said, in the colour of how it went.
+templ testResultView(text string, failed bool) {
+	<span class={ "break-words", templ.KV("text-destructive", failed), templ.KV("text-state-done", !failed) }>{ text }</span>
+}
+
+// exportDialog shows the stored settings as a config file fragment to copy. Secrets are left
+// out unless asked for, and nothing is fetched until the dialog opens (see settingsExport).
+templ exportDialog() {
+	@dialog.Dialog(dialog.Props{ID: exportDialogID}) {
+		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-2xl"}) {
+			<div
+				x-data="settingsExport"
+				x-on:dialog-open-change.document="opened($event)"
+				data-url={ string(href(ctx, "/settings/export")) }
+				class="grid min-w-0 gap-4"
+			>
+				@dialog.Header() {
+					@dialog.Title() {
+						Copy as YAML
+					}
+					@dialog.Description() {
+						The settings saved here, as a fragment of the config file. Paste it into the file to keep
+						them there.
+					}
+				}
+				<label class="flex items-center gap-2 text-sm">
+					<input id="export-secrets" name="secrets" type="checkbox" x-ref="box" x-on:change="load()" class="size-4 accent-primary"/>
+					Include secrets
+				</label>
+				<p x-cloak x-show="secrets" class="text-xs text-warning" role="status">
+					This includes passwords and PINs. Paste it only where you'd paste a password.
+				</p>
+				<textarea
+					x-ref="out"
+					readonly
+					rows="14"
+					spellcheck="false"
+					aria-label="The settings as YAML"
+					class="w-full resize-y rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"
+				></textarea>
+				<p x-cloak x-show="failure" x-text="failure" role="alert" class="text-xs text-destructive"></p>
+				@dialog.Footer() {
+					@button.Button(button.Props{Variant: button.VariantOutline, Attributes: dialog.CloseFor(exportDialogID)}) {
+						Close
+					}
+					@button.Button(button.Props{
+						Variant:    button.VariantSecondary,
+						Attributes: templ.Attributes{"x-on:click": "copy()"},
+					}) {
+						@icon.Copy(icon.Props{Attributes: templ.Attributes{"aria-hidden": "true"}})
+						<span x-text="copied ? 'Copied' : 'Copy'">Copy</span>
+					}
+				}
+			</div>
+		}
+	}
+}
