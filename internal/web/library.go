@@ -152,6 +152,12 @@ func seriesHref(ctx context.Context, id int64) templ.SafeURL {
 	return href(ctx, "/series/"+strconv.FormatInt(id, 10))
 }
 
+// episodeHref is an episode's place on its series' page: the page opens at the episode, with
+// its season open.
+func episodeHref(ctx context.Context, seriesID, episodeID int64) templ.SafeURL {
+	return href(ctx, "/series/"+strconv.FormatInt(seriesID, 10)+"?"+episodeParam+"="+strconv.FormatInt(episodeID, 10))
+}
+
 // lower is a name as the filter compares it.
 func lower(s string) string { return strings.ToLower(s) }
 

@@ -122,6 +122,12 @@ type seriesView struct {
 	Have, Wanted, NotFound, Unusable int
 	Seasons                          []seasonView
 	Now                              time.Time
+	// Target is the episode the page was asked to land on, which is zero when it wasn't asked
+	// or the episode isn't on the page.
+	Target int64
+	// Landing says the view is for the page's own response, where the target's row is drawn
+	// with its ring already on.
+	Landing bool
 	// Refreshing, Checking and Switching say this series is being refreshed, checked, or
 	// switched to another provider.
 	Refreshing, Checking, Switching bool
@@ -133,9 +139,15 @@ type seasonView struct {
 	// Current marks the season open by default: the one with the next episode to air, or if
 	// none is to come, the latest aired.
 	Current bool
-	Rows    []seriesRow
-	Counts  []familyCount
+	// Targeted marks the season holding the episode the page lands on, which opens as well.
+	Targeted bool
+	Rows     []seriesRow
+	Counts   []familyCount
 }
+
+// Open is whether the season renders open: it's the current one, or it holds the episode the
+// page lands on.
+func (s seasonView) Open() bool { return s.Current || s.Targeted }
 
 // DOMID is the season's element.
 func (s seasonView) DOMID() string { return "season-" + strconv.Itoa(s.Number) }
@@ -261,9 +273,44 @@ func (r seriesRow) Version() string {
 	return r.Release
 }
 
-func newSeriesView(m *manager.Manager, id int64, d *manager.SeriesDetail) seriesView {
+// landedMarkerID is the element at the end of a series page that lands on an episode, which the
+// browser is asked to wait for before painting.
+const landedMarkerID = "series-landed"
+
+// expectID is the element a series page's head asks the browser to hold the first paint for:
+// the landing marker when the page lands on an episode (target isn't zero), and none otherwise.
+func expectID(target int64) string {
+	if target == 0 {
+		return ""
+	}
+	return landedMarkerID
+}
+
+// episodeParam is the series page's query parameter naming an episode to land on.
+const episodeParam = "episode"
+
+// episodeTarget is the episode a series page's query asks to land on, or zero when it asks for
+// none or one that isn't among the series' episodes (another series', one since removed or
+// renumbered). Those just open the page.
+func episodeTarget(d *manager.SeriesDetail, q url.Values) int64 {
+	id, err := strconv.ParseInt(q.Get(episodeParam), 10, 64)
+	if err != nil || id <= 0 {
+		return 0
+	}
+	for _, f := range d.Facts.Episodes {
+		if f.Episode.ID == id {
+			return id
+		}
+	}
+	return 0
+}
+
+// newSeriesView builds a series' page view. target is the episode to land on, if any (see
+// episodeTarget): its season renders open, so the page is already laid out as it will be when
+// the client scrolls to the row.
+func newSeriesView(m *manager.Manager, id int64, d *manager.SeriesDetail, target int64) seriesView {
 	s := d.Series
-	v := seriesView{ID: id, Now: d.Facts.Now}
+	v := seriesView{ID: id, Now: d.Facts.Now, Target: target}
 	v.Series, v.Detail = s, d
 	v.Banner = seriesBanner{Shown: d.Banner != "", Hash: d.Banner}
 	v.Status, v.StatusFamily = seriesStatusLabel(s)
@@ -306,6 +353,11 @@ func newSeriesView(m *manager.Manager, id int64, d *manager.SeriesDetail) series
 		}
 	}
 	v.Seasons = groupSeasons(rows, currentSeason(d.Facts.Episodes, d.Facts.Now, s.Schedule()))
+	if target > 0 {
+		for i, sn := range v.Seasons {
+			v.Seasons[i].Targeted = slices.ContainsFunc(sn.Rows, func(r seriesRow) bool { return r.Facts.Episode.ID == target })
+		}
+	}
 	return v
 }
 
@@ -458,7 +510,8 @@ func seriesViewFor(ctx context.Context, v *view, id int64) (*seriesView, error) 
 	if err != nil || d == nil {
 		return nil, err
 	}
-	sv := newSeriesView(v.m, id, d)
+	sv := newSeriesView(v.m, id, d, episodeTarget(d, v.query))
+	sv.Landing = v.landing
 	return &sv, nil
 }
 
@@ -560,6 +613,7 @@ func (w *Web) handleSeries(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := newView(w.manager, r.URL.Query())
+	v.landing = true
 	d, err := v.Series(r.Context(), id)
 	if err == nil && d == nil {
 		w.render(rw, r, http.StatusNotFound, notFoundPage(r.URL.Path))
@@ -583,7 +637,7 @@ func (w *Web) handleSeries(rw http.ResponseWriter, r *http.Request) {
 		}
 		content[rg.id] = c
 	}
-	w.render(rw, r, http.StatusOK, seriesPage(page{Title: d.Series.Name, Section: sectionLibrary}, id, content))
+	w.render(rw, r, http.StatusOK, seriesPage(page{Title: d.Series.Name, Section: sectionLibrary, Expect: expectID(episodeTarget(d, r.URL.Query()))}, id, episodeTarget(d, r.URL.Query()), content))
 }
 
 // settingsView is the series' settings as the form shows them. Values and Errors hold what

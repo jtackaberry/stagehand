@@ -23,6 +23,9 @@ type page struct {
 	// Title is the page's heading, and the document title before " · Stagehand".
 	Title   string
 	Section section
+	// Expect is the id of an element the page's head asks the browser to wait for before it
+	// first paints, for a page that scrolls itself as it loads. Empty asks for nothing.
+	Expect string
 }
 
 type navEntry struct {

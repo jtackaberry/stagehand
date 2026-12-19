@@ -103,8 +103,9 @@ func versionProgressID(candidateID int64) string {
 // versionsView is what the dialog's templates render from: the manager's answer, with each
 // version's display worked out.
 type versionsView struct {
-	ID     int64
-	Series string
+	ID       int64
+	SeriesID int64
+	Series   string
 	Code   string
 	Title  string
 	State  manager.EpisodeState
@@ -164,7 +165,7 @@ func (v versionsView) HasCurrent() bool {
 func newVersionsView(ev *manager.EpisodeVersions) versionsView {
 	f := ev.Facts
 	v := versionsView{
-		ID: f.Episode.ID, Series: f.Series, Code: displayCode(f), Title: f.Episode.Name, State: ev.State,
+		ID: f.Episode.ID, SeriesID: f.Episode.SeriesID, Series: f.Series, Code: displayCode(f), Title: f.Episode.Name, State: ev.State,
 		Now: ev.Shared.Now, Pinned: ev.Pinned, CanSkip: ev.CanSkip, Searching: ev.Searching, Queue: f.Queue,
 		LastSearched: f.LastSearched,
 	}

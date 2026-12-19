@@ -14,6 +14,13 @@ const longPress = 500;
 /** How far a finger may wander, in pixels, before a press counts as a scroll instead. */
 const pressSlop = 10;
 
+/**
+ * How long the ring on a linked-to episode lasts, in milliseconds. It's the length of the
+ * ring's animation in the stylesheet (.ep-ring), which ends on its own: this only clears the
+ * state that holds the ring, and is the whole of the ring for reduced motion, which has none.
+ */
+const ringDuration = 800;
+
 /** Touch screens get the touch design, decided by the primary pointer, as on Downloads. */
 const coarse = window.matchMedia('(pointer: coarse)');
 
@@ -153,10 +160,70 @@ document.addEventListener('alpine:init', () => {
     press: null,
     /** Whether a long press just selected a row, so the click that ends it does nothing. */
     swallowClick: false,
+    /**
+     * The episode id whose row is ringed, empty when none is. The rows bind their ring to this,
+     * so a push that morphs them doesn't strip it.
+     */
+    ring: '',
+    /**
+     * The episode id whose title shows it was landed on, empty when none does. The title is
+     * focused when the page lands, and takes an underline in place of its focus ring while it
+     * keeps that focus. Bound by the rows like the ring, for the same reason.
+     */
+    landed: '',
 
     init() {
       this.$watch('selected', () => this.paint());
       this.sync();
+      // The episode to land on is read once. The server has opened its season already, so by
+      // the next tick the row is where it will stay. The ring's state is set now, before the
+      // rows' bindings first run: the server drew the ring on the row (its first paint is
+      // before this script started), and a binding that found the state empty would take it
+      // off, and have it start again from the beginning in land(). The landed title is the
+      // same: the server drew it underlined.
+      const target = this.$el.dataset.target;
+      if (target) {
+        this.ring = target;
+        this.landed = target;
+        this.$nextTick(() => this.land(target));
+      }
+    },
+
+    /**
+     * Drops the landed title's underline when it loses focus, and the ordinary focus ring
+     * applies to it again.
+     *
+     * @param {FocusEvent} ev
+     */
+    focusOut(ev) {
+      if (!this.landed || !(ev.target instanceof Element)) return;
+      if (ev.target.closest('li')?.dataset.id === this.landed) this.landed = '';
+    },
+
+    /**
+     * Finishes landing on an episode a link named: lets the ring it already has run out. An
+     * episode with no row has its ring and underline dropped. It doesn't scroll or focus. The
+     * page was scrolled to the row, and its title focused, as it loaded (the row's scroll
+     * margin keeps it clear of the top bar), and this runs once Alpine has started, which on a
+     * long page is well after the user may have scrolled on or clicked elsewhere, and doing
+     * either here would take them back.
+     *
+     * @param {string} id
+     */
+    land(id) {
+      const row = document.getElementById(`ep-${id}`);
+      if (!row) {
+        this.ring = '';
+        this.landed = '';
+        return;
+      }
+      // The ring began with the first paint, which is before this runs, so it has that much
+      // less to go. Browsers that don't report a first paint count from now.
+      const painted = performance.getEntriesByType('paint')[0]?.startTime ?? performance.now();
+      const left = Math.max(0, ringDuration - (performance.now() - painted));
+      setTimeout(() => {
+        if (this.ring === id) this.ring = '';
+      }, left);
     },
 
     /**

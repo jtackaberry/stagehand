@@ -150,6 +150,8 @@ type view struct {
 	series     *manager.SeriesDetail
 	seriesErr  error
 	seriesRead bool
+	// landing says this is the page's own response, not a push from its stream.
+	landing bool
 }
 
 func newView(m *manager.Manager, query url.Values) *view {

@@ -28,6 +28,11 @@ templ layout(p page) {
 			<link rel="icon" href={ asset(ctx, "img/favicon.ico") } sizes="48x48"/>
 			<link rel="icon" href={ asset(ctx, "img/favicon.svg") } type="image/svg+xml" sizes="any"/>
 			<link rel="stylesheet" href={ asset(ctx, "css/output.css") }/>
+			// Holds the first paint until the element is in, in browsers that can (the others
+			// ignore it, and paint as they please).
+			if p.Expect != "" {
+				<link rel="expect" href={ "#" + p.Expect } blocking="render"/>
+			}
 			<script src={ asset(ctx, "vendor/htmx.js") }></script>
 			// htmx 4 extensions register themselves when their script runs, so they must
 			// follow htmx.js. alpine-compat makes morphs Alpine-aware: before a node is

@@ -301,6 +301,87 @@
   display: none;
 }
 
+/* The ring on an episode a link took the page to. It's the active colour, which the selection's
+   tint (primary) never is, so the two can be told apart when a ringed row is selected too. It
+   pulses outward once and fades, over the time series.js holds the ring's state for
+   (ringDuration), which then clears. With reduced motion there's no pulse and no fade: the ring
+   just shows for as long as the state does.
+
+   The ring is two outlines drawn by the row's pseudo-elements, which only change opacity: the
+   ring itself, hugging the row, and a halo just outside it that flashes. The pulse is a
+   box-shadow's spread in the obvious version, but that repaints on the main thread, and the
+   page is busy there just as it's landed on (starting Alpine, then morphing in the stream's
+   first push, some 400 ms on a long series), which froze the animation partway. Opacity runs
+   on the compositor, so it plays through. The ring is the 3px outside the row's edge, and the
+   halo the 3px outside that. */
+@keyframes ep-ring-core {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes ep-ring-halo {
+  0% {
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.7;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+.ep-ring {
+  position: relative;
+}
+.ep-ring::before,
+.ep-ring::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  border: 3px solid var(--state-active);
+  opacity: 0;
+  will-change: opacity;
+}
+/* Insets are measured from the row's padding box, inside its 1px border. */
+.ep-ring::before {
+  inset: -4px;
+  border-radius: calc(var(--radius-lg) + 3px);
+  animation: ep-ring-core 0.8s ease-out both;
+}
+.ep-ring::after {
+  inset: -7px;
+  border-radius: calc(var(--radius-lg) + 6px);
+  animation: ep-ring-halo 0.8s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ep-ring::before {
+    animation: none;
+    opacity: 1;
+  }
+  .ep-ring::after {
+    animation: none;
+  }
+}
+
+/* The title of the episode a link landed on, which the page focuses. Where a title focused from
+   the keyboard has a ring, this one has a solid underline in the ring's colour and thickness,
+   which is quieter beside the ringed row, until it loses focus. It's unlayered, so it wins over
+   the utilities that draw the ring. */
+.ep-landed {
+  box-shadow: none;
+  text-decoration: underline solid var(--ring) 2px;
+  text-underline-offset: 2px;
+  /* The title is truncated, which clips what's below its line box, and the underline reaches
+     past it. The padding makes room, and the margin takes it back, so nothing moves. */
+  padding-bottom: 3px;
+  margin-bottom: -3px;
+}
+
 /* The notes under a series' resolutions and dynamic range. Each is hidden until the boxes
    checked in its [data-range] make it apply, so they follow every click, on the Add series form
    as in the settings, without a request. A row is never empty, so "no SDR" means only HDR.

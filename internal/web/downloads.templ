@@ -157,8 +157,11 @@ const rowEnd = "sm:max-w-64 sm:justify-self-end"
 // the chip's digits on the text beside them: aligning their boxes' centres doesn't, because
 // the text's line boxes carry space above the capitals that the chip doesn't. The title gives
 // way first when space runs out, so the code stays put. The series links to its page, underlined
-// on hover, unless seriesID is zero, where the heading is on that page already or in a dialog.
-templ episodeHeading(seriesID int64, series, code, title string) {
+// on hover, unless seriesID is zero. The title links to episodeURL, the episode's place on its
+// series' page, unless that's empty. With linkCode the code links there too, as it does in the
+// versions dialog, whose heading has no row around it to click. The code's link is left out of
+// the tab order while the title's is there to take it, and is in it when there's no title.
+templ episodeHeading(seriesID int64, episodeURL templ.SafeURL, linkCode bool, series, code, title string) {
 	<div class="min-w-0">
 		<div class="flex min-w-0 items-baseline gap-3">
 			if seriesID != 0 {
@@ -166,9 +169,26 @@ templ episodeHeading(seriesID int64, series, code, title string) {
 			} else {
 				<span class="max-w-[60%] shrink-0 truncate font-medium">{ series }</span>
 			}
-			@episodeChip(code)
+			if linkCode && episodeURL != "" {
+				<a
+					href={ episodeURL }
+					class="shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+					if title != "" {
+						tabindex="-1"
+						aria-hidden="true"
+					}
+				>
+					@episodeChip(code)
+				</a>
+			} else {
+				@episodeChip(code)
+			}
 			if title != "" {
-				<span class="min-w-0 truncate text-sm text-foreground/90">{ title }</span>
+				if episodeURL != "" {
+					<a href={ episodeURL } class="min-w-0 truncate rounded-sm text-sm text-foreground/90 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{ title }</a>
+				} else {
+					<span class="min-w-0 truncate text-sm text-foreground/90">{ title }</span>
+				}
 			}
 		</div>
 		<div class="mt-1">
@@ -281,7 +301,7 @@ templ queueRowItem(r queueRow, shared manager.SharedFacts) {
 			</button>
 		</div>
 		<div class={ rowGrid }>
-			@episodeHeading(r.Facts.Episode.SeriesID, r.Facts.Series, r.Code, r.Facts.Episode.Name) {
+			@episodeHeading(r.Facts.Episode.SeriesID, episodeHref(ctx, r.Facts.Episode.SeriesID, r.Facts.Episode.ID), false, r.Facts.Series, r.Code, r.Facts.Episode.Name) {
 				if r.State.Queue != nil {
 					<div class="truncate text-xs text-muted-foreground" title={ r.State.Queue.Filename }>{ r.State.Queue.Filename }</div>
 				}
@@ -508,7 +528,7 @@ templ unfoundSection(rows []unfoundRow, now time.Time) {
 					<li id={ "u-" + strconv.FormatInt(r.Facts.Episode.ID, 10) } class={ rowShell, stateEdge(r.State) }>
 						@rowBanner(r.Facts.Episode.SeriesID, r.Banner)
 						<div class={ rowGrid }>
-							@episodeHeading(r.Facts.Episode.SeriesID, r.Facts.Series, r.Code, r.Facts.Episode.Name) {
+							@episodeHeading(r.Facts.Episode.SeriesID, episodeHref(ctx, r.Facts.Episode.SeriesID, r.Facts.Episode.ID), false, r.Facts.Series, r.Code, r.Facts.Episode.Name) {
 								<div class="text-xs text-muted-foreground">{ airDate(r.Facts.Episode.Airdate) }</div>
 							}
 							<div class={ rowEnd, templ.KV(statusOpenerClass, opensVersions(r.State)) } { statusOpener(ctx, r.Facts.Episode.ID, r.State)... }>
@@ -583,7 +603,7 @@ templ completedRowItem(r completedRow, now time.Time) {
 	<li id={ "c-" + strconv.FormatInt(r.EpisodeID, 10) } class={ rowShell }>
 		@rowBanner(r.SeriesID, r.Banner)
 		<div class={ rowGrid }>
-			@episodeHeading(r.SeriesID, r.Series, r.Code, r.Title) {
+			@episodeHeading(r.SeriesID, episodeHref(ctx, r.SeriesID, r.EpisodeID), false, r.Series, r.Code, r.Title) {
 				<div class="text-xs text-muted-foreground">{ airDate(r.Airdate) }</div>
 			}
 			if r.Deleted() {

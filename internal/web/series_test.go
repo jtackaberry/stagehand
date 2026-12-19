@@ -1,16 +1,26 @@
 package web
 
 import (
+	"context"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"go.urandom.ca/stagehand/internal/app"
+	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/manager"
+	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
+
+	_ "modernc.org/sqlite"
 )
 
 // The page opens the season with the next episode to air, or else the latest aired, and lists
@@ -176,6 +186,91 @@ func TestSettingsSummary(t *testing.T) {
 		})
 		if got := s.summary(); got != tc.want {
 			t.Errorf("%s: summary = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A series page asked for an episode renders that episode's season open, as the current one is,
+// and names the episode for the client to scroll to. An episode that isn't on the page, or
+// isn't an id at all, gets the page as it would have been.
+func TestSeriesPageLandsOnEpisode(t *testing.T) {
+	ctx := context.Background()
+	loader := config.New()
+	if _, err := loader.Load(nil, []string{
+		"database.sqlite.path=" + filepath.Join(t.TempDir(), "db.sqlite"),
+		"misc.tvdir=" + t.TempDir(), "misc.logdir=", "searchers.enabled=",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := app.Open(ctx, loader, app.Options{Migrate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := manager.New(ctx, a, manager.Options{UserAgent: "test"})
+	t.Cleanup(func() {
+		m.Close(context.Background())
+		a.Close()
+	})
+
+	// Both seasons have aired, so the later one is current and the earlier is closed.
+	r := tv.SeriesRefresh{Preferred: "a", Sources: []tv.SeriesSource{{Provider: "a", ID: "1", Info: tv.SeriesInfo{Name: "Some Show"}}}}
+	for _, ep := range []struct{ season, episode int }{{1, 1}, {2, 1}} {
+		r.Episodes.Groups = append(r.Episodes.Groups, tv.EpisodeGroup{Status: tv.StatusHave,
+			Members: []tv.ProviderEpisode{{Provider: "a", ProviderID: strconv.Itoa(ep.season), Season: ep.season, Episode: ep.episode,
+				Name: "Part", Airdate: "2020-0" + strconv.Itoa(ep.season) + "-01"}}})
+	}
+	sub := tv.Subscription{Preferred: "a", Resolutions: tv.Resolutions{tv.ResolutionHD}, DynamicRange: tv.AllDynamicRanges, Path: "Some_Show", Identifier: tv.IdentifierEpcode}
+	id, err := a.Store.AddSeries(ctx, sub, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eps, err := a.Store.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first, other int64 // An episode of season 1, and of no series at all.
+	for _, e := range eps {
+		if e.Season == 1 {
+			first = e.ID
+		}
+		other = max(other, e.ID+1000)
+	}
+
+	w := New(m, "")
+	defer w.Shutdown()
+	mux := http.NewServeMux()
+	w.Routes(mux)
+	page := func(query string) string {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/series/"+strconv.FormatInt(id, 10)+query, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: status %d", query, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	open := func(body string, season int) string {
+		m := regexp.MustCompile(`<section id="season-` + strconv.Itoa(season) + `"[^>]*data-default-open="(\w+)"`).FindStringSubmatch(body)
+		if m == nil {
+			t.Fatalf("season %d not in the page", season)
+		}
+		return m[1]
+	}
+	target := regexp.MustCompile(`id="series-page"[^>]*data-target="(\d+)"`)
+
+	plain := page("")
+	if open(plain, 2) != "true" || open(plain, 1) != "false" || target.MatchString(plain) {
+		t.Fatalf("the page with no episode asked for has season 2 open and season 1 closed, and no target")
+	}
+	landed := page("?episode=" + strconv.FormatInt(first, 10))
+	if open(landed, 1) != "true" || open(landed, 2) != "true" {
+		t.Errorf("asked for an episode of season 1, season 1 open = %s, season 2 open = %s, want both", open(landed, 1), open(landed, 2))
+	}
+	if got := target.FindStringSubmatch(landed); got == nil || got[1] != strconv.FormatInt(first, 10) {
+		t.Errorf("target = %v, want %d", got, first)
+	}
+	for _, q := range []string{"?episode=" + strconv.FormatInt(other, 10), "?episode=nonsense", "?episode=-3"} {
+		if got := page(q); open(got, 1) != "false" || open(got, 2) != "true" || target.MatchString(got) {
+			t.Errorf("%s: the page isn't the one with no episode asked for", q)
 		}
 	}
 }

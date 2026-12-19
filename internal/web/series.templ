@@ -16,20 +16,26 @@ import (
 // loads complete and the live stream keeps it so.
 //
 // Client state lives at three levels, as on the prototypes: the page component (seriesPage,
-// the selection) on an element no push swaps, a season component on each season's section
+// the selection, and the ring on the episode the page landed on) on an element no push swaps, a season component on each season's section
 // (whether it's open), and a row component on each episode (whether its details are open).
 // Sections and rows are morphed, matched by id, so their components and the
 // state in them follow them through every push.
-templ seriesPage(p page, id int64, content map[string]templ.Component) {
+templ seriesPage(p page, id int64, target int64, content map[string]templ.Component) {
 	@layout(p) {
 		<div
 			id="series-page"
 			x-data="seriesPage"
 			data-series={ strconv.FormatInt(id, 10) }
+			// The episode to land on, read once when the page starts: the page scrolls to its row,
+			// focuses it and rings it. It's left off when the episode isn't on the page.
+			if target > 0 {
+				data-target={ strconv.FormatInt(target, 10) }
+			}
 			x-on:htmx:after:swap.document="sync()"
 			x-on:keydown.escape.document="escape($event)"
 			x-on:click="click($event)"
 			x-on:click.capture="clickCapture($event)"
+			x-on:focusout="focusOut($event)"
 			x-on:pointerdown="pointerDown($event)"
 			x-on:pointermove="pointerMove($event)"
 			x-on:pointerup="pointerEnd()"
@@ -49,6 +55,26 @@ templ seriesPage(p page, id int64, content map[string]templ.Component) {
 				</div>
 				@seriesBulkBar(id)
 			</section>
+			// The page's own script can't scroll to a linked-to episode until Alpine has started,
+			// which is after the page has first been drawn at the top. This script runs as the
+			// parser reaches it, and the marker after it is what the page's head asks the browser
+			// to hold the first paint for (page.Expect), so the page is first drawn where it will
+			// stay. It sits after every season, not after the row: until the rest of the page is
+			// in, the page isn't long enough to scroll that far. A fragment in the link doesn't
+			// do it, since the browser scrolls to one only once the page has finished loading.
+			// It also focuses the row's title. This is the only scroll and the only focus: the
+			// page component does neither when it starts, since that can be long after the
+			// user has begun scrolling or has clicked elsewhere, and would take them back.
+			if target > 0 {
+				<script data-row={ "ep-" + strconv.FormatInt(target, 10) }>
+					{
+						const row = document.getElementById(document.currentScript.dataset.row)
+						row?.scrollIntoView({ block: 'start' })
+						row?.querySelector('[data-row-title]')?.focus({ preventScroll: true })
+					}
+				</script>
+				<span id={ landedMarkerID } hidden></span>
+			}
 		</div>
 	}
 }
@@ -713,7 +739,7 @@ templ seasonList(sv seriesView) {
 					class="rounded-lg border border-border bg-card/40"
 					x-data="season"
 					data-season={ strconv.Itoa(s.Number) }
-					data-default-open={ strconv.FormatBool(s.Current) }
+					data-default-open={ strconv.FormatBool(s.Open()) }
 					aria-label={ s.Label() }
 				>
 					@seasonContent(sv, s)
@@ -742,14 +768,14 @@ templ seasonContent(sv seriesView, s seasonView) {
 			type="button"
 			class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 rounded-md py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			aria-controls={ s.DOMID() + "-episodes" }
-			aria-expanded={ strconv.FormatBool(s.Current) }
+			aria-expanded={ strconv.FormatBool(s.Open()) }
 			:aria-expanded="open"
 			x-on:click="open = !open"
 		>
 			<span class="flex items-center gap-2">
 				// Object syntax, so Alpine takes the class off when the season closes even though
 				// the server rendered it.
-				<span class={ "inline-flex text-muted-foreground transition-transform", templ.KV("rotate-90", s.Current) } :class="{ 'rotate-90': open }">
+				<span class={ "inline-flex text-muted-foreground transition-transform", templ.KV("rotate-90", s.Open()) } :class="{ 'rotate-90': open }">
 					@icon.ChevronRight(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-hidden": "true"}})
 				</span>
 				<span class="font-medium">{ s.Label() }</span>
@@ -762,14 +788,14 @@ templ seasonContent(sv seriesView, s seasonView) {
 		</button>
 		<span class="shrink-0 text-xs text-primary tabular-nums" x-text={ "seasonSelected(" + n + ")" }></span>
 	</header>
-	// The current season renders open, as its component will start, so the page doesn't shift
-	// when Alpine starts. Later pushes render it the same way whatever the user has done to it,
+	// The current season, and the one holding the episode the page lands on, render open, as
+	// their components will start, so the page doesn't shift when Alpine starts. Later pushes render it the same way whatever the user has done to it,
 	// which doesn't matter: the compat extension applies the component's own open to what a
 	// push brings before it's morphed in.
 	<ul
 		id={ s.DOMID() + "-episodes" }
 		class="flex flex-col gap-1.5 px-2 pb-2"
-		x-cloak?={ !s.Current }
+		x-cloak?={ !s.Open() }
 		x-show="open"
 		aria-label={ s.Label() }
 	>
@@ -781,7 +807,9 @@ templ seasonContent(sv seriesView, s seasonView) {
 
 // seriesRowShell is an episode row's card. Unlike the Downloads rows it has no banner behind
 // it.
-const seriesRowShell = "rounded-lg border border-border bg-card px-3 py-2 data-selected:border-primary/40 data-selected:bg-accent"
+//
+// scroll-mt clears the sticky top bar, so a row scrolled to for a link isn't left under it.
+const seriesRowShell = "scroll-mt-24 rounded-lg border border-border bg-card px-3 py-2 data-selected:border-primary/40 data-selected:bg-accent"
 
 // seriesRowItem is one episode. It carries the facts the selection's bulk rules need as data
 // attributes, which the page component reads after every push. Its own component holds whether
@@ -800,9 +828,16 @@ templ seriesRowItem(sv seriesView, r seriesRow) {
 		if r.HasFile() {
 			data-file={ e.Filename }
 		}
-		class={ seriesRowShell, "group/row cursor-pointer", stateEdge(r.State) }
+		// In the page's own response the target's row has its ring on from the start, so the
+		// ring begins with the first paint and not when Alpine has started, which on a long
+		// page is a few hundred milliseconds later. Pushes leave it off: the page's state
+		// owns the ring from then on, and brings it back or not as it says.
+		class={ seriesRowShell, "group/row cursor-pointer", stateEdge(r.State), templ.KV("ep-ring", sv.Landing && sv.Target == e.ID) }
 		x-data="epRow"
 		x-on:click="toggle($event)"
+		// The ring is the page's state, not a class set on the element, so a morph that
+		// brings the server's markup back doesn't strip it halfway.
+		:class={ "{ 'ep-ring': ring === '" + r.ID() + "' }" }
 	>
 		// Centred from sm up, where the content is one line, shorter than the action buttons.
 		// On phones it stacks taller than them, and reads from the top.
@@ -822,11 +857,14 @@ templ seriesRowItem(sv seriesView, r seriesRow) {
 						// anywhere else on the row does the same, which epRow.toggle handles.
 						<button
 							type="button"
-							class="min-w-0 truncate rounded-sm text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							// On the page's own response the target's title is drawn underlined, like its
+							// row's ring, so the two begin together. Page state keeps it from then on.
+							class={ "min-w-0 truncate rounded-sm text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring", templ.KV("ep-landed", sv.Landing && sv.Target == e.ID) }
 							aria-expanded="false"
 							:aria-expanded="expanded"
 							aria-controls={ "ep-" + r.ID() + "-detail" }
 							data-row-title
+							:class={ "{ 'ep-landed': landed === '" + r.ID() + "' }" }
 							x-on:click="$event.defaultPrevented || (expanded = !expanded)"
 						>{ orDash(e.Name) }</button>
 					</div>

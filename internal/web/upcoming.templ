@@ -80,11 +80,15 @@ const upcomingScrim = "banner-scrim"
 
 // upcomingCardItem is one episode: the series' banner across the card under a gradient, its
 // poster on the left, and what the episode is and what's become of it. The card isn't one
-// link. The banner underneath is a link to the series, and the content over it lets clicks
-// through (pointer-events-none) except on what's interactive, so a click on the art goes to
-// the series and the controls stay their own.
+// link. Underneath it all is a link to the episode, over the whole card, with the banner in
+// it when there is one. The content over it lets clicks through (pointer-events-none) except
+// on what's interactive, so a click on the art or on empty space goes to the episode, and the
+// controls stay their own. The series' name links to the series. The title links to the
+// episode as well, which is the link the keyboard and a screen reader find, since the one
+// underneath is out of the tab order.
 templ upcomingCardItem(c upcomingCard, now time.Time) {
 	{{ id := "up-" + strconv.FormatInt(c.ID, 10) }}
+	{{ episode := episodeHref(ctx, c.SeriesID, c.ID) }}
 	// 46rem is the content block's width: the padding, the poster, the gap and the text column
 	// (max-w-md) come to 35.5rem, and the rest is the fade's room.
 	<li
@@ -92,8 +96,8 @@ templ upcomingCardItem(c upcomingCard, now time.Time) {
 		class="group/card relative isolate overflow-hidden rounded-lg border border-border bg-card"
 		data-muted?={ c.Muted }
 	>
-		if c.Banner.Shown {
-			<a href={ seriesHref(ctx, c.SeriesID) } tabindex="-1" aria-hidden="true" class="absolute inset-0 -z-10 block">
+		<a href={ episode } tabindex="-1" aria-hidden="true" class="absolute inset-0 -z-10 block">
+			if c.Banner.Shown {
 				<img
 					src={ seriesImageURL(ctx, c.SeriesID, "banner", c.Banner.Hash) }
 					alt=""
@@ -101,10 +105,10 @@ templ upcomingCardItem(c upcomingCard, now time.Time) {
 					decoding="async"
 					class="size-full object-cover object-center group-data-muted/card:opacity-40"
 				/>
-			</a>
-		}
+			}
+		</a>
 		<div class={ "pointer-events-none relative flex gap-3 p-3 group-data-muted/card:opacity-75 sm:w-[min(100%,46rem)]", templ.KV(upcomingScrim, c.Banner.Shown) }>
-			<a href={ seriesHref(ctx, c.SeriesID) } tabindex="-1" aria-hidden="true" class="pointer-events-auto block w-[72px] shrink-0 self-start sm:w-24">
+			<a href={ episode } tabindex="-1" aria-hidden="true" class="pointer-events-auto block w-[72px] shrink-0 self-start sm:w-24">
 				if c.Poster.Shown {
 					<img
 						src={ seriesImageURL(ctx, c.SeriesID, "poster", c.Poster.Hash) }
@@ -128,7 +132,7 @@ templ upcomingCardItem(c upcomingCard, now time.Time) {
 				<div class="mt-1 flex min-w-0 items-baseline gap-3">
 					@episodeChip(c.Code)
 					if c.Title != "" {
-						<span class="min-w-0 truncate text-sm text-foreground/90">{ c.Title }</span>
+						<a href={ episode } class="pointer-events-auto min-w-0 truncate rounded-sm text-sm text-foreground/90 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{ c.Title }</a>
 					}
 				</div>
 				<div class="mt-2 flex flex-wrap items-start gap-x-3 gap-y-1.5">

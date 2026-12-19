@@ -116,7 +116,7 @@ templ versionsContent(v versionsView) {
 templ versionsHeader(v versionsView) {
 	// The right padding keeps the heading clear of the dialog's close button.
 	<div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 pr-9">
-		@episodeHeading(0, v.Series, v.Code, v.Title) {
+		@episodeHeading(v.SeriesID, episodeHref(ctx, v.SeriesID, v.ID), true, v.Series, v.Code, v.Title) {
 			<div class="text-xs text-foreground/80">
 				if v.LastSearched.IsZero() {
 					{ "Not searched for yet" }
