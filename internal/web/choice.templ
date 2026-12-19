@@ -189,8 +189,9 @@ templ toggleCards(name string, options []choice, lone string, attrs templ.Attrib
 	</div>
 }
 
-// rangeNotes are what the resolutions and dynamic range checked call for: a warning when they
-// rarely go together, and a reminder when they skip SDR on purpose. All of it is in the markup,
+// rangeNotes are what the resolutions and dynamic range checked call for: warnings when they
+// rarely go together (or, for SD without SDR, never), and a reminder when they skip SDR on
+// purpose. All of it is in the markup,
 // and the stylesheet shows what applies to the boxes checked in the enclosing [data-range], so
 // it follows each click without a request. None of it stops a save: each choice could be what
 // the user wants.
@@ -213,6 +214,18 @@ templ rangeNotes() {
 			@alert.Description(alert.DescriptionProps{Class: "text-current/80 text-wrap md:text-wrap [&_p:not(:last-child)]:mb-1"}) {
 				<p data-range-reason="below-4k">Most HDR releases are 4K, so with only HD resolution you may find fewer results.</p>
 				<p data-range-reason="sd-hdr">SD releases almost never have HDR, so the HDR choices will rarely match anything.</p>
+			}
+		}
+		@alert.Alert(alert.Props{
+			Class:      "w-auto border-warning/40 bg-warning/10 text-warning dark:border-warning-900 dark:bg-warning-950 dark:text-warning-50",
+			Attributes: templ.Attributes{"data-range-note": "sd-sdr"},
+		}) {
+			@icon.TriangleAlert()
+			@alert.Title() {
+				SD needs standard dynamic range
+			}
+			@alert.Description(alert.DescriptionProps{Class: "text-current/80 text-wrap md:text-wrap"}) {
+				SD releases are never HDR, so SD won't match anything unless SDR is checked too.
 			}
 		}
 		@alert.Alert(alert.Props{Class: "w-auto", Attributes: templ.Attributes{"data-range-note": "skip-sdr"}}) {
