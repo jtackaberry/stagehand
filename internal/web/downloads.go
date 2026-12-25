@@ -342,14 +342,6 @@ func idsJSON(ids []string) string {
 	return string(b)
 }
 
-func idStrings(ids []int64) []string {
-	out := make([]string, len(ids))
-	for i, id := range ids {
-		out[i] = strconv.FormatInt(id, 10)
-	}
-	return out
-}
-
 // deleteText is what deleting an episode's file says it will do. It names the file and, for a
 // file holding several episodes, the others it holds, since they go with it.
 func deleteText(r completedRow) string {
