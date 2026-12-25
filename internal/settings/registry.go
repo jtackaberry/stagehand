@@ -236,9 +236,6 @@ var registry = []Def{
 	readOnly("misc.proxy.password", "Proxy password", KindSecret),
 	readOnly("database.type", "Database", KindText),
 	readOnly("database.sqlite.path", "Database file", KindText),
-	readOnly("database.postgres.url", "PostgreSQL URL", KindSecret),
-	readOnly("database.postgres.schema", "PostgreSQL schema", KindText),
-	readOnly("database.postgres.max_connections", "PostgreSQL connections", KindNumber),
 }
 
 func readOnly(key, label string, kind Kind) Def {

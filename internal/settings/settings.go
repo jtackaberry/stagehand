@@ -68,9 +68,33 @@ func (e invalidError) Is(target error) bool { return target == ErrInvalid }
 // must return quickly and must not wait on anything that reads settings.
 type Observer func(old, new config.Root)
 
+// StoredObserver hears which stored overrides were added, removed or changed, by key. That's
+// not the same as the configuration changing: a value stored that's the same as the file's or
+// the default leaves the configuration as it was, yet where the value comes from has changed,
+// and anything showing that needs to know.
+type StoredObserver func(keys []string)
+
 // change is a resolved configuration change not yet told to the observers.
 type change struct {
-	old, new config.Root
+	old, new             config.Root
+	oldStored, newStored map[string]any
+}
+
+// storedKeys are the keys whose stored row differs between two readings of the table.
+func storedKeys(a, b map[string]any) []string {
+	var keys []string
+	for k, v := range a {
+		if w, ok := b[k]; !ok || !reflect.DeepEqual(v, w) {
+			keys = append(keys, k)
+		}
+	}
+	for k := range b {
+		if _, ok := a[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // Settings resolves the configuration, layering database overrides over a snapshot of
@@ -114,8 +138,9 @@ type Settings struct {
 	// pending is a change resolved under the lock, for the observers once it's released.
 	pending *change
 
-	observersMu sync.Mutex
-	observers   []Observer
+	observersMu     sync.Mutex
+	observers       []Observer
+	storedObservers []StoredObserver
 }
 
 // New captures the loaded configuration and returns a settings layer over it.
@@ -172,6 +197,13 @@ func (s *Settings) Observe(fn Observer) {
 	s.observers = append(s.observers, fn)
 }
 
+// ObserveStored registers fn to hear which stored overrides change.
+func (s *Settings) ObserveStored(fn StoredObserver) {
+	s.observersMu.Lock()
+	defer s.observersMu.Unlock()
+	s.storedObservers = append(s.storedObservers, fn)
+}
+
 // notify tells the observers about a pending change. Deferred by every method that can
 // resolve, so it runs once the lock is released: an observer that read settings while it was
 // held would deadlock.
@@ -180,14 +212,27 @@ func (s *Settings) notify() {
 	c := s.pending
 	s.pending = nil
 	s.mu.Unlock()
-	if c == nil || reflect.DeepEqual(c.old, c.new) {
+	if c == nil {
+		return
+	}
+	keys := storedKeys(c.oldStored, c.newStored)
+	changed := !reflect.DeepEqual(c.old, c.new)
+	if !changed && len(keys) == 0 {
 		return
 	}
 	s.observersMu.Lock()
 	observers := slices.Clone(s.observers)
+	storedObservers := slices.Clone(s.storedObservers)
 	s.observersMu.Unlock()
-	for _, fn := range observers {
-		fn(c.old, c.new)
+	if changed {
+		for _, fn := range observers {
+			fn(c.old, c.new)
+		}
+	}
+	if len(keys) > 0 {
+		for _, fn := range storedObservers {
+			fn(keys)
+		}
 	}
 }
 
@@ -247,9 +292,9 @@ func (s *Settings) resolve(ctx context.Context) error {
 		// Changes that pile up before anyone is told are told as one, from the first old to
 		// the latest new.
 		if s.pending == nil {
-			s.pending = &change{old: s.resolved}
+			s.pending = &change{old: s.resolved, oldStored: s.stored}
 		}
-		s.pending.new = cfg
+		s.pending.new, s.pending.newStored = cfg, stored
 	}
 	s.merged = merged
 	s.resolved = cfg

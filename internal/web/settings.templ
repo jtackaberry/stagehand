@@ -153,8 +153,11 @@ templ prefHead(s fieldView, control string) {
 templ prefFoot(s fieldView, reset templ.Attributes) {
 	<p class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
 		<span data-source>{ s.SourceLabel() }</span>
-		<span aria-hidden="true">·</span>
-		<span>{ s.EffectLabel() }</span>
+		// Applying at once is what nearly every setting does, so only the ones that don't say so.
+		if s.Effect != settings.EffectNow {
+			<span aria-hidden="true">·</span>
+			<span>{ s.EffectLabel() }</span>
+		}
 		if s.CanReset() {
 			<button
 				type="button"
@@ -534,10 +537,8 @@ templ prefSecret(s fieldView) {
 			<p id={ fieldID(s.Key, "help") } class="mb-1.5 text-xs text-foreground/70">{ s.Help }</p>
 		}
 		<div class="flex flex-wrap items-center gap-2">
-			<span
-				data-secret-state
-				class={ "rounded-md px-2 py-1 text-sm", templ.KV("bg-muted text-foreground", s.IsSet), templ.KV("text-muted-foreground", !s.IsSet) }
-			>{ s.secretState() }</span>
+			// Plain text, since it isn't something to press.
+			<span data-secret-state class="text-sm text-foreground/90">{ s.secretState() }</span>
 			<button
 				type="button"
 				x-show="!open"
@@ -548,8 +549,8 @@ templ prefSecret(s fieldView) {
 					Replace
 					<span class="sr-only">{ " " + s.Label }</span>
 				} else {
-					Set
-					<span class="sr-only">{ " " + s.Label }</span>
+					Enter a value
+					<span class="sr-only">{ " for " + s.Label }</span>
 				}
 			</button>
 			<form

@@ -130,7 +130,7 @@ func TestSavingASettingAnswersWithItsField(t *testing.T) {
 	rec := post(h, "/settings/values/retrievers.parallel", url.Values{"value": {"3"}}, true)
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(body, `hx-target="#set-retrievers-parallel"`) ||
-		!strings.Contains(body, `value="3"`) || !strings.Contains(body, "Set here") {
+		!strings.Contains(body, `value="3"`) || !strings.Contains(body, "Saved in database") {
 		t.Errorf("a saved value: status %d, body %s", rec.Code, body)
 	}
 
@@ -166,7 +166,7 @@ func TestSecretsNeverComeBack(t *testing.T) {
 	h := settingsServer(t)
 	const secret = "hunter2-sentinel"
 	rec := post(h, "/settings/values/notifiers.kodi.password", url.Values{"value": {secret}}, true)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Set here") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Saved in database") {
 		t.Fatalf("saving the secret: status %d, body %s", rec.Code, rec.Body.String())
 	}
 	if strings.Contains(rec.Body.String(), secret) {

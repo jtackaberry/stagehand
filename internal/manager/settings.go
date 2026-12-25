@@ -280,8 +280,7 @@ func (m *Manager) observeSettings(old, new config.Root) {
 // limits and the schedule's hours on the next look, which a poke brings forward. What's built
 // once and kept (the providers, and the library, which holds the language and the separator)
 // is marked stale, to be built again on next use. A change to misc.tvdir stops the downloads
-// under the old directory and discards their partials, in the background. Every changed setting
-// is announced, so pages showing it re-render.
+// under the old directory and discards their partials, in the background.
 func (m *Manager) applySettings(ctx context.Context, old, new config.Root) {
 	var changed []string
 	for _, def := range settings.Registry() {
@@ -319,7 +318,14 @@ func (m *Manager) applySettings(ctx context.Context, old, new config.Root) {
 	if from, to := old.Misc.TVDir, new.Misc.TVDir; from != to && ctx.Err() == nil {
 		m.inBackground(func(ctx context.Context) { m.tvdirChanged(ctx, from, to) })
 	}
-	for _, key := range changed {
+}
+
+// observeStoredSettings announces each stored setting that was added, removed or changed, so
+// pages showing it re-render. That's every setting whose value changed, and also one stored
+// with the value it already had, or taken away again: its value is as it was, but not where
+// the value comes from. The value is never in the event.
+func (m *Manager) observeStoredSettings(keys []string) {
+	for _, key := range keys {
 		m.events.Publish(events.Event{Topic: events.TopicSettings, Setting: key})
 	}
 }

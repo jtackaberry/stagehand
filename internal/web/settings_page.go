@@ -258,7 +258,7 @@ func (s fieldView) On() bool {
 func (s fieldView) SourceLabel() string {
 	switch s.Source {
 	case settings.SourceDatabase:
-		return "Set here"
+		return "Saved in database"
 	case settings.SourceFile:
 		return "Config file"
 	case settings.SourceEnv:

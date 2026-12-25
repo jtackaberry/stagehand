@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
@@ -93,4 +95,38 @@ func TestTVDirChangeStopsDownloads(t *testing.T) {
 	if _, err := e.m.SetSetting(ctx, "misc.tvdir", filepath.Join(moved, "missing")); !errors.Is(err, ErrInvalid) {
 		t.Errorf("a folder that doesn't exist = %v, want refused", err)
 	}
+}
+
+// A setting stored with the value it already has, and then taken away again, changes where its
+// value comes from and nothing else. Pages showing the source still have to hear of both, or a
+// page that wasn't the one to click keeps saying it's saved.
+func TestSettingAnnouncedWhenOnlyItsSourceChanges(t *testing.T) {
+	e := newEnv(t, 0)
+	ctx := context.Background()
+	cur, err := e.m.Setting(ctx, "misc.obsolete_days")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := e.m.Events().Subscribe(16, events.TopicSettings)
+	defer sub.Close()
+	heard := func(what string) {
+		t.Helper()
+		select {
+		case ev := <-sub.Events():
+			if ev.Setting != "misc.obsolete_days" {
+				t.Errorf("%s announced %q, want misc.obsolete_days", what, ev.Setting)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s wasn't announced", what)
+		}
+	}
+
+	if _, err := e.m.SetSetting(ctx, "misc.obsolete_days", cur.Text); err != nil {
+		t.Fatal(err)
+	}
+	heard("storing the value it already had")
+	if _, err := e.m.ResetSetting(ctx, "misc.obsolete_days"); err != nil {
+		t.Fatal(err)
+	}
+	heard("taking it away again")
 }

@@ -116,6 +116,7 @@ func New(ctx context.Context, a *app.App, opts Options) *Manager {
 	m.tasks.Observe(m.publishTask)
 	if a.Settings != nil {
 		a.Settings.Observe(m.observeSettings)
+		a.Settings.ObserveStored(m.observeStoredSettings)
 	}
 	return m
 }
