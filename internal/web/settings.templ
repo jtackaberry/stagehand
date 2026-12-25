@@ -175,7 +175,14 @@ templ prefHead(s fieldView, control string) {
 		@icon.LoaderCircle(icon.Props{Size: 14, Class: settingSpinner, Attributes: templ.Attributes{"aria-hidden": "true"}})
 	</div>
 	if s.Help != "" {
-		<p id={ fieldID(s.Key, "help") } class="mb-1.5 text-xs text-foreground/70">{ s.Help }</p>
+		<p id={ fieldID(s.Key, "help") } class="mb-1.5 text-xs text-foreground/70">
+			{ s.Help }
+			if s.Key == "naming.date_style" {
+					<a href="https://golangti.me/" target="_blank" rel="noopener noreferrer" class="text-primary underline-offset-4 hover:underline">
+						See formatting help<span class="sr-only"> (opens in a new window)</span>
+					</a>.
+			}
+		</p>
 	}
 }
 
@@ -502,14 +509,6 @@ templ prefTemplate(s fieldView) {
 		x-on:htmx:after:swap.document="settle()"
 	>
 		@prefHead(s, fieldID(s.Key, "input"))
-		if s.Key == "naming.date_style" {
-			<p class="mb-1.5 text-xs text-foreground/70">
-				Not sure how to write one?
-				<a href="https://golangti.me/" target="_blank" rel="noopener noreferrer" class="text-primary underline-offset-4 hover:underline">
-					golangti.me helps you build a layout<span class="sr-only"> (opens in a new window)</span>
-				</a>.
-			</p>
-		}
 		<div class={ "flex gap-2", settingBusy }>
 			<input
 				id={ fieldID(s.Key, "input") }

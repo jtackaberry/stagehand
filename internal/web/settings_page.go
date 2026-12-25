@@ -371,9 +371,9 @@ func (s fieldView) invalid() string {
 // secretState says whether a secret has a value.
 func (s fieldView) secretState() string {
 	if s.IsSet {
-		return "Set"
+		return "Configured"
 	}
-	return "Not set"
+	return "Not configured"
 }
 
 // readOnlyText is a startup value as the list of them shows it.

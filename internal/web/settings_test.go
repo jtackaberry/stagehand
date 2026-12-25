@@ -176,7 +176,7 @@ func TestSecretsNeverComeBack(t *testing.T) {
 	if page.Code != http.StatusOK || strings.Contains(page.Body.String(), secret) {
 		t.Errorf("the Settings page: status %d, with the secret in it: %v", page.Code, strings.Contains(page.Body.String(), secret))
 	}
-	if !regexp.MustCompile(`notifiers-kodi-password"[\s\S]*?data-secret-state[^>]*>Set<`).MatchString(page.Body.String()) {
+	if !regexp.MustCompile(`notifiers-kodi-password"[\s\S]*?data-secret-state[^>]*>Configured<`).MatchString(page.Body.String()) {
 		t.Errorf("the Settings page doesn't say the Kodi password is set")
 	}
 }
