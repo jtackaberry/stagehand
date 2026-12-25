@@ -236,7 +236,7 @@ func (w *Web) handleNamingPreview(rw http.ResponseWriter, r *http.Request) {
 	var se *manager.SettingError
 	switch {
 	case errors.As(err, &se) && fromPage(r):
-		w.writePreviews(rw, r, http.StatusUnprocessableEntity, values, namingView{Err: se.Message}, se.Key)
+		w.writePreviews(rw, r, http.StatusUnprocessableEntity, values, namingView{Err: se.Message, Broken: true}, se.Key)
 	case err != nil:
 		settingFailed(rw, "Couldn't preview the naming", err)
 	case fromPage(r):
@@ -246,19 +246,24 @@ func (w *Web) handleNamingPreview(rw http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// writePreviews answers a preview for the page: the examples under each field it was sent a
-// value for, or the error under the field that has it.
+// writePreviews answers a preview for the page: the examples in the one place they're shown,
+// and under each template field, what's wrong with its template, if anything. A field that
+// isn't the one at fault is cleared, since its own template was found to work as far as the
+// preview got.
 func (w *Web) writePreviews(rw http.ResponseWriter, r *http.Request, status int, values map[string]string, n namingView, errKey string) {
 	ctx := withBase(r.Context(), w.base)
 	fragment(rw)
 	rw.WriteHeader(status)
+	partial("#"+namingExamplesID, "innerMorph").Render(templ.WithChildren(ctx, namingExamplesView(n)), rw)
 	for key := range values {
-		view := n
-		if errKey != "" && !strings.EqualFold(key, errKey) {
-			// Another field's template is the one that's wrong, which this one has to wait for.
-			view = namingView{Err: ""}
+		if def, ok := settings.Lookup(key); !ok || def.Kind != settings.KindTemplate {
+			continue
 		}
-		partial("#"+fieldID(key, "preview"), "innerMorph").Render(templ.WithChildren(ctx, namingExamplesView(view)), rw)
+		msg := ""
+		if errKey != "" && strings.EqualFold(key, errKey) {
+			msg = n.Err
+		}
+		partial("#"+fieldID(key, "preview"), "innerMorph").Render(templ.WithChildren(ctx, templateError(msg)), rw)
 	}
 }
 

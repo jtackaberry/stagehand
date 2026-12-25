@@ -80,7 +80,15 @@ templ settingsSectionView(sec settingsSection, d *pageSettings) {
 
 // settingsBlockView is a run of fields, each in the slot its region renders into.
 templ settingsBlockView(b settingsBlock, d *pageSettings, rule bool) {
-	<div class={ "grid grid-cols-1 gap-5", templ.KV("border-t border-border pt-5", rule) }>
+	<div
+		class={ "grid grid-cols-1 gap-5", templ.KV("border-t border-border pt-5", rule) }
+		if b.Examples {
+			x-data="namingExamples"
+			data-url={ string(href(ctx, "/settings/naming/preview")) }
+			x-on:input="schedule()"
+			x-on:change="schedule()"
+		}
+	>
 		if b.Title != "" {
 			<h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{ b.Title }</h3>
 		}
@@ -89,9 +97,23 @@ templ settingsBlockView(b settingsBlock, d *pageSettings, rule bool) {
 				@settingContent(d, key)
 			</div>
 		}
+		if b.Examples {
+			@namingExamplesPanel(d.naming)
+		}
 		if b.Test != nil {
 			@settingTestRow(*b.Test)
 		}
+	</div>
+}
+
+// namingExamplesPanel is the example episodes named with the settings above, shown once for all
+// of them. It follows what's typed in any of the fields, and the saved settings otherwise.
+templ namingExamplesPanel(n namingView) {
+	<div class="min-w-0 rounded-md border border-border bg-background/40 p-3">
+		<h3 class="text-sm font-medium">Examples</h3>
+		<div id={ namingExamplesID } class="mt-2" aria-live="polite">
+			@namingExamplesView(n)
+		</div>
 	</div>
 }
 
@@ -454,9 +476,8 @@ templ prefAudio(s fieldView) {
 }
 
 // prefTemplate is a naming template. It saves with a button, since a template is worth
-// seeing the result of first: the examples under it follow what's typed, and the button stays
-// off while the template doesn't work. The examples are the field's own, so the next push
-// leaves them alone while the field has an edit in it.
+// seeing the result of first: the examples under the section follow what's typed, and the
+// button stays off while this template doesn't work, which is said under the field.
 templ prefTemplate(s fieldView) {
 	<form
 		id={ fieldID(s.Key, "form") }
@@ -464,11 +485,10 @@ templ prefTemplate(s fieldView) {
 		class="group/setting"
 		x-data="templateField"
 		data-saved={ s.Text }
-		data-preview-url={ string(href(ctx, "/settings/naming/preview")) }
-		data-preview-id={ fieldID(s.Key, "preview") }
 		hx-post={ prefURL(ctx, s.Key) }
 		hx-swap="none"
 		x-on:input="typed()"
+		x-on:naming-previewed.window="settle(true)"
 		x-on:htmx:after:swap.document="settle()"
 	>
 		@prefHead(s, fieldID(s.Key, "input"))
@@ -497,22 +517,28 @@ templ prefTemplate(s fieldView) {
 				Save
 			}
 		</div>
-		// The outer element is what's marked as the field's own while it has an edit, which
-		// keeps a push from replacing the examples. The preview's answer goes into the inner
-		// one, since a morph skips an element that's marked, and that one mustn't be.
-		<div x-ref="preview" class="mt-2" aria-live="polite">
-			<div id={ fieldID(s.Key, "preview") }>
-				@namingExamplesView(s.Naming)
-			</div>
+		// What the preview found wrong with this template goes here, which it replaces whole.
+		<div id={ fieldID(s.Key, "preview") } aria-live="polite">
+			@templateError("")
 		</div>
 		@prefFoot(s, nil)
 	</form>
 }
 
-// namingExamplesView is the example episodes named with a template, or why it can't name them.
+// templateError is what's wrong with a template, under its field.
+templ templateError(msg string) {
+	if msg != "" {
+		<p data-preview-error role="alert" class="mt-1 text-xs text-destructive">{ msg }</p>
+	}
+}
+
+// namingExamplesView is the example episodes named with the naming settings, or why they
+// can't be.
 templ namingExamplesView(n namingView) {
-	if n.Err != "" {
-		<p data-preview-error role="alert" class="text-xs text-destructive">{ n.Err }</p>
+	if n.Broken {
+		<p class="text-xs text-muted-foreground">Fix the template above to see examples.</p>
+	} else if n.Err != "" {
+		<p role="alert" class="text-xs text-destructive">{ n.Err }</p>
 	} else if len(n.Examples) > 0 {
 		<ul class="grid grid-cols-1 gap-2" aria-label="Examples">
 			for _, e := range n.Examples {

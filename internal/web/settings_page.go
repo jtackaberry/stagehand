@@ -35,6 +35,9 @@ type settingsBlock struct {
 	Title string
 	Keys  []string
 	Test  *settingsTest
+	// Examples puts the naming examples under the block's fields, once for all of them, and has
+	// them follow what's typed in any.
+	Examples bool
 }
 
 type settingsSection struct {
@@ -83,7 +86,7 @@ var settingsLayout = []settingsSection{
 	{ID: "naming", Title: "Naming", Blocks: []settingsBlock{
 		{Keys: []string{
 			"naming.rename", "naming.separator", "naming.season_dir_format", "naming.code_style",
-			"naming.date_style", "naming.episode_format"}},
+			"naming.date_style", "naming.episode_format"}, Examples: true},
 	}},
 	{ID: "system", Title: "System", Blocks: []settingsBlock{
 		{Keys: []string{"misc.loglevel"}},
@@ -160,6 +163,9 @@ type buildInfo struct{ Version, Built string }
 type namingView struct {
 	Examples []manager.NamingExample
 	Err      string
+	// Broken says an entry that isn't saved yet has a template that doesn't work, which the
+	// field it's in says, so there are no examples to show.
+	Broken bool
 }
 
 // loadSettings reads the settings and the naming examples for the page or a push of one of its
@@ -209,13 +215,12 @@ type fieldView struct {
 	Entered    []string
 	HasEntered bool
 	// Error is why the entry was refused.
-	Error  string
-	Naming namingView
+	Error string
 }
 
 // field returns the view of one setting.
 func (d *pageSettings) field(key string) fieldView {
-	v := fieldView{Setting: d.byKey[key], Naming: d.naming}
+	v := fieldView{Setting: d.byKey[key]}
 	if r, ok := d.refused[key]; ok {
 		v.Error = r.message
 		if !v.Secret {
@@ -434,8 +439,7 @@ func (s fieldView) languageOptions() []settingOption {
 	return out
 }
 
-// settingEvent says whether a settings event concerns the field of key. Changing any naming
-// setting changes what every naming field's examples are.
+// settingEvent says whether a settings event concerns the field of key.
 func settingEvent(key string) func(events.Event) bool {
 	return func(ev events.Event) bool {
 		switch {
@@ -444,8 +448,6 @@ func settingEvent(key string) func(events.Event) bool {
 			return true
 		case key == rangeKey:
 			return slices.Contains(rangeKeys, ev.Setting)
-		case strings.HasPrefix(key, "naming."):
-			return strings.HasPrefix(ev.Setting, "naming.")
 		}
 		return ev.Setting == key
 	}
@@ -467,8 +469,27 @@ func init() {
 			},
 		})
 	}
+	// The naming examples are made from every naming setting, so any of them changing
+	// re-renders them.
+	rs = append(rs, region{
+		id:     namingExamplesID,
+		topics: []events.Topic{events.TopicSettings},
+		accepts: func(ev events.Event) bool {
+			return ev.Setting == "" || strings.HasPrefix(ev.Setting, "naming.")
+		},
+		render: func(ctx context.Context, v *view) (templ.Component, error) {
+			d, err := v.Settings(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return namingExamplesView(d.naming), nil
+		},
+	})
 	pageRegions["/settings"] = rs
 }
+
+// namingExamplesID is the element the naming examples render into.
+const namingExamplesID = "naming-examples"
 
 // exampleLabel says what a naming example is an example of.
 func exampleLabel(e manager.NamingExample) string {

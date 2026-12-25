@@ -10,7 +10,7 @@ import { Utils } from './utils.js';
 /** The Copy as YAML dialog. */
 const exportDialogID = 'export-dialog';
 
-/** How long typing in a naming template has to stop before its examples are asked for. */
+/** How long typing in a naming field has to stop before its examples are asked for. */
 const previewWait = 300;
 
 /** How long "Copied" stays on the button. */
@@ -184,28 +184,61 @@ document.addEventListener('alpine:init', () => {
     },
   }));
 
-  // A naming template. The examples under it are asked for as it's typed, once the typing has
-  // paused, with the template as typed and everything else as saved. Save is off until there's
-  // a change, the examples are in, and they show the template works. The server says the same
-  // when it's saved, so this is only to keep it from being tried.
+  // The naming settings' examples, shown once under the fields. They follow what's typed in
+  // any of the fields, once the typing has paused: the values of every naming field as they
+  // stand go to the server, unsaved or not, and its answer replaces the examples and says what's
+  // wrong with a template, if anything. The fields hear when the answer is in, as a
+  // naming-previewed event on the window.
+  Utils.getAlpine().data('namingExamples', () => Utils.$alpine({
+    /** @type {number|null} */
+    timer: null,
+    /** How many previews have been asked for, so only the last one's answer counts. */
+    asked: 0,
+
+    /** Asks for the examples after a pause in the typing. */
+    schedule() {
+      if (this.timer !== null) window.clearTimeout(this.timer);
+      this.timer = window.setTimeout(() => {
+        this.timer = null;
+        void this.preview();
+      }, previewWait);
+    },
+
+    /** Asks for the examples for what's in the fields now. */
+    async preview() {
+      const n = ++this.asked;
+      const url = this.$root.dataset.url;
+      if (!url) return;
+      /** @type {Record<string, string>} */
+      const values = {};
+      for (const form of this.$root.querySelectorAll('form[data-key^="naming."]')) {
+        if (!(form instanceof HTMLFormElement)) continue;
+        // The last value sent, as the server takes it: a switch sends false ahead of true.
+        const sent = new FormData(form).getAll('value');
+        if (sent.length > 0) values[form.dataset.key ?? ''] = String(sent[sent.length - 1]);
+      }
+      try {
+        // No source element: one inside a form would send that form's own fields along.
+        await htmx.ajax('POST', url, { values, swap: 'none' });
+      } catch (err) {
+        console.warn('previewing the naming:', Utils.errorMessage(err));
+      }
+      if (n === this.asked) window.dispatchEvent(new CustomEvent('naming-previewed'));
+    },
+  }));
+
+  // A naming template. Save is off until there's a change, the examples for it are in, and its
+  // template isn't the one they say is broken. The server says the same when it's saved, so
+  // this is only to keep it from being tried.
   Utils.getAlpine().data('templateField', () => Utils.$alpine({
     /** Whether Save is on. */
     canSave: false,
-    /** @type {number|null} */
-    timer: null,
-    /** How many previews have been asked for, so only the last one's answer is taken. */
-    asked: 0,
-    /** Whether the preview for what's typed hasn't arrived. */
+    /** Whether the examples for what's typed haven't come back. */
     waiting: false,
 
     /** @returns {HTMLInputElement} */
     field() {
       return /** @type {HTMLInputElement} */ (Utils.required(this.$refs.input, 'the template field'));
-    },
-
-    /** @returns {HTMLElement} */
-    previews() {
-      return /** @type {HTMLElement} */ (Utils.required(this.$refs.preview, 'the examples'));
     },
 
     /** Whether the field has something other than what's saved. */
@@ -215,44 +248,19 @@ document.addEventListener('alpine:init', () => {
 
     /** The field was typed in. */
     typed() {
-      if (this.timer !== null) window.clearTimeout(this.timer);
-      this.timer = null;
       this.waiting = this.changed();
-      this.settle();
-      if (!this.waiting) return;
-      this.timer = window.setTimeout(() => {
-        this.timer = null;
-        void this.preview();
-      }, previewWait);
-    },
-
-    /** Asks for the examples for what's typed. */
-    async preview() {
-      const n = ++this.asked;
-      const { key, previewUrl, previewId } = this.$root.dataset;
-      if (!key || !previewUrl || !previewId) return;
-      try {
-        // The examples are swapped in under the field by the answer's partial. The request has
-        // no source element: one inside the form would send the form's own fields along (and
-        // make it look busy), and only the template as typed is wanted.
-        await htmx.ajax('POST', previewUrl, { values: { [key]: this.field().value }, swap: 'none' });
-      } catch (err) {
-        console.warn('previewing the template:', Utils.errorMessage(err));
-      }
-      if (n !== this.asked) return;
-      this.waiting = false;
       this.settle();
     },
 
     /**
-     * Takes the page as it is: the examples are marked as the field's own while it has an
-     * edit, which keeps pushes from replacing them, and Save follows what they say.
+     * Takes the page as it is. A preview having arrived means what was typed has been answered.
+     *
+     * @param {boolean} [arrived]
      */
-    settle() {
-      const changed = this.changed();
-      this.previews().toggleAttribute('data-editing', changed);
-      const broken = this.previews().querySelector('[data-preview-error]') !== null;
-      this.canSave = changed && !broken && !this.waiting;
+    settle(arrived = false) {
+      if (arrived) this.waiting = false;
+      const broken = this.$root.querySelector('[data-preview-error]') !== null;
+      this.canSave = this.changed() && !broken && !this.waiting;
     },
   }));
 

@@ -60,9 +60,8 @@ func TestSettingsPageCoversRegistry(t *testing.T) {
 	}
 }
 
-// A setting's field is pushed again when a change touches it: its own key, either of the two
-// defaults for the pair shown together, and any naming setting for a naming field, since each
-// shows examples made from all of them.
+// A setting's field is pushed again when a change touches it: its own key, or either of the two
+// defaults for the pair shown together.
 func TestSettingEventReachesItsField(t *testing.T) {
 	for _, tc := range []struct {
 		key, changed string
@@ -73,8 +72,7 @@ func TestSettingEventReachesItsField(t *testing.T) {
 		{rangeKey, "defaults.dynamic_range", true},
 		{rangeKey, "defaults.resolutions", true},
 		{rangeKey, "misc.language", false},
-		{"naming.episode_format", "naming.separator", true},
-		{"naming.episode_format", "misc.language", false},
+		{"naming.episode_format", "naming.separator", false},
 		{"misc.loglevel", "", true},
 	} {
 		if got := settingEvent(tc.key)(events.Event{Topic: events.TopicSettings, Setting: tc.changed}); got != tc.want {
