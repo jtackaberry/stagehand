@@ -31,6 +31,40 @@ document.addEventListener('alpine:init', () => {
   // The page. It marks the field being used, so a push from the live stream, or an answer to
   // a save, leaves it as the user has it (a morph skips what's marked, see series.js).
   Utils.getAlpine().data('settingsPage', () => Utils.$alpine({
+    /** Whether a frame is already waiting to work out the current section. */
+    spying: false,
+
+    init() {
+      this.spy();
+    },
+
+    /**
+     * Bolds the link of the section being read in the section list: the last one whose top has
+     * passed the middle of the window, so a section counts once it's above the fold. At the
+     * bottom of the page it's the last one, which may be too short to ever reach the middle,
+     * and above the first it's the first. It runs once a frame at most, since scrolling fires
+     * far more often than that.
+     */
+    spy() {
+      if (this.spying) return;
+      this.spying = true;
+      requestAnimationFrame(() => {
+        this.spying = false;
+        const sections = Array.from(this.$root.querySelectorAll('section[id]'));
+        if (sections.length === 0) return;
+        const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+        let current = sections[0];
+        for (const section of sections) {
+          if (section.getBoundingClientRect().top <= window.innerHeight / 2) current = section;
+        }
+        if (atBottom) current = sections[sections.length - 1];
+        for (const link of this.$root.querySelectorAll('a[data-section]')) {
+          if (link instanceof HTMLElement && link.dataset.section === current.id) link.setAttribute('aria-current', 'location');
+          else link.removeAttribute('aria-current');
+        }
+      });
+    },
+
     /**
      * Marks a field as being edited while it has focus.
      *

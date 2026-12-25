@@ -25,7 +25,13 @@ func prefURL(ctx context.Context, key string) string {
 templ settingsPage(p page, d *pageSettings) {
 	@layout(p) {
 		// The component keeps the field being edited out of the live pushes.
-		<div x-data="settingsPage" x-on:focusin="editing($event, true)" x-on:focusout="editing($event, false)">
+		<div
+			x-data="settingsPage"
+			x-on:focusin="editing($event, true)"
+			x-on:focusout="editing($event, false)"
+			x-on:scroll.window.passive="spy()"
+			x-on:resize.window.passive="spy()"
+		>
 			<div class="flex flex-wrap items-center justify-between gap-3">
 				<h1 class="text-2xl font-semibold tracking-tight">{ p.Title }</h1>
 				@button.Button(button.Props{
@@ -48,7 +54,11 @@ templ settingsPage(p page, d *pageSettings) {
 					<ul class="sticky top-24 flex flex-col gap-0.5 text-sm">
 						for _, sec := range settingsLayout {
 							<li>
-								<a href={ templ.SafeURL("#" + sec.ID) } class="block rounded-md px-3 py-1.5 text-foreground/80 hover:bg-accent/40 hover:text-foreground">{ sec.Title }</a>
+								<a
+									href={ templ.SafeURL("#" + sec.ID) }
+									data-section={ sec.ID }
+									class="block rounded-md px-3 py-1.5 text-foreground/80 hover:bg-accent/40 hover:text-foreground aria-[current=location]:font-bold aria-[current=location]:text-foreground"
+								>{ sec.Title }</a>
 							</li>
 						}
 					</ul>
@@ -492,6 +502,14 @@ templ prefTemplate(s fieldView) {
 		x-on:htmx:after:swap.document="settle()"
 	>
 		@prefHead(s, fieldID(s.Key, "input"))
+		if s.Key == "naming.date_style" {
+			<p class="mb-1.5 text-xs text-foreground/70">
+				Not sure how to write one?
+				<a href="https://golangti.me/" target="_blank" rel="noopener noreferrer" class="text-primary underline-offset-4 hover:underline">
+					golangti.me helps you build a layout<span class="sr-only"> (opens in a new window)</span>
+				</a>.
+			</p>
+		}
 		<div class={ "flex gap-2", settingBusy }>
 			<input
 				id={ fieldID(s.Key, "input") }
