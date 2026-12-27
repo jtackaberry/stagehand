@@ -1070,3 +1070,64 @@ func (b *lockedBuffer) Reset() {
 	defer b.mu.Unlock()
 	b.buf.Reset()
 }
+
+// An air date that moves after promotion takes the wanting with it, so long as promotion can
+// bring it back and the user hasn't picked a file.
+func TestRefreshDemotesUnaired(t *testing.T) {
+	st := newStore(t)
+	fp := &fakeProvider{name: "fake", series: map[string]*provider.Series{}}
+	now := time.Date(2026, 6, 25, 12, 0, 0, 0, time.UTC)
+	lib := New(st, fakeProviders{fp}, task.NewRegistry(context.Background()),
+		Options{Separator: "_", Now: func() time.Time { return now }})
+	ctx := context.Background()
+	episodes := func(airdate string) []provider.Episode {
+		return []provider.Episode{
+			{ID: "s1", Season: 0, Episode: 1, Airdate: airdate},
+			{ID: "e1", Season: 1, Episode: 1, Airdate: "2026-06-20"}, // stays aired
+			{ID: "e2", Season: 1, Episode: 2, Airdate: airdate},
+			{ID: "e3", Season: 1, Episode: 3, Airdate: airdate}, // forced
+			{ID: "e4", Season: 1, Episode: 4, Airdate: airdate}, // pinned
+		}
+	}
+	fp.series["1"] = &provider.Series{ID: "1", Name: "Show", Runtime: 30, Episodes: episodes("2026-06-21")}
+	id, err := lib.Add(AddRequest{Provider: "fake", ID: "1", Catalogue: CatalogueAired}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eps, err := st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The special is wanted by hand, since the catalogue ignores it.
+	if err := st.SetEpisodeStatus(ctx, []int64{eps[0].ID}, tv.StatusNeed); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetEpisodeStatus(ctx, []int64{eps[3].ID}, tv.StatusNeedForced); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ReplaceCandidates(ctx, []store.CandidateSet{{EpisodeID: eps[4].ID, Searcher: "fake",
+		Candidates: []tv.Candidate{{Filename: "show.s01e04.mkv", DedupKey: "k", Retriever: "http"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	cands, err := st.ListCandidates(ctx, eps[4].ID)
+	if err != nil || len(cands) != 1 {
+		t.Fatalf("candidates = %v, %v", cands, err)
+	}
+	if err := st.PinCandidate(ctx, cands[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, airdate := range []string{"2026-07-10", ""} {
+		if err := st.SetEpisodeStatus(ctx, []int64{eps[2].ID}, tv.StatusNeed); err != nil {
+			t.Fatal(err)
+		}
+		fp.series["1"].Episodes = episodes(airdate)
+		if err := wait(t, lib.Refresh(id)); err != nil {
+			t.Fatal(err)
+		}
+		want := "[s00e01:need s01e01:need s01e02:none s01e03:forced s01e04:need]"
+		if got := statuses(t, st, id); got != want {
+			t.Errorf("after moving to %q: %s, want %s", airdate, got, want)
+		}
+	}
+}

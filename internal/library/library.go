@@ -44,6 +44,7 @@ type Store interface {
 	SeriesByProviderID(ctx context.Context, provider, providerID string) (*tv.Series, error)
 	ListSeries(ctx context.Context) ([]*tv.Series, error)
 	PromoteEpisodes(ctx context.Context, episodeIDs []int64) (int, error)
+	DemoteEpisodes(ctx context.Context, episodeIDs []int64) (int, error)
 	SeriesImageURLs(ctx context.Context, seriesID int64) (map[store.ImageKind]string, error)
 	SeriesWithImage(ctx context.Context, kind store.ImageKind) (map[int64]string, error)
 	SetSeriesImage(ctx context.Context, seriesID int64, img store.SeriesImage) error
@@ -330,6 +331,47 @@ func (l *Library) Promote(ctx context.Context, obsoleteWindow time.Duration) (in
 	return n, nil
 }
 
+// demoteUnaired makes a series' wanted episodes that haven't aired undecided again, which
+// happens when an air date moves after promotion. Left wanted they'd be counted as such while
+// showing as upcoming, and promotion will want them again once they do air. An air date that's
+// been withdrawn altogether counts the same.
+//
+// Forced episodes are wanted regardless of date. Specials and orphans are left alone because
+// promotion never takes them, so demoting one would lose the wish for good.
+func (l *Library) demoteUnaired(ctx context.Context, seriesID int64) error {
+	// Read again, since the refresh may have changed the airtime the dates are judged by.
+	s, err := l.store.Series(ctx, seriesID)
+	if err != nil {
+		return err
+	}
+	orphaned := false
+	wanted, err := l.store.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &seriesID,
+		Statuses: []tv.Status{tv.StatusNeed}, Orphaned: &orphaned})
+	if err != nil {
+		return err
+	}
+	now := l.opts.Now()
+	var ids []int64
+	for _, e := range wanted {
+		if e.Season == 0 || e.Aired(now, s.Schedule()) {
+			continue
+		}
+		log.Debug("demoting", "series", s.Name, "code", e.Code(), "airdate", e.Airdate)
+		ids = append(ids, e.ID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	n, err := l.store.DemoteEpisodes(ctx, ids)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		log.Info("episodes no longer wanted until they air", "series", s.Name, "count", n)
+	}
+	return nil
+}
+
 // dateGenres are the genres whose shows are posted by air date rather than episode code.
 var dateGenres = []string{"talk show", "news"}
 
@@ -519,7 +561,12 @@ func (l *Library) switchPreferred(ctx context.Context, em task.Emitter, req Swit
 	if err != nil {
 		return tv.EpisodePlan{}, fmt.Errorf("storing %s: %w", s.Name, err)
 	}
+	// The new provider may date episodes differently.
+	err = l.demoteUnaired(ctx, s.ID)
 	l.changed(s.ID)
+	if err != nil {
+		return tv.EpisodePlan{}, err
+	}
 	log.Info("preferred provider switched", "series", s.Name, "provider", req.Provider)
 	reportPlan(s, plan)
 	return plan, nil
@@ -566,7 +613,12 @@ func (l *Library) refreshOnce(ctx context.Context, seriesID int64) (RefreshResul
 	if err != nil {
 		return RefreshResult{}, fmt.Errorf("storing %s: %w", s.Name, err)
 	}
+	err = l.demoteUnaired(ctx, seriesID)
+	// The refresh itself is stored either way, so it's announced before any error.
 	l.changed(seriesID)
+	if err != nil {
+		return RefreshResult{}, err
+	}
 	reportPlan(s, plan)
 	l.updateImages(ctx, seriesID)
 	if refresh.Verdict != nil {

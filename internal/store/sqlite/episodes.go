@@ -488,6 +488,36 @@ func (s *Store) PromoteEpisodes(ctx context.Context, episodeIDs []int64) (int, e
 	return n, nil
 }
 
+// DemoteEpisodes implements store.Store.
+func (s *Store) DemoteEpisodes(ctx context.Context, episodeIDs []int64) (int, error) {
+	n := 0
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		for _, id := range episodeIDs {
+			// A pin or an active claim means someone already has a file in mind, whatever the
+			// air date says.
+			res, err := tx.ExecContext(ctx, `
+				UPDATE episodes SET status = ?, notified_failed_at = NULL, retrieval_error = NULL,
+					retrieval_error_at = NULL
+				WHERE id = ? AND status = ? AND NOT EXISTS (SELECT 1 FROM episode_candidates c
+					WHERE c.episode_id = episodes.id AND (c.pinned = 1 OR c.disposition = 'active'))`,
+				int(tv.StatusNone), id, int(tv.StatusNeed))
+			if err != nil {
+				return fmt.Errorf("demoting episode %d: %w", id, err)
+			}
+			changed, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			n += int(changed)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
 // airstamp keeps the provider's original offset, which is the information the column exists
 // to carry.
 func airstamp(t *time.Time) any {

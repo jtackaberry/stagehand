@@ -246,6 +246,11 @@ type Store interface {
 	// promotion acts on what it read a moment earlier, and the user may have decided since.
 	PromoteEpisodes(ctx context.Context, episodeIDs []int64) (int, error)
 
+	// DemoteEpisodes sets each episode that's still StatusNeed back to undecided, and returns
+	// how many it changed. It's for episodes that turn out not to have aired, so one the user
+	// has pinned a candidate for, or with a download under way, is skipped and stays wanted.
+	DemoteEpisodes(ctx context.Context, episodeIDs []int64) (int, error)
+
 	// ProviderState returns a provider's sync state. A provider never synced has zero times.
 	ProviderState(ctx context.Context, provider string) (ProviderState, error)
 
