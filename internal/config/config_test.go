@@ -167,3 +167,13 @@ func TestDefaultsRange(t *testing.T) {
 		t.Errorf("defaults = %s and %s, want HD,UHD and HDR10+,SDR", rs, ds)
 	}
 }
+
+// The null device can't hold a log file, so it has to switch file logging off instead of
+// producing a path underneath it.
+func TestLogFileDisabled(t *testing.T) {
+	for _, dir := range []string{"", os.DevNull, os.DevNull + "/"} {
+		if got := (Misc{LogDir: dir}).LogFile(); got != "" {
+			t.Errorf("LogFile() with logdir %q = %q, want empty", dir, got)
+		}
+	}
+}

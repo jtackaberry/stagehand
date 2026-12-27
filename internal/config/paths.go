@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 
@@ -20,7 +21,9 @@ func DefaultConfigGlobs() []string {
 
 // LogFile returns the path to log to, or empty when file logging is switched off.
 func (m Misc) LogFile() string {
-	if m.LogDir == "" {
+	// The null device isn't a directory, but naming it is a natural way to say "no log file".
+	// Empty is checked first because Clean turns it into ".".
+	if m.LogDir == "" || filepath.Clean(m.LogDir) == os.DevNull {
 		return ""
 	}
 	return filepath.Join(m.LogDir, logFileName)

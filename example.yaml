@@ -37,7 +37,8 @@ misc:
   language: en
 
   # Directory for the log file, which is always called stagehand.log. Defaults to
-  # $XDG_CACHE_HOME/stagehand. Set it to "" to log only to the console.
+  # $XDG_CACHE_HOME/stagehand. Set it to "" or /dev/null to log only to the
+  # console.
   # logdir: /var/log/stagehand
 
   # warn, info, debug, or trace. error, fatal and http are also accepted.
