@@ -56,6 +56,11 @@ web:
   logging: true
   base_prefix: ""
   shutdown_grace_period: 0s
+  settings:
+    # Whether the web UI's Settings page and its endpoints are available.
+    enabled: true
+    # Whether stored secrets can be revealed from the web UI (such as in Copy as YAML).
+    expose_secrets: false
 
 defaults:
   # What a new series starts from, most preferred first. The Add series form shows these and

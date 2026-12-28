@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.urandom.ca/stagehand/assets"
+	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/middleware"
@@ -24,6 +25,7 @@ type Server struct {
 	basePrefix     string
 	requestLogging bool
 	shutdownGrace  time.Duration
+	settings       config.WebSettings
 	buildDate      string
 	version        string
 }
@@ -35,6 +37,7 @@ func NewServer(m *manager.Manager) *Server {
 		port:          8080,
 		basePrefix:    "",
 		shutdownGrace: 0,
+		settings:      config.WebSettings{Enabled: true},
 	}
 }
 
@@ -75,6 +78,13 @@ func (s *Server) WithVersion(version string) *Server {
 
 func (s *Server) WithBasePrefix(prefix string) *Server {
 	s.basePrefix = strings.TrimSuffix(prefix, "/")
+	return s
+}
+
+// WithSettings controls whether the web UI's Settings page is enabled and whether it may reveal
+// stored secrets.
+func (s *Server) WithSettings(settings config.WebSettings) *Server {
+	s.settings = settings
 	return s
 }
 
@@ -146,7 +156,9 @@ func (s *Server) Run(ctx context.Context) error {
 	// Suppress logging for health check endpoint
 	router.HandleFunc("GET /healthz", middleware.SilenceLoggingHandlerFunc(s.handleHealthZ))
 	// Everything else is the UI, which claims the remaining paths for its 404 page.
-	ui := web.New(s.manager, s.basePrefix).WithBuild(s.version, s.buildDate)
+	ui := web.New(s.manager, s.basePrefix).
+		WithSettings(s.settings).
+		WithBuild(s.version, s.buildDate)
 	ui.Routes(router)
 	// Shutdown waits for responses to finish, and the UI's live update streams don't until
 	// told to, so without this a shutdown would wait on any open tab forever.

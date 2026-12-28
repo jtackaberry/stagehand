@@ -48,9 +48,15 @@ templ logStatus(size int) {
 	<span data-log-size={ size } hidden></span>
 	if size == 0 {
 		<p class="text-sm text-muted-foreground">
-			The log buffer is off, so there's nothing to show. Set <em>Log page lines</em> in
-			<a href={ href(ctx, "/settings") } class="text-primary underline-offset-4 hover:underline">Settings</a>
-			above 0 to turn it on.
+			if settingsEnabled(ctx) {
+				The log buffer is off, so there's nothing to show. Set <em>Log page lines</em> in
+				<a href={ href(ctx, "/settings") } class="text-primary underline-offset-4 hover:underline">Settings</a>
+				above 0 to turn it on.
+			} else {
+				The log buffer is off, so there's nothing to show. Set
+				<code class="rounded bg-muted px-1.5 py-0.5 text-xs">misc.logbuffer</code>
+				above 0 in your configuration to turn it on.
+			}
 		</p>
 	}
 }

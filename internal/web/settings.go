@@ -26,6 +26,22 @@ import (
 // A secret's value only ever travels towards the server. Nothing here answers with one, except
 // the YAML export when it's asked to include them, and nothing here logs one.
 
+// requireSettings gates the Settings page and its endpoints behind web.settings.enabled.
+// Direct browser visits to /settings get an HTML 403 page; API and HTMX calls get plain text.
+func (w *Web) requireSettings(next http.HandlerFunc) http.HandlerFunc {
+	return func(rw http.ResponseWriter, r *http.Request) {
+		if w.settings.Enabled {
+			next(rw, r)
+			return
+		}
+		if r.URL.Path == "/settings" && !fromPage(r) {
+			w.render(rw, r, http.StatusForbidden, settingsDisabledPage())
+			return
+		}
+		http.Error(rw, "web settings are disabled (web.settings.enabled)", http.StatusForbidden)
+	}
+}
+
 // settingValueField is the form field a save sends the value in.
 const settingValueField = "value"
 
@@ -192,9 +208,13 @@ func (w *Web) handleTVDirImpact(rw http.ResponseWriter, r *http.Request) {
 }
 
 // handleSettingsExport answers with the stored settings as a config file fragment, secrets
-// included only with secrets=1.
+// included only with secrets=1 when web.settings.expose_secrets is enabled.
 func (w *Web) handleSettingsExport(rw http.ResponseWriter, r *http.Request) {
 	secrets := r.URL.Query().Get("secrets") == "1"
+	if secrets && !w.settings.ExposeSecrets {
+		http.Error(rw, "exposing secrets in the web UI is disabled (web.settings.expose_secrets)", http.StatusForbidden)
+		return
+	}
 	out, err := w.manager.ExportSettings(r.Context(), secrets)
 	if err != nil {
 		actionError(rw, "Couldn't export the settings", err)

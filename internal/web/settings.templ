@@ -22,7 +22,7 @@ func prefURL(ctx context.Context, key string) string {
 // settingsPage is the Settings page: the sections with a list of them beside, where there's
 // room. Every field is a region of its own (see settingContent), so what another tab or the
 // command line changes shows here without a reload.
-templ settingsPage(p page, d *pageSettings) {
+templ settingsPage(p page, d *pageSettings, exposeSecrets bool) {
 	@layout(p) {
 		// The component keeps the field being edited out of the live pushes.
 		<div
@@ -69,7 +69,7 @@ templ settingsPage(p page, d *pageSettings) {
 					}
 				</div>
 			</div>
-			@exportDialog()
+			@exportDialog(exposeSecrets)
 		</div>
 	}
 }
@@ -746,7 +746,7 @@ templ testResultView(text string, failed bool) {
 
 // exportDialog shows the stored settings as a config file fragment to copy. Secrets are left
 // out unless asked for, and nothing is fetched until the dialog opens (see settingsExport).
-templ exportDialog() {
+templ exportDialog(exposeSecrets bool) {
 	@dialog.Dialog(dialog.Props{ID: exportDialogID}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-2xl"}) {
 			<div
@@ -764,13 +764,21 @@ templ exportDialog() {
 						them there.
 					}
 				}
-				<label class="flex items-center gap-2 text-sm">
-					<input id="export-secrets" name="secrets" type="checkbox" x-ref="box" x-on:change="load()" class="size-4 accent-primary"/>
-					Include secrets
-				</label>
-				<p x-cloak x-show="secrets" class="text-xs text-warning" role="status">
-					This includes passwords and PINs. Paste it only where you'd paste a password.
-				</p>
+				if exposeSecrets {
+					<label class="flex items-center gap-2 text-sm">
+						<input id="export-secrets" name="secrets" type="checkbox" x-ref="box" x-on:change="load()" class="size-4 accent-primary"/>
+						Include secrets
+					</label>
+					<p x-cloak x-show="secrets" class="text-xs text-warning" role="status">
+						This includes passwords and PINs. Paste it only where you'd paste a password.
+					</p>
+				} else {
+					<p class="text-xs text-muted-foreground">
+						Secrets are omitted. Enable
+						<code class="rounded bg-muted px-1 py-0.5">web.settings.expose_secrets</code>
+						in configuration to include them.
+					</p>
+				}
 				<textarea
 					x-ref="out"
 					readonly

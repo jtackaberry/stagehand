@@ -78,6 +78,14 @@ web:
   # Keep serving for this long after SIGTERM before exiting, for rolling deployments.
   shutdown_grace_period: 0s
 
+  settings:
+    # Set to false to disable the web UI's Settings page and its endpoints altogether.
+    enabled: true
+
+    # Allow revealing stored secrets from the web UI (such as "Include secrets" in Copy as YAML).
+    # Off by default so network access to the UI doesn't let anyone extract passwords or API keys.
+    expose_secrets: false
+
 defaults:
   # What a new series starts from, most preferred first. The Add series form shows these, says
   # what it changed for the series at hand, and can save its boxes back here ("Make these my

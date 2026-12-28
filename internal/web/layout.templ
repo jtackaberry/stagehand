@@ -118,7 +118,7 @@ templ topBar(current section) {
 			// Settings and Log, in the bar where there's room for them, and behind More between
 			// the phone layout and that width.
 			<nav aria-label="Secondary" class="hidden shrink-0 items-center gap-1 lg:flex">
-				for _, e := range navSecondary {
+				for _, e := range secondaryNav(ctx) {
 					@topLink(e, current)
 				}
 			</nav>
@@ -127,7 +127,7 @@ templ topBar(current section) {
 					// Icon only, with vertical dots, the usual mark of an overflow menu in a top bar.
 					// The phone tab bar's More is labelled, like the tabs beside it.
 					<button
-						class={ "flex items-center rounded-md p-1.5 transition-colors", navLinkClasses(inSecondary(current)) }
+						class={ "flex items-center rounded-md p-1.5 transition-colors", navLinkClasses(inSecondary(ctx, current)) }
 						aria-label="More"
 						title="More"
 						{ dropdownmenu.Trigger(ctx)... }
@@ -135,7 +135,7 @@ templ topBar(current section) {
 						@icon.EllipsisVertical(icon.Props{Size: 18, Attributes: templ.Attributes{"aria-hidden": "true"}})
 					</button>
 					@dropdownmenu.Content(dropdownmenu.ContentProps{Align: dropdownmenu.AlignEnd, SideOffset: 8, Class: "w-44"}) {
-						for _, e := range navSecondary {
+						for _, e := range secondaryNav(ctx) {
 							@dropdownmenu.Item(dropdownmenu.ItemProps{
 								Href:       string(href(ctx, e.path)),
 								Class:      menuItemClasses(e.section == current),
@@ -195,12 +195,12 @@ templ tabBar(current section) {
 				</a>
 			}
 			@dropdownmenu.DropdownMenu(dropdownmenu.Props{ID: "nav-more"}) {
-				<button class={ tabClasses(inSecondary(current)) } { dropdownmenu.Trigger(ctx)... }>
+				<button class={ tabClasses(inSecondary(ctx, current)) } { dropdownmenu.Trigger(ctx)... }>
 					@icon.Ellipsis(icon.Props{Size: 22, Attributes: templ.Attributes{"aria-hidden": "true"}})
 					<span>More</span>
 				</button>
 				@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideTop, Align: dropdownmenu.AlignEnd, SideOffset: 8, Class: "w-44"}) {
-					for _, e := range navSecondary {
+					for _, e := range secondaryNav(ctx) {
 						@dropdownmenu.Item(dropdownmenu.ItemProps{
 							Href:       string(href(ctx, e.path)),
 							Class:      menuItemClasses(e.section == current),
@@ -246,6 +246,20 @@ templ notFoundPage(path string) {
 		<h1 class="text-2xl font-semibold tracking-tight">Not found</h1>
 		<p class="mt-2 text-muted-foreground">
 			There's no page at <code class="rounded bg-muted px-1.5 py-0.5 text-sm">{ path }</code>.
+		</p>
+		<p class="mt-4">
+			<a href={ href(ctx, "/") } class="text-primary underline-offset-4 hover:underline">Go to Downloads</a>
+		</p>
+	}
+}
+
+templ settingsDisabledPage() {
+	@layout(page{Title: "Settings disabled"}) {
+		<h1 class="text-2xl font-semibold tracking-tight">Settings disabled</h1>
+		<p class="mt-2 text-muted-foreground">
+			Web settings are turned off in configuration. Set
+			<code class="rounded bg-muted px-1.5 py-0.5 text-sm">web.settings.enabled</code> to
+			<code class="rounded bg-muted px-1.5 py-0.5 text-sm">true</code> and restart Stagehand to enable them.
 		</p>
 		<p class="mt-4">
 			<a href={ href(ctx, "/") } class="text-primary underline-offset-4 hover:underline">Go to Downloads</a>

@@ -220,7 +220,12 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	page := query.Get("page")
 	query.Del("page")
-	s := &stream{w: w, rw: rw, fl: fl, ctx: withBase(r.Context(), w.base), regions: regionsFor(page, query),
+	if page == "/settings" && !w.settings.Enabled {
+		http.Error(rw, "web settings are disabled (web.settings.enabled)", http.StatusForbidden)
+		return
+	}
+	ctx := withSettingsEnabled(withBase(r.Context(), w.base), w.settings.Enabled)
+	s := &stream{w: w, rw: rw, fl: fl, ctx: ctx, regions: regionsFor(page, query),
 		tab: events.AudienceFrom(r.Context()), last: map[string]string{}, shapes: map[string]string{}}
 	fresh := func() *view {
 		v := newView(w.manager, query)

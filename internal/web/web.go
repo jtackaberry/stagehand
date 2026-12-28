@@ -16,6 +16,7 @@ import (
 	"github.com/a-h/templ"
 
 	"go.urandom.ca/stagehand/assets"
+	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
@@ -35,6 +36,8 @@ type Web struct {
 	clock func() time.Time
 	// build is which build is running, for the Settings page to say.
 	build buildInfo
+	// settings controls whether the Settings page is enabled and whether it may expose secrets.
+	settings config.WebSettings
 	// logRun tells this process's log line numbers from an earlier one's.
 	logRun string
 	// done is closed when the server shuts down, which ends the live update streams.
@@ -45,6 +48,13 @@ type Web struct {
 // WithBuild says which build is running, as the Settings page reports it.
 func (w *Web) WithBuild(version, built string) *Web {
 	w.build = buildInfo{Version: version, Built: built}
+	return w
+}
+
+// WithSettings controls whether the Settings page and its endpoints are enabled and whether
+// stored secrets may be revealed from the web UI.
+func (w *Web) WithSettings(settings config.WebSettings) *Web {
+	w.settings = settings
 	return w
 }
 
@@ -59,7 +69,7 @@ func (w *Web) now() time.Time {
 // New returns the UI for m, served under base (such as "/stagehand", or "" for the root).
 func New(m *manager.Manager, base string) *Web {
 	return &Web{manager: m, base: base, progress: newProgressFeed(m), adds: newAddTracker(),
-		logRun: newLogRun(), done: make(chan struct{})}
+		settings: config.WebSettings{Enabled: true}, logRun: newLogRun(), done: make(chan struct{})}
 }
 
 // Shutdown ends the live update streams. A graceful HTTP shutdown waits for every response
@@ -105,15 +115,18 @@ func (w *Web) Routes(mux *http.ServeMux) {
 	handle("POST /series/{id}/search", w.action("Couldn't search again", w.handleSeriesSearch))
 	handle("POST /episodes/status", w.action("Couldn't change what's wanted", w.handleEpisodeStatus))
 	handle("GET /upcoming", w.handleUpcoming)
-	handle("GET /settings", w.handleSettings)
-	handle("GET /settings/values", w.handleSettingsList)
-	handle("GET /settings/values/{key}", w.handleSettingGet)
-	handle("POST /settings/values/{key}", w.handleSettingSet)
-	handle("POST /settings/values/{key}/reset", w.handleSettingReset)
-	handle("GET /settings/tvdir", w.handleTVDirImpact)
-	handle("GET /settings/export", w.handleSettingsExport)
-	handle("POST /settings/naming/preview", w.handleNamingPreview)
-	handle("POST /settings/test/{name}", w.handleSettingsTest)
+	handleSettings := func(pattern string, h http.HandlerFunc) {
+		handle(pattern, w.requireSettings(h))
+	}
+	handleSettings("GET /settings", w.handleSettings)
+	handleSettings("GET /settings/values", w.handleSettingsList)
+	handleSettings("GET /settings/values/{key}", w.handleSettingGet)
+	handleSettings("POST /settings/values/{key}", w.handleSettingSet)
+	handleSettings("POST /settings/values/{key}/reset", w.handleSettingReset)
+	handleSettings("GET /settings/tvdir", w.handleTVDirImpact)
+	handleSettings("GET /settings/export", w.handleSettingsExport)
+	handleSettings("POST /settings/naming/preview", w.handleNamingPreview)
+	handleSettings("POST /settings/test/{name}", w.handleSettingsTest)
 	handle("GET /img/series/{id}/{kind}", w.handleSeriesImage)
 	handle("GET /events", w.handleEvents)
 	handle("GET "+logPath, w.handleLog)
@@ -130,6 +143,7 @@ func (w *Web) render(rw http.ResponseWriter, r *http.Request, status int, c temp
 	var buf bytes.Buffer
 	ctx := context.WithValue(withBase(r.Context(), w.base), pathKey{}, r.URL.Path)
 	ctx = context.WithValue(ctx, queryKey{}, r.URL.Query())
+	ctx = withSettingsEnabled(ctx, w.settings.Enabled)
 	if err := c.Render(ctx, &buf); err != nil {
 		log.Error("rendering page failed", "path", r.URL.Path, "error", err)
 		http.Error(rw, "internal error rendering the page", http.StatusInternalServerError)
@@ -143,9 +157,10 @@ func (w *Web) render(rw http.ResponseWriter, r *http.Request, status int, c temp
 }
 
 type (
-	baseKey  struct{}
-	pathKey  struct{}
-	queryKey struct{}
+	baseKey            struct{}
+	pathKey            struct{}
+	queryKey           struct{}
+	settingsEnabledKey struct{}
 )
 
 // tabHeader carries the browser tab's id on every request the page makes, its live update
@@ -208,6 +223,20 @@ func withBase(ctx context.Context, base string) context.Context {
 	return context.WithValue(ctx, baseKey{}, base)
 }
 
+func withSettingsEnabled(ctx context.Context, enabled bool) context.Context {
+	return context.WithValue(ctx, settingsEnabledKey{}, enabled)
+}
+
+// settingsEnabled reports whether the web UI's Settings page is enabled in ctx. Defaults to true
+// when unset so standalone template renders keep showing the Settings link.
+func settingsEnabled(ctx context.Context) bool {
+	enabled, ok := ctx.Value(settingsEnabledKey{}).(bool)
+	if !ok {
+		return true
+	}
+	return enabled
+}
+
 // href returns the URL of an app path such as "/library", under the base path.
 func href(ctx context.Context, path string) templ.SafeURL {
 	base, _ := ctx.Value(baseKey{}).(string)
@@ -229,7 +258,7 @@ func (w *Web) handleSettings(rw http.ResponseWriter, r *http.Request) {
 		actionError(rw, "Couldn't read the settings", err)
 		return
 	}
-	w.render(rw, r, http.StatusOK, settingsPage(page{Title: "Settings", Section: sectionSettings}, d))
+	w.render(rw, r, http.StatusOK, settingsPage(page{Title: "Settings", Section: sectionSettings}, d, w.settings.ExposeSecrets))
 }
 
 // importMap returns the import map that resolves our modules' relative imports to the hashed

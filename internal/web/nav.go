@@ -1,6 +1,8 @@
 package web
 
 import (
+	"context"
+
 	"github.com/a-h/templ"
 
 	"go.urandom.ca/stagehand/internal/web/components/icon"
@@ -48,10 +50,19 @@ var (
 	navSecondary = []navEntry{navSettings, navLog}
 )
 
+// secondaryNav returns the secondary nav entries visible in ctx, omitting Settings when web
+// settings are disabled.
+func secondaryNav(ctx context.Context) []navEntry {
+	if settingsEnabled(ctx) {
+		return navSecondary
+	}
+	return []navEntry{navLog}
+}
+
 // inSecondary says whether s is one of the entries behind More on phones, so More can show as
 // active when one of them is.
-func inSecondary(s section) bool {
-	for _, e := range navSecondary {
+func inSecondary(ctx context.Context, s section) bool {
+	for _, e := range secondaryNav(ctx) {
 		if e.section == s {
 			return true
 		}

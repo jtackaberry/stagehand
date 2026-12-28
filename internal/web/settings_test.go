@@ -82,7 +82,7 @@ func TestSettingEventReachesItsField(t *testing.T) {
 }
 
 // settingsServer is the UI over a scratch database, for the requests the Settings page makes.
-func settingsServer(t *testing.T) http.Handler {
+func settingsServer(t *testing.T, opts ...func(*Web)) http.Handler {
 	t.Helper()
 	ctx := context.Background()
 	loader := config.New()
@@ -98,6 +98,9 @@ func settingsServer(t *testing.T) http.Handler {
 	}
 	m := manager.New(ctx, a, manager.Options{UserAgent: "test"})
 	w := New(m, "")
+	for _, opt := range opts {
+		opt(w)
+	}
 	t.Cleanup(func() {
 		w.Shutdown()
 		m.Close(context.Background())
@@ -178,5 +181,108 @@ func TestSecretsNeverComeBack(t *testing.T) {
 	}
 	if !regexp.MustCompile(`notifiers-kodi-password"[\s\S]*?data-secret-state[^>]*>Configured<`).MatchString(page.Body.String()) {
 		t.Errorf("the Settings page doesn't say the Kodi password is set")
+	}
+}
+
+// Exposing secrets in YAML export is gated behind web.settings.expose_secrets, which defaults
+// to off.
+func TestSettingsExportSecretsGated(t *testing.T) {
+	const secret = "hunter2-export-sentinel"
+
+	t.Run("disabled by default", func(t *testing.T) {
+		h := settingsServer(t)
+		if rec := post(h, "/settings/values/notifiers.kodi.password", url.Values{"value": {secret}}, false); rec.Code != http.StatusOK {
+			t.Fatalf("saving secret: status %d", rec.Code)
+		}
+
+		page := httptest.NewRecorder()
+		h.ServeHTTP(page, httptest.NewRequest("GET", "/settings", nil))
+		if strings.Contains(page.Body.String(), `id="export-secrets"`) {
+			t.Errorf("Settings page renders Include secrets checkbox when expose_secrets is false")
+		}
+
+		// Plain export still works and omits the secret.
+		plain := httptest.NewRecorder()
+		h.ServeHTTP(plain, httptest.NewRequest("GET", "/settings/export", nil))
+		if plain.Code != http.StatusOK || strings.Contains(plain.Body.String(), secret) {
+			t.Errorf("plain export: status %d, leaked secret: %v", plain.Code, strings.Contains(plain.Body.String(), secret))
+		}
+
+		// secrets=1 is refused with 403 and never returns the secret.
+		withSecrets := httptest.NewRecorder()
+		h.ServeHTTP(withSecrets, httptest.NewRequest("GET", "/settings/export?secrets=1", nil))
+		if withSecrets.Code != http.StatusForbidden || strings.Contains(withSecrets.Body.String(), secret) {
+			t.Errorf("export with secrets=1: status %d (want 403), leaked secret: %v",
+				withSecrets.Code, strings.Contains(withSecrets.Body.String(), secret))
+		}
+	})
+
+	t.Run("enabled", func(t *testing.T) {
+		h := settingsServer(t, func(w *Web) {
+			w.WithSettings(config.WebSettings{Enabled: true, ExposeSecrets: true})
+		})
+		if rec := post(h, "/settings/values/notifiers.kodi.password", url.Values{"value": {secret}}, false); rec.Code != http.StatusOK {
+			t.Fatalf("saving secret: status %d", rec.Code)
+		}
+
+		page := httptest.NewRecorder()
+		h.ServeHTTP(page, httptest.NewRequest("GET", "/settings", nil))
+		if !strings.Contains(page.Body.String(), `id="export-secrets"`) {
+			t.Errorf("Settings page omits Include secrets checkbox when expose_secrets is true")
+		}
+
+		withSecrets := httptest.NewRecorder()
+		h.ServeHTTP(withSecrets, httptest.NewRequest("GET", "/settings/export?secrets=1", nil))
+		if withSecrets.Code != http.StatusOK || !strings.Contains(withSecrets.Body.String(), secret) {
+			t.Errorf("export with secrets=1: status %d, contains secret: %v",
+				withSecrets.Code, strings.Contains(withSecrets.Body.String(), secret))
+		}
+	})
+}
+
+// Turning web.settings.enabled off refuses /settings and every settings endpoint with 403,
+// hides Settings from navigation, and leaves /library/add/defaults working.
+func TestSettingsDisabled(t *testing.T) {
+	h := settingsServer(t, func(w *Web) {
+		w.WithSettings(config.WebSettings{Enabled: false, ExposeSecrets: true})
+	})
+
+	for _, tc := range []struct {
+		method, path string
+	}{
+		{"GET", "/settings"},
+		{"GET", "/settings/values"},
+		{"GET", "/settings/values/retrievers.parallel"},
+		{"POST", "/settings/values/retrievers.parallel"},
+		{"POST", "/settings/values/retrievers.parallel/reset"},
+		{"GET", "/settings/tvdir"},
+		{"GET", "/settings/export"},
+		{"GET", "/settings/export?secrets=1"},
+		{"POST", "/settings/naming/preview"},
+		{"POST", "/settings/test/web"},
+		{"GET", "/events?page=/settings"},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s: status %d, want 403", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	// Browser navigation to /settings gets an HTML 403 page without a Settings link in the nav.
+	page := httptest.NewRecorder()
+	h.ServeHTTP(page, httptest.NewRequest("GET", "/settings", nil))
+	if !strings.HasPrefix(page.Header().Get("Content-Type"), "text/html") ||
+		!strings.Contains(page.Body.String(), "web.settings.enabled") {
+		t.Errorf("GET /settings: want HTML mentioning web.settings.enabled, got type %q", page.Header().Get("Content-Type"))
+	}
+	if strings.Contains(page.Body.String(), `href="/settings"`) {
+		t.Errorf("nav still links to /settings when web settings are disabled")
+	}
+
+	// Add series "Make these my defaults" still works when web settings are disabled.
+	rec := post(h, "/library/add/defaults", url.Values{"resolutions": {"HD"}, "dynamic_range": {"SDR"}}, true)
+	if rec.Code != http.StatusOK {
+		t.Errorf("POST /library/add/defaults: status %d, want 200; body %s", rec.Code, rec.Body.String())
 	}
 }

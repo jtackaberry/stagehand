@@ -107,6 +107,16 @@ type Web struct {
 	Logging             bool          `mapstructure:"logging"`
 	BasePrefix          string        `mapstructure:"base_prefix"`
 	ShutdownGracePeriod time.Duration `mapstructure:"shutdown_grace_period"`
+	Settings            WebSettings   `mapstructure:"settings"`
+}
+
+// WebSettings controls what the web UI's Settings page exposes.
+type WebSettings struct {
+	// Enabled turns the Settings page and its endpoints on or off.
+	Enabled bool `mapstructure:"enabled"`
+	// ExposeSecrets allows the Settings page to reveal stored secrets, such as in the YAML
+	// export. Off by default so network access to the UI doesn't imply credential extraction.
+	ExposeSecrets bool `mapstructure:"expose_secrets"`
 }
 
 // Naming controls episode filename and directory formatting.

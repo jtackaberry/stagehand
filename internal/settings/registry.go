@@ -234,6 +234,8 @@ var registry = []Def{
 	readOnly("web.base_prefix", "Web base path", KindText),
 	readOnly("web.logging", "Request logging", KindSwitch),
 	readOnly("web.shutdown_grace_period", "Shutdown grace period", KindDuration),
+	readOnly("web.settings.enabled", "Web settings", KindSwitch),
+	readOnly("web.settings.expose_secrets", "Expose secrets in web UI", KindSwitch),
 	readOnly("misc.bind_address", "Outgoing address", KindText),
 	readOnly("searchers.bind_address", "Outgoing address for searches", KindText),
 	readOnly("misc.proxy.use", "Use a proxy", KindSwitch),
