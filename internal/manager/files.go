@@ -106,7 +106,7 @@ func (m *Manager) PlanDeleteFiles(ctx context.Context, episodeIDs []int64) ([]Fi
 // A file holding several episodes is deleted for every one of them. A file already gone isn't
 // an error: its record is cleared all the same. A replacement being downloaded for one of the
 // episodes is stopped first, and its partial discarded, since with the file gone and the
-// episode ignored there's nothing left for it to replace. Libraries (Kodi) are told which
+// episode ignored there's nothing left for it to replace. Media libraries are told which
 // series directories changed, in the background.
 func (m *Manager) DeleteFiles(ctx context.Context, episodeIDs []int64) ([]FileDeletion, error) {
 	st, err := m.store()
@@ -218,11 +218,11 @@ func (m *Manager) updateLibrariesFor(deleted []FileDeletion) {
 			log.Warn("some notifiers can't be used", "error", err)
 		}
 		// Deleting changes what the media centre should show at once, so a failure is worth
-		// telling the user about: until its next scan, Kodi lists files that are gone.
+		// telling the user about: until its next scan, it lists files that are gone.
 		if err := updateLibraries(ctx, notifiers, dirs); err != nil {
 			m.events.Publish(events.Event{Topic: events.TopicToast, Toast: &events.Toast{
 				Type:        events.ToastWarning,
-				Title:       "Couldn't tell Kodi about the deleted files",
+				Title:       "Couldn't tell the media library about the deleted files",
 				Description: "It still lists them until its next library scan. " + err.Error(),
 			}})
 		}

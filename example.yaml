@@ -188,6 +188,7 @@ notifiers:
   # web below.
   enabled: []
   #  - email
+  #  - jellyfin
   #  - kodi
 
   email:
@@ -205,6 +206,14 @@ notifiers:
     password: ""
     from: ""
     to: []
+
+  jellyfin:
+    # Where the server is, such as https://jellyfin.example.com or http://localhost:8096.
+    url: ""
+    # Made in Jellyfin's dashboard, under API Keys.
+    api_key: ""
+    # Where Jellyfin sees the library, if it differs from misc.tvdir (in a container, say).
+    tvdir: ""
 
   kodi:
     host: localhost

@@ -78,6 +78,7 @@ func TestSecrets(t *testing.T) {
 		"providers.thetvdb.pin",
 		"searchers.easynews.password",
 		"notifiers.email.password",
+		"notifiers.jellyfin.api_key",
 		"notifiers.webhook.headers",
 		// A tag on a map covers its values, which no rule based on key spelling could do.
 		"notifiers.webhook.headers.authorization",

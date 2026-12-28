@@ -256,11 +256,12 @@ type Retrievers struct {
 }
 
 type Notifiers struct {
-	Enabled []string        `mapstructure:"enabled"`
-	Email   EmailNotifier   `mapstructure:"email"`
-	Kodi    KodiNotifier    `mapstructure:"kodi"`
-	Webhook WebhookNotifier `mapstructure:"webhook"`
-	Web     WebNotifier     `mapstructure:"web"`
+	Enabled  []string         `mapstructure:"enabled"`
+	Email    EmailNotifier    `mapstructure:"email"`
+	Jellyfin JellyfinNotifier `mapstructure:"jellyfin"`
+	Kodi     KodiNotifier     `mapstructure:"kodi"`
+	Webhook  WebhookNotifier  `mapstructure:"webhook"`
+	Web      WebNotifier      `mapstructure:"web"`
 }
 
 // WebNotifier shows a toast in every open web UI page when episodes arrive. It's switched on
@@ -296,6 +297,13 @@ type KodiNotifier struct {
 	Notify     bool   `mapstructure:"notify"`
 	Individual bool   `mapstructure:"individual"`
 	// TVDir is Kodi's view of misc.tvdir, for path remapping when Kodi runs elsewhere.
+	TVDir string `mapstructure:"tvdir"`
+}
+
+type JellyfinNotifier struct {
+	URL    string `mapstructure:"url"`
+	APIKey string `mapstructure:"api_key" sensitive:"true"`
+	// TVDir is Jellyfin's view of misc.tvdir, for path remapping when Jellyfin runs elsewhere.
 	TVDir string `mapstructure:"tvdir"`
 }
 

@@ -78,7 +78,7 @@ var (
 			"several episodes is deleted for all of them, and all of them are ignored. A file already " +
 			"gone only has its record cleared. A file recorded outside misc.tvdir, or leading out of " +
 			"it through a symlink, is refused, and then nothing is deleted. Episodes without a file " +
-			"are skipped. Kodi is asked to rescan the series' directories afterwards.\n\n" + episodeCodesHelp,
+			"are skipped. Media libraries are asked to rescan the series' directories afterwards.\n\n" + episodeCodesHelp,
 		Args: cobra.MinimumNArgs(2),
 		RunE: runEpisodesDelete,
 	}

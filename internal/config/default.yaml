@@ -137,6 +137,11 @@ notifiers:
     password: ""
     from: ""
     to: []
+  jellyfin:
+    url: ""
+    api_key: ""
+    # Jellyfin's view of misc.tvdir, for path remapping when Jellyfin runs elsewhere.
+    tvdir: ""
   kodi:
     host: localhost
     # tcp or http.

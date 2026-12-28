@@ -11,7 +11,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -144,24 +143,9 @@ func (k *Kodi) UpdateLibrary(ctx context.Context, dirs []string) error {
 }
 
 // remap turns a directory as this process sees it into one as Kodi does, with a trailing
-// separator, which is how Kodi names directories. The prefixes are compared with trailing
-// separators too, so /data/tv doesn't claim /data/tvold. A Kodi directory written with
-// backslashes (Kodi on Windows) gets backslashes for the rest of the path as well.
+// separator, which is how Kodi names directories.
 func (k *Kodi) remap(dir string) string {
-	dir = filepath.ToSlash(filepath.Clean(dir)) + "/"
-	if k.opts.KodiTVDir == "" || k.opts.LocalTVDir == "" {
-		return dir
-	}
-	from := filepath.ToSlash(filepath.Clean(k.opts.LocalTVDir)) + "/"
-	rest, ok := strings.CutPrefix(dir, from)
-	if !ok {
-		return dir
-	}
-	to := k.opts.KodiTVDir
-	if strings.Contains(to, `\`) && !strings.Contains(to, "/") {
-		return strings.TrimSuffix(to, `\`) + `\` + strings.ReplaceAll(rest, "/", `\`)
-	}
-	return strings.TrimSuffix(to, "/") + "/" + rest
+	return remapDir(dir, k.opts.LocalTVDir, k.opts.KodiTVDir)
 }
 
 // waitIdle waits for a scan in progress to finish, up to IdleWait. It gives up with an

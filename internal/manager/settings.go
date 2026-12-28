@@ -811,7 +811,7 @@ func madeUpNamingCases() []namingCase {
 // a while to answer, but someone is waiting on a button.
 const testTimeout = 30 * time.Second
 
-// TestNotifier sends a test notification through one notifier (kodi, email or web) with its
+// TestNotifier sends a test notification through one notifier (kodi, jellyfin, email or web) with its
 // settings as they'd be with values saved, such as a replacement password not saved yet. It
 // needn't be enabled: the point is to try it before relying on it. Kodi is asked to show the
 // notification even when notifiers.kodi.notify is off, since showing it is the test. It returns
@@ -831,10 +831,12 @@ func (m *Manager) TestNotifier(ctx context.Context, name string, values map[stri
 	case notify.KodiName:
 		cfg.Notifiers.Kodi.Notify = true
 		n, err = newKodi(cfg)
+	case notify.JellyfinName:
+		n, err = newJellyfin(cfg)
 	case notify.EmailName:
 		n, err = newEmail(cfg)
 	default:
-		return "", invalidf("%q isn't a notifier (want kodi, email or web)", name)
+		return "", invalidf("%q isn't a notifier (want kodi, jellyfin, email or web)", name)
 	}
 	if err != nil {
 		return "", configErrorf("%v", err)
@@ -843,6 +845,9 @@ func (m *Manager) TestNotifier(ctx context.Context, name string, values map[stri
 	if err := n.Notify(ctx, ev); err != nil {
 		log.Info("test notification failed", "notifier", name, "error", err)
 		return "", err
+	}
+	if name == notify.JellyfinName {
+		return "Jellyfin accepted the API key", nil
 	}
 	return "Sent a test notification", nil
 }

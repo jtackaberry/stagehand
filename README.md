@@ -53,12 +53,13 @@ to the configuration file need a restart.
 
 ## Notifications
 
-When downloads finish, enabled notifiers (`notifiers.enabled`: `kodi`, `email`) hear about it
+When downloads finish, enabled notifiers (`notifiers.enabled`: `kodi`, `jellyfin`, `email`) hear about it
 once per batch. Kodi rescans the series' directories (or everything, without
-`notifiers.kodi.individual`) and shows a toast. Email sends a list of what arrived.
+`notifiers.kodi.individual`) and shows a toast. Jellyfin is told which series directories
+changed, and gets to them once they've been quiet for a bit. Email sends a list of what arrived.
 
 - Send a test notification: `stagehand notify test`, or `--notifier kodi` for one
-- Ask Kodi to rescan a series, as a download would: `stagehand notify library-update --series 3`
+- Ask Kodi and Jellyfin to rescan a series, as a download would: `stagehand notify library-update --series 3`
 
 ## Conventions
 

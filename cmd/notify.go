@@ -22,16 +22,18 @@ var (
 	notifyTestCmd = &cobra.Command{
 		Use:   "test",
 		Short: "Send a test notification through each enabled notifier",
-		Long:  "Kodi shows the message as a toast, if notifiers.kodi.notify is on.",
-		Args:  cobra.NoArgs,
-		RunE:  runNotifyTest,
+		Long: "Kodi shows the message as a toast, if notifiers.kodi.notify is on. Jellyfin has nothing " +
+			"to show it on, so it's only asked whether it accepts the API key.",
+		Args: cobra.NoArgs,
+		RunE: runNotifyTest,
 	}
 
 	notifyLibraryCmd = &cobra.Command{
 		Use:   "library-update",
 		Short: "Ask the media library to rescan, as a download would",
 		Long: "With --series, scans that series' directory, mapped to the media centre's view of it " +
-			"(notifiers.kodi.tvdir), when notifiers.kodi.individual is on. Without, rescans everything.",
+			"(notifiers.kodi.tvdir, notifiers.jellyfin.tvdir). Kodi only does so when " +
+			"notifiers.kodi.individual is on. Without --series, rescans everything.",
 		Args: cobra.NoArgs,
 		RunE: runNotifyLibrary,
 	}
@@ -91,6 +93,10 @@ func runNotifyTest(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(stdout(cmd), "%s: nothing to send, since notifiers.kodi.notify is off\n", n.Name())
 			continue
 		}
+		if n.Name() == notify.JellyfinName {
+			fmt.Fprintf(stdout(cmd), "%s: API key accepted (there's no notification to show)\n", n.Name())
+			continue
+		}
 		fmt.Fprintf(stdout(cmd), "%s: sent\n", n.Name())
 	}
 	return failed
@@ -136,7 +142,7 @@ func runNotifyLibrary(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(stdout(cmd), "%s: scan requested\n", n.Name())
 	}
 	if updaters == 0 {
-		return usageErrorf("no enabled notifier can update a library (enable kodi)")
+		return usageErrorf("no enabled notifier can update a library (enable kodi or jellyfin)")
 	}
 	return failed
 }

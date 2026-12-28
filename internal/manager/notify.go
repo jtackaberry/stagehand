@@ -60,10 +60,17 @@ func (m *Manager) Notifiers(ctx context.Context, name string) ([]notify.Notifier
 				continue
 			}
 			out = append(out, k)
+		case notify.JellyfinName:
+			j, err := newJellyfin(cfg)
+			if err != nil {
+				errs = append(errs, configErrorf("%v", err))
+				continue
+			}
+			out = append(out, j)
 		case notify.WebName:
 			// Enabled by its own setting, and listing it here as well changes nothing.
 		default:
-			errs = append(errs, configErrorf("notifiers.enabled: %q is not a notifier (want email or kodi)", n))
+			errs = append(errs, configErrorf("notifiers.enabled: %q is not a notifier (want email, jellyfin or kodi)", n))
 		}
 	}
 	return out, errors.Join(errs...)
@@ -84,9 +91,16 @@ func newKodi(cfg config.Root) (*notify.Kodi, error) {
 	})
 }
 
+func newJellyfin(cfg config.Root) (*notify.Jellyfin, error) {
+	j := cfg.Notifiers.Jellyfin
+	return notify.NewJellyfin(notify.JellyfinOptions{
+		URL: j.URL, APIKey: j.APIKey, LocalTVDir: cfg.Misc.TVDir, JellyfinTVDir: j.TVDir,
+	})
+}
+
 // NotifyRetrieved tells the notifiers what a batch of downloads retrieved, as one event
 // grouped by series: library updates first, so a toast announcing an episode doesn't arrive
-// before Kodi can play it. Results that retrieved nothing are skipped, and with none left
+// before the media centre can play it. Results that retrieved nothing are skipped, and with none left
 // nothing is sent. Failures are logged and dropped. A broken notifier must never hold up
 // downloading, and a notification that missed its moment isn't worth sending late.
 //
@@ -127,7 +141,7 @@ func (m *Manager) NotifyRetrieved(ctx context.Context, results []*download.Resul
 	}
 }
 
-// updateLibraries asks the notifiers that keep a media library (Kodi) to rescan the series
+// updateLibraries asks the notifiers that keep a media library (Kodi, Jellyfin) to rescan the series
 // directories. Failures are logged, and returned for a caller that wants to say so.
 func updateLibraries(ctx context.Context, notifiers []notify.Notifier, dirs []string) error {
 	var errs []error

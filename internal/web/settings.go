@@ -272,7 +272,7 @@ type testResult struct {
 	Message string `json:"message"`
 }
 
-// handleSettingsTest tests a notifier (kodi, email, web) or a login (easynews, thetvdb), with
+// handleSettingsTest tests a notifier (kodi, jellyfin, email, web) or a login (easynews, thetvdb), with
 // any unsaved values the form sends in place of the saved ones. A failure answers as any
 // action's does, with the reason as the body.
 func (w *Web) handleSettingsTest(rw http.ResponseWriter, r *http.Request) {

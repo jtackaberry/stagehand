@@ -78,6 +78,9 @@ var settingsLayout = []settingsSection{
 			"notifiers.kodi.username", "notifiers.kodi.password", "notifiers.kodi.notify", "notifiers.kodi.individual",
 			"notifiers.kodi.tvdir"},
 			Test: &settingsTest{Name: "kodi", Label: "Send a test to Kodi", Prefix: "notifiers.kodi."}},
+		{Title: "Jellyfin", Keys: []string{
+			"notifiers.jellyfin.url", "notifiers.jellyfin.api_key", "notifiers.jellyfin.tvdir"},
+			Test: &settingsTest{Name: "jellyfin", Label: "Test connection", Prefix: "notifiers.jellyfin."}},
 		{Title: "Email", Keys: []string{
 			"notifiers.email.host", "notifiers.email.port", "notifiers.email.tls", "notifiers.email.tls_verify",
 			"notifiers.email.username", "notifiers.email.password", "notifiers.email.from", "notifiers.email.to"},
