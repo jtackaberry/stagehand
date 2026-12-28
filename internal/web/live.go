@@ -277,6 +277,20 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The Log page is also tailed. The watch starts before the first read, so no line falls
+	// between the two, and lines are collected over the same window as events are.
+	var tail *logTail
+	var logged <-chan struct{}
+	var logDue <-chan time.Time
+	if page == logPath {
+		ch, cancel := log.Watch()
+		defer cancel()
+		logged, tail = ch, newLogTail(w.logRun, r)
+		if !s.sendLog(tail) {
+			return
+		}
+	}
+
 	keepalive := time.NewTicker(keepaliveInterval)
 	defer keepalive.Stop()
 	// coalesce runs while structural events are being collected, and is nil otherwise.
@@ -306,6 +320,15 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 			}
 			if coalesce == nil {
 				coalesce = time.After(coalesceWindow)
+			}
+		case <-logged:
+			if logDue == nil {
+				logDue = time.After(coalesceWindow)
+			}
+		case <-logDue:
+			logDue = nil
+			if !s.sendLog(tail) {
+				return
 			}
 		case <-coalesce:
 			coalesce = nil

@@ -1,0 +1,56 @@
+package web
+
+import "go.urandom.ca/stagehand/internal/web/components/button"
+
+// logPage shows the log in a panel that scrolls by itself. lines is the markup of the lines
+// the buffer holds.
+templ logPage(p page, size int, lines string) {
+	@layout(p) {
+		<div class="log-page flex flex-col gap-3" x-data="logView">
+			<h1 class="text-2xl font-semibold tracking-tight">{ p.Title }</h1>
+			<div id="log-status">
+				@logStatus(size)
+			</div>
+			<div class="relative min-h-0 flex-1">
+				<div
+					id="log-scroll"
+					tabindex="0"
+					class="h-full overflow-y-auto rounded-lg border border-border bg-card p-3 font-mono text-xs leading-5"
+					:class="following && '[overflow-anchor:none]'"
+					@scroll.passive="scrolled"
+				>
+					// x-ignore spares Alpine a walk through thousands of lines with nothing for
+					// it in them. A log role is announced as it grows unless told not to be.
+					<div id="log-lines" role="log" aria-live="off" aria-label="Log lines" x-ignore>
+						@templ.Raw(lines)
+					</div>
+				</div>
+				// Opens at the newest line from the first paint, before the page's scripts run.
+				<script>
+					{
+						const panel = document.getElementById('log-scroll');
+						panel.scrollTop = panel.scrollHeight;
+					}
+				</script>
+				<div class="absolute right-4 bottom-3" x-cloak x-show="!following">
+					@button.Button(button.Props{Variant: button.VariantSecondary, Size: button.SizeSm, Class: "shadow-lg", Attributes: templ.Attributes{"@click": "jump"}}) {
+						Jump to latest
+					}
+				</div>
+			</div>
+		</div>
+	}
+}
+
+// logStatus says how many lines are kept, which is how many the page holds on to, and why
+// the page is blank when that's none.
+templ logStatus(size int) {
+	<span data-log-size={ size } hidden></span>
+	if size == 0 {
+		<p class="text-sm text-muted-foreground">
+			The log buffer is off, so there's nothing to show. Set <em>Log page lines</em> in
+			<a href={ href(ctx, "/settings") } class="text-primary underline-offset-4 hover:underline">Settings</a>
+			above 0 to turn it on.
+		</p>
+	}
+}

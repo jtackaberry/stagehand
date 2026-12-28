@@ -35,6 +35,8 @@ type Web struct {
 	clock func() time.Time
 	// build is which build is running, for the Settings page to say.
 	build buildInfo
+	// logRun tells this process's log line numbers from an earlier one's.
+	logRun string
 	// done is closed when the server shuts down, which ends the live update streams.
 	done     chan struct{}
 	shutdown sync.Once
@@ -56,7 +58,8 @@ func (w *Web) now() time.Time {
 
 // New returns the UI for m, served under base (such as "/stagehand", or "" for the root).
 func New(m *manager.Manager, base string) *Web {
-	return &Web{manager: m, base: base, progress: newProgressFeed(m), adds: newAddTracker(), done: make(chan struct{})}
+	return &Web{manager: m, base: base, progress: newProgressFeed(m), adds: newAddTracker(),
+		logRun: newLogRun(), done: make(chan struct{})}
 }
 
 // Shutdown ends the live update streams. A graceful HTTP shutdown waits for every response
@@ -113,15 +116,8 @@ func (w *Web) Routes(mux *http.ServeMux) {
 	handle("POST /settings/test/{name}", w.handleSettingsTest)
 	handle("GET /img/series/{id}/{kind}", w.handleSeriesImage)
 	handle("GET /events", w.handleEvents)
-	handle("GET /log", w.page(page{Title: "Log", Section: sectionLog}))
+	handle("GET "+logPath, w.handleLog)
 	handle("/", w.handleNotFound)
-}
-
-// page returns a handler for a page with nothing on it yet but its heading.
-func (w *Web) page(p page) http.HandlerFunc {
-	return func(rw http.ResponseWriter, r *http.Request) {
-		w.render(rw, r, http.StatusOK, placeholderPage(p))
-	}
 }
 
 func (w *Web) handleNotFound(rw http.ResponseWriter, r *http.Request) {

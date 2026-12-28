@@ -241,14 +241,6 @@ func currentAttr(active bool) templ.Attributes {
 	return nil
 }
 
-// placeholderPage is a page with only its heading, for pages not built yet.
-templ placeholderPage(p page) {
-	@layout(p) {
-		<h1 class="text-2xl font-semibold tracking-tight">{ p.Title }</h1>
-		<p class="mt-2 text-muted-foreground">Nothing here yet.</p>
-	}
-}
-
 templ notFoundPage(path string) {
 	@layout(page{Title: "Not found"}) {
 		<h1 class="text-2xl font-semibold tracking-tight">Not found</h1>

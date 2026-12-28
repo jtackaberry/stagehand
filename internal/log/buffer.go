@@ -68,6 +68,13 @@ func Buffered(after uint64) Snapshot {
 	return buffer.since(after)
 }
 
+// BufferSize is how many entries are kept.
+func BufferSize() int {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.size
+}
+
 // Watch returns a channel that's signalled when there are new entries to read with
 // [Buffered], and a function that ends the watch. Signals coalesce, and logging never waits
 // for a watcher to take one.

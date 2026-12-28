@@ -445,3 +445,61 @@
 [data-slot="toast-viewport"] {
   z-index: 100;
 }
+
+/* The Log page fills what's left of the window between the top bar (4.25rem and its border)
+   and main's padding, which on phones includes the tab bar's room, so that the panel scrolls
+   and the page doesn't. */
+.log-page {
+  height: calc(100dvh - 4.25rem - 1px - env(safe-area-inset-top) - 6rem - env(safe-area-inset-bottom));
+  min-height: 16rem;
+}
+@media (width >= 40rem) {
+  .log-page {
+    height: calc(100dvh - 4.25rem - 1px - env(safe-area-inset-top) - 6.5rem - env(safe-area-inset-bottom));
+  }
+}
+@media (width >= 48rem) {
+  .log-page {
+    height: calc(100dvh - 4.25rem - 1px - env(safe-area-inset-top) - 3.5rem);
+  }
+}
+
+/* A line wraps with a hanging indent, so where the next one starts is plain. Every line is
+   laid out, off screen or not: skipping those with content-visibility means guessing their
+   heights, and the panel's height then shifts under the reader, which can't be told apart from
+   them scrolling. */
+.log-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-left: 2ch;
+  text-indent: -2ch;
+}
+.log-divider {
+  margin-block: 0.5rem;
+  border-top: 1px solid var(--border);
+  text-align: center;
+  color: var(--warning);
+}
+.log-faint,
+.log-debug {
+  color: var(--muted-foreground);
+}
+.log-trace {
+  color: var(--state-active);
+}
+.log-http {
+  color: var(--res-uhd);
+}
+.log-info {
+  color: var(--state-done);
+}
+.log-warn {
+  color: var(--warning);
+}
+.log-error,
+.log-fatal {
+  color: var(--state-failed);
+}
+.log-fatal {
+  font-weight: 700;
+}
