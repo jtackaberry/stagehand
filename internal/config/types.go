@@ -63,6 +63,7 @@ type Misc struct {
 	Audio        []string `mapstructure:"audio"`
 	LogDir       string   `mapstructure:"logdir"`
 	LogLevel     string   `mapstructure:"loglevel"`
+	LogBuffer    int      `mapstructure:"logbuffer"`
 	ObsoleteDays int      `mapstructure:"obsolete_days"`
 	BindAddress  string   `mapstructure:"bind_address"`
 	Proxy        Proxy    `mapstructure:"proxy"`

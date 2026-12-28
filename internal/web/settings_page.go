@@ -89,7 +89,7 @@ var settingsLayout = []settingsSection{
 			"naming.date_style", "naming.episode_format"}, Examples: true},
 	}},
 	{ID: "system", Title: "System", Blocks: []settingsBlock{
-		{Keys: []string{"misc.loglevel"}},
+		{Keys: []string{"misc.loglevel", "misc.logbuffer"}},
 	}},
 }
 

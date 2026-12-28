@@ -219,6 +219,8 @@ var registry = []Def{
 	// System.
 	{Key: "misc.loglevel", Group: GroupSystem, Label: "Log level", Kind: KindChoiceList,
 		Choices: choices("error", "warn", "info", "debug", "trace"), Effect: EffectNow},
+	{Key: "misc.logbuffer", Group: GroupSystem, Label: "Log page lines", Kind: KindNumber,
+		Help: "How many recent lines are kept in memory. 0 keeps none.", Effect: EffectNow},
 
 	// Read-only, shown so the page can say what they are.
 	readOnly("misc.logdir", "Log folder", KindText),

@@ -45,6 +45,9 @@ misc:
   # -v raises this to debug and -vv to trace, whatever the file says.
   loglevel: info
 
+  # How many recent log lines are kept in memory for the Log page. 0 keeps none.
+  logbuffer: 10000
+
   # How long an episode that aired without being wanted stays interesting.
   obsolete_days: 14
 

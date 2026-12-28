@@ -121,7 +121,7 @@ func (a *App) Close() error {
 	return a.Store.Close()
 }
 
-// ApplyLogging re-applies the log level and file from the resolved configuration, stored
+// ApplyLogging re-applies the log level, file and buffer size from the resolved configuration, stored
 // overrides included. Open does it once, and a long-running process does it again whenever the
 // configuration changes them.
 //
@@ -132,6 +132,8 @@ func (a *App) ApplyLogging(ctx context.Context) {
 	err := log.SetOptions(log.Options{
 		Level: log.Option(log.GetLevelFromString(cfg.Misc.LogLevel)),
 		File:  log.Option(cfg.Misc.LogFile()),
+
+		BufferSize: log.Option(cfg.Misc.LogBuffer),
 	})
 	if err != nil {
 		// The console sink is unaffected and is the one that matters, so losing the file is

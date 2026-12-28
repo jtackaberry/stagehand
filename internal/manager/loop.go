@@ -241,8 +241,11 @@ func logNext(next time.Time) {
 }
 
 // loggingState is the part of the configuration logging is set up from.
-type loggingState struct{ level, file string }
+type loggingState struct {
+	level, file string
+	buffer      int
+}
 
 func loggingOf(cfg config.Root) loggingState {
-	return loggingState{cfg.Misc.LogLevel, cfg.Misc.LogFile()}
+	return loggingState{cfg.Misc.LogLevel, cfg.Misc.LogFile(), cfg.Misc.LogBuffer}
 }

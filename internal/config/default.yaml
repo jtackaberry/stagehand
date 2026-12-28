@@ -35,6 +35,7 @@ misc:
   # warn, info, debug, and trace are the levels you'll want. error, fatal, and http are
   # also accepted.
   loglevel: info
+  logbuffer: 10000
   # How long an unwanted aired episode stays interesting before we stop looking for it.
   obsolete_days: 14
   # Source address for outbound connections. Ignored when a proxy is enabled.

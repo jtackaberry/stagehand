@@ -132,6 +132,8 @@ func loadConfig(cmd *cobra.Command, args []string) error {
 	err = log.SetOptions(log.Options{
 		Level: log.Option(log.GetLevelFromString(cfg.Misc.LogLevel)),
 		File:  log.Option(cfg.Misc.LogFile()),
+
+		BufferSize: log.Option(cfg.Misc.LogBuffer),
 	})
 	if err != nil {
 		// Losing the log file is worth complaining about but not worth refusing to start

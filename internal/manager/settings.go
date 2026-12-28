@@ -294,7 +294,7 @@ func (m *Manager) applySettings(ctx context.Context, old, new config.Root) {
 
 	if l := loggingOf(new); l != loggingOf(old) {
 		// Said before it takes effect, so lowering the level doesn't hide its own news.
-		log.Info("logging changing", "loglevel", new.Misc.LogLevel, "file", l.file)
+		log.Info("logging changing", "loglevel", new.Misc.LogLevel, "file", l.file, "logbuffer", l.buffer)
 		m.app.ApplyLogging(ctx)
 	}
 	if !slices.Equal(old.Searchers.Hours, new.Searchers.Hours) {

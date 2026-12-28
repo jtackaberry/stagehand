@@ -102,6 +102,9 @@ type Options struct {
 	// logging. The file is appended to and never rotated, which is the operating
 	// environment's job.
 	File *string
+	// BufferSize is how many of the latest entries are kept in memory, for [Buffered] to
+	// read. 0 keeps none.
+	BufferSize *int
 
 	isPipe  bool
 	noColor bool
@@ -192,10 +195,13 @@ func SetOptions(opts Options) error {
 	*opts.TraceIDLength = max(1, min(*opts.TraceIDLength, 16))
 	opts.Level = getOpt(opts.Level, options.Level, LevelInfo)
 	opts.File = getOpt(opts.File, options.File, "")
+	opts.BufferSize = getOpt(opts.BufferSize, options.BufferSize, DefaultBufferSize)
 
 	options = opts
 	traceIDLength.Store(int32(*opts.TraceIDLength))
 	levelVar.Set(*opts.Level)
+	// The buffer's handler is the same one whatever its size, so this needs no rebuild.
+	buffer.resize(*opts.BufferSize)
 
 	err := reopenFile(*opts.File)
 
@@ -250,12 +256,12 @@ func reopenFile(path string) error {
 // rebuild constructs the handler chain and installs it. Sinks are reconciled separately and
 // survive this, so rebuilding costs nothing but a couple of allocations. Callers must hold
 // mu.
-//
-// Handlers are assembled as a slice rather than a fixed pair so another destination -- an
-// in-memory ring buffer for a log viewer, say -- can be appended without reshaping this.
 func rebuild() {
 	console := consoleSink()
-	handlers := []slog.Handler{tint.NewTextHandler(os.Stderr, tintOptions(console))}
+	handlers := []slog.Handler{
+		tint.NewTextHandler(os.Stderr, tintOptions(console)),
+		bufferHandler{},
+	}
 	if logFile != nil {
 		// The file sink is deliberately not configurable: colour codes in a file are
 		// noise, and a log file without timestamps is useless no matter what the console
@@ -269,11 +275,7 @@ func rebuild() {
 		})))
 	}
 
-	var handler slog.Handler = handlers[0]
-	if len(handlers) > 1 {
-		handler = slog.NewMultiHandler(handlers...)
-	}
-	slog.SetDefault(slog.New(handler))
+	slog.SetDefault(slog.New(slog.NewMultiHandler(handlers...)))
 	builtSink, builtFile, built = console, logFile, true
 }
 

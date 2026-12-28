@@ -19,6 +19,9 @@ func validate(cfg *Root, last Root) error {
 		return fmt.Errorf("config: misc.loglevel: %q is not a valid log level (warn, info, debug, trace, error, fatal, http)",
 			cfg.Misc.LogLevel)
 	}
+	if cfg.Misc.LogBuffer < 0 {
+		return fmt.Errorf("config: misc.logbuffer: %d is negative", cfg.Misc.LogBuffer)
+	}
 	if !slices.Contains([]string{"sqlite", "postgres"}, cfg.Database.Type) {
 		return fmt.Errorf("config: database.type: %q is not a supported backend (sqlite, postgres)",
 			cfg.Database.Type)
