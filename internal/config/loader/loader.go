@@ -270,7 +270,12 @@ func (l *Loader[T]) load(globs []string, overrides []string) (*T, bool, error) {
 	}
 
 	for _, o := range parsedOverrides {
-		log.Debug("apply config override", "key", o.key, "value", o.value)
+		// --set is a normal way to pass a password, so keep secrets out of the log.
+		value := o.value
+		if l.IsSensitive(o.key) {
+			value = "<redacted>"
+		}
+		log.Debug("apply config override", "key", o.key, "value", value)
 		v.Set(o.key, o.value)
 	}
 

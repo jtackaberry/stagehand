@@ -1,10 +1,13 @@
 package loader
 
 import (
+	"bytes"
+	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -517,5 +520,25 @@ func TestIsSensitive(t *testing.T) {
 
 	if got := len(l.SensitiveKeys()); got != 3 {
 		t.Errorf("SensitiveKeys() returned %d keys, want 3: %v", got, l.SensitiveKeys())
+	}
+}
+
+func TestOverrideSecretsStayOutOfTheLog(t *testing.T) {
+	type root struct {
+		User string `mapstructure:"user"`
+		Pass string `mapstructure:"pass" sensitive:"true"`
+	}
+
+	var out bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	_, err := New[root](nil).Load(nil, []string{"user=alice", "PASS=hunter2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "alice") || strings.Contains(got, "hunter2") {
+		t.Errorf("want the user logged and the password not:\n%s", got)
 	}
 }
