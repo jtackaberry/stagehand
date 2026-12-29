@@ -37,8 +37,16 @@ var Global = New()
 
 // New returns a loader wired up for this application.
 func New() *Loader {
+	return newLoader(EnvPrefix)
+}
+
+// newLoader is New with the environment variable prefix given, where "" leaves the
+// environment out entirely.
+func newLoader(envPrefix string) *Loader {
 	l := loader.New[Root](defaultConfig)
-	l.SetEnvPrefix(EnvPrefix)
+	if envPrefix != "" {
+		l.SetEnvPrefix(envPrefix)
+	}
 	l.AddDefaulter(computedDefaults)
 	l.AddValidator(validate)
 	return l
@@ -50,7 +58,7 @@ func New() *Loader {
 //
 // Computed once: nothing here depends on anything that changes while the process runs.
 var Defaults = sync.OnceValue(func() Root {
-	cfg, err := New().Load(nil, nil)
+	cfg, err := loadDefaults()
 	if err != nil {
 		// The embedded defaults failing to load or validate is a build-time mistake, not
 		// something an operator can cause or fix.
@@ -58,6 +66,13 @@ var Defaults = sync.OnceValue(func() Root {
 	}
 	return cfg
 })
+
+// loadDefaults loads the configuration from the defaults alone. The environment is left out
+// because a bad value there is the operator's to fix, and the real load reports it as such.
+// Read here, it would make the defaults look broken.
+func loadDefaults() (Root, error) {
+	return newLoader("").Load(nil, nil)
+}
 
 // computedDefaults supplies the defaults that can't be literals in default.yaml because
 // they depend on the host: XDG directories, the user's home directory, and the platform's

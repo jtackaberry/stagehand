@@ -66,6 +66,23 @@ func TestEnvPrefixIsWired(t *testing.T) {
 	}
 }
 
+// A bad value in the environment is the operator's mistake, which the real load reports. The
+// defaults that flag help is built from must not see it, or they'd panic as if the binary
+// were broken.
+func TestDefaultsIgnoreEnvironment(t *testing.T) {
+	t.Setenv("STAGEHAND_MISC_LOGLEVEL", "bogus")
+	cfg, err := loadDefaults()
+	if err != nil {
+		t.Fatalf("loadDefaults: %v", err)
+	}
+	if cfg.Misc.LogLevel != "info" {
+		t.Errorf("misc.loglevel = %q, want the default info", cfg.Misc.LogLevel)
+	}
+	if _, err := New().Load(nil, nil); err == nil {
+		t.Error("the real load accepted misc.loglevel=bogus from the environment")
+	}
+}
+
 // Redaction is driven by a struct tag rather than a list of key names, so the marking lives
 // next to the field. The two properties worth pinning: every known credential is covered,
 // and nothing innocuous is swept up with them.
