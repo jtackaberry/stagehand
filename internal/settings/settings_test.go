@@ -48,6 +48,10 @@ func (c *countingStore) Settings(ctx context.Context) (map[string]json.RawMessag
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reads++
+	// A real database gives up on a canceled context, so this has to as well.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if c.err != nil {
 		return nil, c.err
 	}
@@ -350,6 +354,22 @@ func TestFailedRefreshIsThrottled(t *testing.T) {
 	}
 	if got := st.readCount(); got != after {
 		t.Errorf("a failing database was queried %d extra times inside one window", got-after)
+	}
+}
+
+// The cache is shared, so one caller giving up (a closed tab, a shutdown) must not leave a
+// failed refresh behind for everyone else.
+func TestCanceledReadStillRefreshes(t *testing.T) {
+	st := newStore(map[string]string{"misc.language": "es"})
+	s := newSettings(t, "misc:\n  language: fr\n", nil, st)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if got := s.Config(ctx).Misc.Language; got != "es" {
+		t.Errorf("language = %q for a canceled caller, want the stored es", got)
+	}
+	if _, err := s.Provenance(context.Background()); err != nil {
+		t.Errorf("Provenance after a canceled read: %v", err)
 	}
 }
 

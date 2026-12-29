@@ -29,6 +29,10 @@ import (
 // this is simply how stale a value read on demand is allowed to be.
 const DefaultTTL = 30 * time.Second
 
+// refreshTimeout bounds a re-read of the stored overrides, which every other reader waits
+// behind.
+const refreshTimeout = 5 * time.Second
+
 // nonOverridablePrefix names the keys that must never come from the database.
 //
 // These are the keys read in order to find the settings table in the first place, so a
@@ -271,7 +275,14 @@ func (s *Settings) ensure(ctx context.Context) error {
 }
 
 // refresh reads the stored overrides and re-resolves. Callers must hold s.mu.
+//
+// The caller's cancellation is deliberately ignored. The result is cached for everyone, so a
+// caller that has given up (a closed tab, work stopping at shutdown) would otherwise leave
+// its "context canceled" behind as the answer for the rest of the window, with stale values
+// and a warning about a database that's fine.
 func (s *Settings) refresh(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
+	defer cancel()
 	s.attempted = time.Now()
 	s.lastErr = s.resolve(ctx)
 	return s.lastErr
