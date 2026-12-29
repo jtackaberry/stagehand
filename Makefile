@@ -2,12 +2,16 @@ REGISTRY := ghcr.io/jtackaberry
 PROJECT := stagehand
 REPO := $(PROJECT)
 TAG := $(or $(shell git describe --tags --match 'v*' 2>/dev/null), $(shell echo v0.0.1))
-# If the branch has commits based the last tag, git describe will append a -<n>-g<ref>
-# suffix. This isn't compliant with semver, so we replace it with .<n>+g<ref>.
-VERSION := $(shell echo $(TAG) | sed 's/^v//' | sed 's/\(.\+\)-\([[:digit:]]\+\)-\(g.*\)/\1.\2+\3/g')
+# If there are commits since the last tag, git describe appends a -<n>-g<ref>
+# suffix, which semver would read as part of the prerelease. We turn it into
+# +<n>-g<ref> (build metadata), which is valid after any version.
+VERSION := $(shell echo $(TAG) | sed 's/^v//' | sed 's/\(.\+\)-\([[:digit:]]\+\)-\(g.*\)/\1+\2-\3/')
 OUT ?= $(PROJECT)
 
-TAILWIND ?= tailwindcss
+# Extra environment for the final compile only, such as GOOS and GOARCH when
+# cross-compiling. The code generators run via go tool don't see this, since they run on
+# the build host platform.
+BUILD_ENV ?=
 
 # Everything the binary is built from, other than what the recipe generates. Generated files
 # are left out so a regeneration that changes nothing doesn't count as a change, and tests are
@@ -25,8 +29,8 @@ SOURCES := main.go go.mod go.sum components.json $(shell find cmd internal asset
 $(OUT): $(SOURCES)
 	go tool templ generate
 	go tool shadcn-templ bundle --silent
-	$(TAILWIND) --minify -i assets/css/globals.css -o assets/css/output.css
-	CGO_ENABLED=0 go build -ldflags="-s -w -X 'go.urandom.ca/$(PROJECT)/cmd.versionString=$(VERSION)' -X 'go.urandom.ca/$(PROJECT)/cmd.versionBuildDate=$(shell date -Iseconds -u)'" -o $(OUT) main.go
+	tailwindcss --minify -i assets/css/globals.css -o assets/css/output.css
+	CGO_ENABLED=0 $(BUILD_ENV) go build -ldflags="-s -w -X 'go.urandom.ca/$(PROJECT)/cmd.versionString=$(VERSION)' -X 'go.urandom.ca/$(PROJECT)/cmd.versionBuildDate=$(shell date -Iseconds -u)'" -o $(OUT) main.go
 
 # Updates the tools, then refreshes shadcn-templ's base files (the theme CSS, utils, and its
 # part of globals.css) for the configuration in components.json. Stagehand's own rules in
@@ -60,8 +64,8 @@ image:
 	# metadata with - instead.
 	$(eval image := $(shell echo $(image) | tr + -))
 	echo "Building image: $(image)"
-	docker buildx use $(REPO) 2>/dev/null || docker buildx create --use --driver-opt network=host --name $(REPO)
-	docker buildx build --builder $(REPO) --provenance=false --push -t $(image) --platform linux/amd64 .
+	docker buildx inspect $(REPO) 2>/dev/null || docker buildx create --name $(REPO)
+	docker buildx build --builder $(REPO) --provenance=false --progress=plain --push -t $(image) --platform linux/amd64,linux/arm64 .
 
 
 .PHONY: update-tools
