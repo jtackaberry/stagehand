@@ -107,7 +107,10 @@ type Web struct {
 	Logging             bool          `mapstructure:"logging"`
 	BasePrefix          string        `mapstructure:"base_prefix"`
 	ShutdownGracePeriod time.Duration `mapstructure:"shutdown_grace_period"`
-	Settings            WebSettings   `mapstructure:"settings"`
+	// AllowedHosts are the host names the UI answers to, as patterns that [Web.Hosts]
+	// parses. IP addresses are always accepted.
+	AllowedHosts []string    `mapstructure:"allowed_hosts"`
+	Settings     WebSettings `mapstructure:"settings"`
 }
 
 // WebSettings controls what the web UI's Settings page exposes.

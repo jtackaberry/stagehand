@@ -56,6 +56,12 @@ web:
   logging: true
   base_prefix: ""
   shutdown_grace_period: 0s
+  # The host names the UI answers to, so that a web page whose own name resolves to this
+  # machine (DNS rebinding) can't use the visitor's browser to reach it. IP addresses are
+  # always accepted. {hostname} is this machine's short and fully qualified name,
+  # {unqualified} is any name without a dot, "*.local" any name under .local, and "*"
+  # anything.
+  allowed_hosts: [localhost, "{hostname}", "{unqualified}", "*.local"]
   settings:
     # Whether the web UI's Settings page and its endpoints are available.
     enabled: true

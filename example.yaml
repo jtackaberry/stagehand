@@ -78,6 +78,20 @@ web:
   # Keep serving for this long after SIGTERM before exiting, for rolling deployments.
   shutdown_grace_period: 0s
 
+  # The host names the UI answers to. Any other name in the request gets a 403, which stops a
+  # web page whose own name resolves to this machine (DNS rebinding) from using your browser
+  # to reach Stagehand. IP addresses always work.
+  #
+  #   {hostname}     this machine's short and fully qualified names
+  #   {unqualified}  any name without a dot, such as http://nas:8088
+  #   *.example.com  any name under example.com
+  #   *              anything, turning the check off
+  #
+  # Behind a reverse proxy that passes the original Host header along (Caddy and Traefik do by
+  # default), add the name you browse to, such as stagehand.example.com. From the environment,
+  # it's a comma-separated list in STAGEHAND_WEB_ALLOWED_HOSTS.
+  allowed_hosts: [localhost, "{hostname}", "{unqualified}", "*.local"]
+
   settings:
     # Set to false to disable the web UI's Settings page and its endpoints altogether.
     enabled: true

@@ -26,6 +26,7 @@ type Server struct {
 	requestLogging bool
 	shutdownGrace  time.Duration
 	settings       config.WebSettings
+	allowedHosts   config.AllowedHosts
 	buildDate      string
 	version        string
 }
@@ -60,6 +61,13 @@ func (s *Server) WithRequestLogging(enabled bool) *Server {
 
 func (s *Server) WithShutdownGrace(grace time.Duration) *Server {
 	s.shutdownGrace = grace
+	return s
+}
+
+// WithAllowedHosts sets the host names the server answers to, besides IP addresses, which
+// it always does. The zero value accepts IP addresses alone.
+func (s *Server) WithAllowedHosts(hosts config.AllowedHosts) *Server {
+	s.allowedHosts = hosts
 	return s
 }
 
@@ -123,9 +131,12 @@ func (s *Server) Run(ctx context.Context) error {
 	// The web UI has no authentication, so without a cross-origin guard any page the user
 	// happens to visit could post to Stagehand through their browser, and some actions delete
 	// files. The guard wraps the router so that it covers every path, including ones
-	// registered later and ones no handler matches. Compression is wrapped by logging, where
+	// registered later and ones no handler matches. The host check goes around that, for the
+	// requests a rebinding page sends, which the cross-origin guard takes for same-origin
+	// ones. Compression is wrapped by logging, where
 	// there is logging, so that compression time is included in the logged request duration.
 	var handler http.Handler = GzipHandler(crossOriginProtection().Handler(router))
+	handler = newHostGuard(ctx, s.allowedHosts).Handler(handler)
 	if s.requestLogging {
 		// Individual handlers can still suppress their own line.
 		handler = middleware.LoggingHandler(handler)

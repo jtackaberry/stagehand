@@ -52,6 +52,9 @@ func validate(cfg *Root, last Root) error {
 		return fmt.Errorf("config: retrievers.max_attempts: %d would never try anything (want 1 or more)",
 			cfg.Retrievers.MaxAttempts)
 	}
+	if _, err := cfg.Web.Hosts(); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
 	if _, err := cfg.Scoring.Bands(); err != nil {
 		return fmt.Errorf("config: %w", err)
 	}

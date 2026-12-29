@@ -102,6 +102,11 @@ func runRun(cmd *cobra.Command, args []string) error {
 	}
 
 	log.Info("starting stagehand", "version", versionString, "built", versionBuildDate, "database", cfg.Database.SQLite.Path, "port", cfg.Web.Port)
+	// Validation already parsed it, so this can only fail if the two drift apart.
+	hosts, err := cfg.Web.Hosts()
+	if err != nil {
+		return err
+	}
 	go relaySignals(ctx, stagehand)
 
 	// Either one ending ends both: a server that can't listen stops the schedule, and the
@@ -116,6 +121,7 @@ func runRun(cmd *cobra.Command, args []string) error {
 			WithRequestLogging(cfg.Web.Logging).
 			WithShutdownGrace(cfg.Web.ShutdownGracePeriod).
 			WithSettings(cfg.Web.Settings).
+			WithAllowedHosts(hosts).
 			WithBuildDate(versionBuildDate).
 			WithVersion(versionString).
 			Run(ctx)
