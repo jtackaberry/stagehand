@@ -40,6 +40,17 @@ func selectableByNameAs(prefix string) string {
 		`disposition IN ('pending', 'failed') AND ` + prefix + `attempts < ?`
 }
 
+// wantedAs is the condition for an episode whose status says to search for it, as
+// tv.Status.Wanted says, over the episodes table aliased as alias. Empty means no alias. The
+// statuses are constants, so they're written in rather than bound, and the condition takes no
+// parameters.
+func wantedAs(alias string) string {
+	if alias != "" {
+		alias += "."
+	}
+	return fmt.Sprintf("%sstatus IN (%d, %d)", alias, tv.StatusNeed, tv.StatusNeedForced)
+}
+
 // A claim's candidates are the active ones sharing its temp path. Every candidate in a claim
 // gets the same temp path, and chooseTempPath never gives a claim a path another active claim
 // holds. inOwnedClaim adds the owner as a backstop, so an operation on one claim can't touch
@@ -168,7 +179,7 @@ type sibling struct {
 func siblingRun(ctx context.Context, tx *sql.Tx, candidateID int64, maxAttempts int) ([]sibling, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT c.id, c.episode_id, e.episode,
-			e.status IN (?, ?) AND `+selectableAs("c")+`
+			`+wantedAs("e")+` AND `+selectableAs("c")+`
 				AND NOT EXISTS (SELECT 1 FROM episode_candidates a
 					WHERE a.episode_id = c.episode_id AND a.disposition = 'active')
 		FROM episode_candidates p
@@ -178,7 +189,7 @@ func siblingRun(ctx context.Context, tx *sql.Tx, candidateID int64, maxAttempts 
 		WHERE p.id = ? AND e.series_id = pe.series_id AND e.season = pe.season
 			AND (e.orphaned = 0 OR c.disposition = 'active')
 		ORDER BY e.episode, c.id`,
-		int(tv.StatusNeed), int(tv.StatusNeedForced), maxAttempts, candidateID)
+		maxAttempts, candidateID)
 	if err != nil {
 		return nil, fmt.Errorf("finding the episodes candidate %d covers: %w", candidateID, err)
 	}
@@ -616,12 +627,12 @@ func (s *Store) Queue(ctx context.Context, maxAttempts int, staleBefore time.Tim
 		JOIN episode_candidates c ON c.id = (
 			SELECT x.id FROM episode_candidates x WHERE x.episode_id = e.id
 				AND (x.disposition = 'active' OR (`+selectableAs("x")+`))
-			ORDER BY x.disposition = 'active' DESC, x.pinned DESC, x.score DESC, x.size DESC, x.id LIMIT 1)
-		WHERE e.orphaned = 0 AND s.paused = 0 AND (e.status IN (?, ?) OR EXISTS (
+			ORDER BY x.disposition = 'active' DESC, `+selectionOrderAs("x")+` LIMIT 1)
+		WHERE e.orphaned = 0 AND s.paused = 0 AND (`+wantedAs("e")+` OR EXISTS (
 			SELECT 1 FROM episode_candidates p WHERE p.episode_id = e.id AND p.pinned = 1
 				AND (p.disposition = 'active' OR (`+selectableAs("p")+`))))
 		ORDER BY e.queue_position IS NULL, e.queue_position, e.airdate IS NULL, e.airdate, e.season, e.episode, e.id`,
-		formatTime(staleBefore), maxAttempts, int(tv.StatusNeed), int(tv.StatusNeedForced), maxAttempts)
+		formatTime(staleBefore), maxAttempts, maxAttempts)
 	if err != nil {
 		return nil, fmt.Errorf("reading the download queue: %w", err)
 	}

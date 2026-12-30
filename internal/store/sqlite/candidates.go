@@ -23,7 +23,16 @@ const candidateColumns = `id, episode_id, searcher, dedup_key, filename, size, p
 
 // selectionOrder is the order candidates are chosen in. The id breaks ties so the choice is
 // the same every time.
-const selectionOrder = `ORDER BY pinned DESC, score DESC, size DESC, id`
+var selectionOrder = `ORDER BY ` + selectionOrderAs("")
+
+// selectionOrderAs is selectionOrder's sort keys over the candidate table aliased as alias, for
+// a query that puts keys of its own first. Empty means no alias.
+func selectionOrderAs(alias string) string {
+	if alias != "" {
+		alias += "."
+	}
+	return alias + `pinned DESC, ` + alias + `score DESC, ` + alias + `size DESC, ` + alias + `id`
+}
 
 // ReplaceCandidates implements store.Store.
 func (s *Store) ReplaceCandidates(ctx context.Context, sets []store.CandidateSet) (store.CandidateStats, error) {
@@ -403,19 +412,21 @@ func scanCandidate(row scanner) (*tv.Candidate, error) {
 func (s *Store) CandidateSummaries(ctx context.Context, episodeIDs []int64, maxAttempts int) (map[int64]store.CandidateSummary, error) {
 	out := map[int64]store.CandidateSummary{}
 	for chunk := range slices.Chunk(episodeIDs, 500) {
-		args := make([]any, 0, 1+len(chunk))
-		args = append(args, maxAttempts)
+		args := make([]any, 0, 2+len(chunk))
+		args = append(args, maxAttempts, maxAttempts)
 		for _, id := range chunk {
 			args = append(args, id)
 		}
 		// Each candidate lands in one bucket, tried in the order CandidateSummary documents.
-		// Only pending and failed, the dispositions a claim can take, get past the first
-		// four, and what survives every test is selectable. Bucket 0 is a reserved
-		// disposition.
+		// Selectable is decided first, by the very condition a claim uses, so the count can't
+		// disagree with what a claim would take. The rest say why a candidate isn't
+		// selectable. One that isn't for a reason with no bucket of its own, a superseded
+		// candidate, lands in 0 and counts only in the total.
 		rows, err := s.reader.QueryContext(ctx, `
 			SELECT episode_id, count(*), sum(b = 1), sum(b = 2), sum(b = 3), sum(b = 4), sum(b = 5), sum(b = 6),
 				sum(b = 7), sum(b = 9), sum(b = 10), sum(b = 8)
 			FROM (SELECT episode_id, CASE
+					WHEN `+selectable+` THEN 8
 					WHEN disposition = 'active' THEN 1
 					WHEN disposition = 'retrieved' THEN 2
 					WHEN disposition = 'excluded' THEN 3
@@ -426,7 +437,7 @@ func (s *Store) CandidateSummaries(ctx context.Context, episodeIDs []int64, maxA
 					WHEN available = 0 THEN 7
 					WHEN possible = 1 AND pinned = 0 THEN 9
 					WHEN refused IS NOT NULL AND pinned = 0 THEN 10
-					ELSE 8 END AS b
+					ELSE 0 END AS b
 				FROM episode_candidates WHERE episode_id IN (`+placeholders(len(chunk))+`))
 			GROUP BY episode_id`, args...)
 		if err != nil {

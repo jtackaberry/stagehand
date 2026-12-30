@@ -412,8 +412,8 @@ func (s *Store) ListSeries(ctx context.Context) ([]*tv.Series, error) {
 // SeriesEpisodeCounts implements store.Store.
 func (s *Store) SeriesEpisodeCounts(ctx context.Context) (map[int64]store.EpisodeCounts, error) {
 	rows, err := s.reader.QueryContext(ctx, `SELECT series_id,
-			COALESCE(SUM(status = ?), 0), COALESCE(SUM(status IN (?, ?)), 0)
-		FROM episodes GROUP BY series_id`, int(tv.StatusHave), int(tv.StatusNeed), int(tv.StatusNeedForced))
+			COALESCE(SUM(status = ?), 0), COALESCE(SUM(`+wantedAs("")+`), 0)
+		FROM episodes GROUP BY series_id`, int(tv.StatusHave))
 	if err != nil {
 		return nil, fmt.Errorf("counting episodes: %w", err)
 	}

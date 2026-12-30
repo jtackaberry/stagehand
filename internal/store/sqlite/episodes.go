@@ -310,7 +310,7 @@ func (s *Store) ListEpisodes(ctx context.Context, f store.EpisodeFilter) ([]*tv.
 		where, args = append(where, "airdate <= ?"), append(args, f.AirdateTo)
 	}
 	if f.Wanted {
-		where, args = append(where, "status IN (?, ?)"), append(args, int(tv.StatusNeed), int(tv.StatusNeedForced))
+		where = append(where, wantedAs(""))
 	}
 	if f.Conflicted {
 		where = append(where, "conflicted = 1")
