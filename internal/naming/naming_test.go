@@ -127,14 +127,9 @@ func TestSafe(t *testing.T) {
 			t.Errorf("Safe(%q) = %q, want %q", in, got, want)
 		}
 	}
-	// A space separator would itself need quoting, except on Windows where spaces are the
-	// norm.
-	defer func(ok bool) { spaceSeparatorOK = ok }(spaceSeparatorOK)
-	for ok, want := range map[bool]string{false: "a_b", true: "a b"} {
-		spaceSeparatorOK = ok
-		if got := Safe("a: b", " "); got != want {
-			t.Errorf("with a space separator and spaceSeparatorOK=%v got %q, want %q", ok, got, want)
-		}
+	// A space separator needs quoting, but it was asked for.
+	if got := Safe("a: b", " "); got != "a b" {
+		t.Errorf("with a space separator got %q, want %q", got, "a b")
 	}
 }
 

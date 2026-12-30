@@ -117,7 +117,7 @@ naming:
   rename: true
 
   # Character that replaces spaces in path components. Defaults to "_" on Unix and a space on
-  # Windows.
+  # Windows. A space is honored everywhere, though the paths then need quoting in a shell.
   # separator: "_"
 
   # These are Go text/template. Available fields are .Show, .SafeShow, .Code, .Title,

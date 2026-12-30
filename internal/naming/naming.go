@@ -7,7 +7,6 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"text/template"
 	"time"
@@ -284,8 +283,7 @@ func capComponent(stem, ext string) string {
 // Safe reduces s to characters a POSIX shell never needs quoted: letters and digits, Unicode
 // included, and . _ - + , = @. Apostrophes are dropped, so "Don't" becomes "Dont" rather than
 // "Don_t". Anything else becomes the separator, or _ if the separator itself would need
-// quoting, and runs of it collapse. On Windows a space separator is kept (see
-// spaceSeparatorOK).
+// quoting, and runs of it collapse. A space separator is the exception, and is kept.
 func Safe(s, separator string) string {
 	sep := separator
 	if sep == "" || !isSafe(sep) {
@@ -317,17 +315,12 @@ func Safe(s, separator string) string {
 	return strings.TrimLeft(out, "-"+sep)
 }
 
-// spaceSeparatorOK lets a space separator through Safe. Spaces in filenames are idiomatic on
-// Windows, where the default separator is a space, and the shells there are a different
-// conversation. Elsewhere a space is exactly what Safe exists to avoid.
-var spaceSeparatorOK = runtime.GOOS == "windows"
-
+// isSafe reports whether s can be used as Safe's separator. A space does need quoting, but it's
+// only ever the separator because it's the platform's norm (Windows) or because the user asked
+// for it, and either way swapping in something else would ignore them.
 func isSafe(s string) bool {
 	for _, r := range s {
-		if r == ' ' && spaceSeparatorOK {
-			continue
-		}
-		if !(unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("._-+,=@", r)) {
+		if !(unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(" ._-+,=@", r)) {
 			return false
 		}
 	}
