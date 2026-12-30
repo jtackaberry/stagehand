@@ -55,9 +55,10 @@ type env struct {
 	arrived  map[string]bool
 	full     chan struct{}
 	// releases are what the fake Easynews at /rss lists, as filenames served from /files/,
-	// and searches counts its searches.
-	releases []string
-	searches int
+	// and searches counts its searches. rssRefused answers them 401, as for a wrong password.
+	releases   []string
+	searches   int
+	rssRefused bool
 	// kodi records the JSON-RPC calls made to /jsonrpc, which answers as Kodi does.
 	kodi []string
 }
@@ -204,7 +205,12 @@ func (e *env) rss(w http.ResponseWriter) {
 	e.mu.Lock()
 	e.searches++
 	releases := e.releases
+	refused := e.rssRefused
 	e.mu.Unlock()
+	if refused {
+		http.Error(w, "no", http.StatusUnauthorized)
+		return
+	}
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0"?><rss version="2.0"><channel>`)
 	for i, name := range releases {
@@ -447,6 +453,31 @@ func TestCycle(t *testing.T) {
 	searches = e.searches
 	if res := run(scope{all: true, forceAll: true}); res.Wanted != 0 || e.searches != searches {
 		t.Errorf("paused series: %+v after %d requests, want it left alone", res, e.searches-searches)
+	}
+}
+
+// Refused credentials would be refused for every series, so a check stops at the first refusal
+// instead of sending them again for each one.
+func TestCycleStopsWhenCredentialsRefused(t *testing.T) {
+	e := newEnv(t, 1, withSearcher...)
+	ctx := context.Background()
+	e.rssRefused = true
+	r := tv.SeriesRefresh{Preferred: "a", Sources: []tv.SeriesSource{{Provider: "a", ID: "2",
+		Info: tv.SeriesInfo{Name: "Other Show"}}}}
+	r.Episodes.Groups = []tv.EpisodeGroup{{Status: tv.StatusNeed, Members: []tv.ProviderEpisode{{
+		Provider: "a", ProviderID: "o1", Season: 1, Episode: 1, Name: "Pilot", Airdate: "2020-01-01"}}}}
+	sub := tv.Subscription{Preferred: "a", Resolutions: tv.Resolutions{tv.ResolutionHD},
+		DynamicRange: tv.AllDynamicRanges, Path: "Other_Show", Identifier: tv.IdentifierEpcode}
+	if _, err := e.st.AddSeries(ctx, sub, r); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := e.m.cycle(cycleOptions{check: scope{all: true}}).Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.searches != 1 || res.Searched != 0 {
+		t.Errorf("%d searches sent, %d episodes searched, want 1 refused search and nothing more", e.searches, res.Searched)
 	}
 }
 
