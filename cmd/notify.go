@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -22,7 +21,8 @@ var (
 	notifyTestCmd = &cobra.Command{
 		Use:   "test",
 		Short: "Send a test notification through each enabled notifier",
-		Long: "Kodi shows the message as a toast, if notifiers.kodi.notify is on. Jellyfin has nothing " +
+		Long: "Each is tried as the web UI's Settings page tries it. Kodi shows the message as a toast, " +
+			"even with notifiers.kodi.notify off, since showing it is the test. Jellyfin has nothing " +
 			"to show it on, so it's only asked whether it accepts the API key.",
 		Args: cobra.NoArgs,
 		RunE: runNotifyTest,
@@ -60,6 +60,7 @@ func runNotifyTest(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer stagehand.Close()
+	// Built only to say which are enabled. Each is tested as the Settings page tests it.
 	notifiers, err := stagehand.Notifiers(ctx, notifyFlags.notifier)
 	if err != nil {
 		// The ones that could be built are still worth trying.
@@ -80,24 +81,15 @@ func runNotifyTest(cmd *cobra.Command, args []string) error {
 	if len(notifiers) == 0 {
 		return usageErrorf("no notifiers are enabled (notifiers.enabled)")
 	}
-	cfg := stagehand.Settings.Config(ctx)
-	ev := notify.Event{Kind: notify.KindTest, Message: "Test notification from Stagehand at " + time.Now().Format("15:04")}
 	var failed error
 	for _, n := range notifiers {
-		if err := n.Notify(ctx, ev); err != nil {
+		did, err := stagehand.TestNotifier(ctx, n.Name(), nil)
+		if err != nil {
 			failed = errors.Join(failed, err)
 			fmt.Fprintf(stdout(cmd), "%s: failed: %v\n", n.Name(), err)
 			continue
 		}
-		if n.Name() == notify.KodiName && !cfg.Notifiers.Kodi.Notify {
-			fmt.Fprintf(stdout(cmd), "%s: nothing to send, since notifiers.kodi.notify is off\n", n.Name())
-			continue
-		}
-		if n.Name() == notify.JellyfinName {
-			fmt.Fprintf(stdout(cmd), "%s: API key accepted (there's no notification to show)\n", n.Name())
-			continue
-		}
-		fmt.Fprintf(stdout(cmd), "%s: sent\n", n.Name())
+		fmt.Fprintf(stdout(cmd), "%s: %s\n", n.Name(), did)
 	}
 	return failed
 }
@@ -110,14 +102,6 @@ func runNotifyLibrary(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer stagehand.Close()
-	notifiers, err := stagehand.Notifiers(ctx, notifyFlags.notifier)
-	if err != nil {
-		// The ones that could be built are still worth trying.
-		if len(notifiers) == 0 {
-			return managerError(err)
-		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "skipping: %v\n", err)
-	}
 	var dirs []string
 	if notifyFlags.series != "" {
 		s, err := resolveSeries(ctx, stagehand.Store, notifyFlags.series)
@@ -126,23 +110,25 @@ func runNotifyLibrary(cmd *cobra.Command, args []string) error {
 		}
 		dirs = []string{libpath.SeriesDir(stagehand.Settings.Config(ctx), s)}
 	}
-	var failed error
-	updaters := 0
-	for _, n := range notifiers {
-		u, ok := n.(notify.LibraryUpdater)
-		if !ok {
-			continue
+	updates, err := stagehand.UpdateLibraries(ctx, notifyFlags.notifier, dirs)
+	if err != nil {
+		// The ones that could be built were still asked.
+		if len(updates) == 0 {
+			return managerError(err)
 		}
-		updaters++
-		if err := u.UpdateLibrary(ctx, dirs); err != nil {
-			failed = errors.Join(failed, err)
-			fmt.Fprintf(stdout(cmd), "%s: failed: %v\n", n.Name(), err)
-			continue
-		}
-		fmt.Fprintf(stdout(cmd), "%s: scan requested\n", n.Name())
+		fmt.Fprintf(cmd.ErrOrStderr(), "skipping: %v\n", err)
 	}
-	if updaters == 0 {
+	if len(updates) == 0 {
 		return usageErrorf("no enabled notifier can update a library (enable kodi or jellyfin)")
+	}
+	var failed error
+	for _, u := range updates {
+		if u.Err != nil {
+			failed = errors.Join(failed, u.Err)
+			fmt.Fprintf(stdout(cmd), "%s: failed: %v\n", u.Notifier, u.Err)
+			continue
+		}
+		fmt.Fprintf(stdout(cmd), "%s: scan requested\n", u.Notifier)
 	}
 	return failed
 }

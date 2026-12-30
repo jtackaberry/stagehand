@@ -461,7 +461,7 @@ func runSeriesSet(cmd *cobra.Command, args []string) error {
 
 func runSeriesAck(cmd *cobra.Command, args []string) error {
 	ctx := context.Background()
-	stagehand, err := openStore(ctx)
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
@@ -471,11 +471,8 @@ func runSeriesAck(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := stagehand.Store.AckConflicts(ctx, s.ID, !seriesFlags.undo); err != nil {
-		return err
-	}
-	if s, err = stagehand.Store.Series(ctx, s.ID); err != nil {
-		return err
+	if s, err = stagehand.AckConflicts(ctx, s.ID, !seriesFlags.undo); err != nil {
+		return managerError(err)
 	}
 	if rootFlags.json {
 		return printJSON(s)
@@ -522,7 +519,7 @@ func runSeriesSwitch(cmd *cobra.Command, arg, to string) error {
 	}
 	ctx, stop := interruptible()
 	defer stop()
-	stagehand, lib, _, err := openLibrary(ctx)
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
@@ -532,7 +529,10 @@ func runSeriesSwitch(cmd *cobra.Command, arg, to string) error {
 	if err != nil {
 		return err
 	}
-	f := lib.SwitchPreferred(library.SwitchRequest{SeriesID: s.ID, Provider: to, Confirmed: seriesFlags.yes})
+	f, err := stagehand.SwitchPreferred(ctx, library.SwitchRequest{SeriesID: s.ID, Provider: to, Confirmed: seriesFlags.yes})
+	if err != nil {
+		return managerError(err)
+	}
 	if err := watch(ctx, cmd, f.Handle); err != nil {
 		if errors.Is(err, library.ErrConfirmationNeeded) {
 			return exitWith(exitFailure, fmt.Errorf("%w; run again with --yes to switch anyway", err))
@@ -603,7 +603,11 @@ func runSeriesRefresh(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	return watch(ctx, cmd, lib.Refresh(s.ID).Handle)
+	f, err := stagehand.RefreshSeries(ctx, s.ID)
+	if err != nil {
+		return managerError(err)
+	}
+	return watch(ctx, cmd, f.Handle)
 }
 
 func runSeriesSync(cmd *cobra.Command, args []string) error {

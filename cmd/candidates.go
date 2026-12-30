@@ -293,7 +293,7 @@ func runCandidatesSkip(cmd *cobra.Command, args []string) error {
 
 func runCandidatesExclude(cmd *cobra.Command, args []string) error {
 	ctx := context.Background()
-	stagehand, err := openStore(ctx)
+	stagehand, err := openSession(ctx, app.Options{})
 	if err != nil {
 		return err
 	}
@@ -302,12 +302,12 @@ func runCandidatesExclude(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	err = stagehand.Store.SetCandidateDisposition(ctx, c.ID, tv.DispositionExcluded, candidatesFlags.reason)
+	err = stagehand.ExcludeCandidate(ctx, c.ID, candidatesFlags.reason)
 	if errors.Is(err, store.ErrCandidateActive) {
-		return fmt.Errorf("%s: %s is being retrieved, so it can't be excluded until that finishes", ep.Code(), c.Filename)
+		return fmt.Errorf("%s: %s is being retrieved, so it can't be excluded until that finishes (candidates skip stops it)", ep.Code(), c.Filename)
 	}
 	if err != nil {
-		return err
+		return managerError(err)
 	}
 	fmt.Fprintf(stdout(cmd), "%s: excluded %s\n", ep.Code(), c.Filename)
 	return nil

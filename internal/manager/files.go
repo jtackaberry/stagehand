@@ -245,7 +245,7 @@ func (m *Manager) updateLibrariesFor(deleted []FileDeletion) {
 		}
 		// Deleting changes what the media centre should show at once, so a failure is worth
 		// telling the user about: until its next scan, it lists files that are gone.
-		if err := updateLibraries(ctx, notifiers, dirs); err != nil {
+		if err := libraryErrors(updateLibraries(ctx, notifiers, dirs)); err != nil {
 			m.events.Publish(events.Event{Topic: events.TopicToast, Toast: &events.Toast{
 				Type:        events.ToastWarning,
 				Title:       "Couldn't tell the media library about the deleted files",

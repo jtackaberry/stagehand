@@ -142,20 +142,47 @@ func (m *Manager) NotifyRetrieved(ctx context.Context, results []*download.Resul
 	}
 }
 
-// updateLibraries asks the notifiers that keep a media library (Kodi, Jellyfin) to rescan the series
-// directories. Failures are logged, and returned for a caller that wants to say so.
-func updateLibraries(ctx context.Context, notifiers []notify.Notifier, dirs []string) error {
-	var errs []error
+// LibraryUpdate is how asking one notifier to rescan its media library went.
+type LibraryUpdate struct {
+	Notifier string
+	// Err is why it failed, nil when the notifier took the request.
+	Err error
+}
+
+// UpdateLibraries asks the enabled notifiers that keep a media library (Kodi, Jellyfin), or
+// only the one named, to rescan the series directories, or everything when there are none,
+// as a download would. It says how each one asked went. The error reports the notifiers that
+// couldn't be built, beside the updates of those that could.
+func (m *Manager) UpdateLibraries(ctx context.Context, name string, dirs []string) ([]LibraryUpdate, error) {
+	notifiers, err := m.Notifiers(ctx, name)
+	return updateLibraries(ctx, notifiers, dirs), err
+}
+
+// updateLibraries asks the notifiers that keep a media library to rescan the series
+// directories, each bounded by notifyTimeout. Failures are logged, and returned for a caller
+// that wants to say so.
+func updateLibraries(ctx context.Context, notifiers []notify.Notifier, dirs []string) []LibraryUpdate {
+	var out []LibraryUpdate
 	for _, n := range notifiers {
 		if u, ok := n.(notify.LibraryUpdater); ok {
 			nctx, cancel := context.WithTimeout(ctx, notifyTimeout)
-			if err := u.UpdateLibrary(nctx, dirs); err != nil {
-				log.Info("library update failed", "notifier", n.Name(), "error", err)
-				// The notifiers' errors name themselves already ("kodi: ...").
-				errs = append(errs, err)
-			}
+			err := u.UpdateLibrary(nctx, dirs)
 			cancel()
+			if err != nil {
+				log.Info("library update failed", "notifier", n.Name(), "error", err)
+			}
+			out = append(out, LibraryUpdate{Notifier: n.Name(), Err: err})
 		}
+	}
+	return out
+}
+
+// libraryErrors joins the updates' failures. The notifiers' errors name themselves already
+// ("kodi: ...").
+func libraryErrors(updates []LibraryUpdate) error {
+	var errs []error
+	for _, u := range updates {
+		errs = append(errs, u.Err)
 	}
 	return errors.Join(errs...)
 }

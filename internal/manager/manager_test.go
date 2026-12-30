@@ -1289,6 +1289,28 @@ func TestChooseCandidateExcludesQueued(t *testing.T) {
 	}
 }
 
+// Excluding the candidate an episode is waiting on moves its queue entry on to the next.
+func TestExcludeCandidate(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := context.Background()
+	hd := fixture(t, "hd-eng-fre.mkv")
+	e.offer("a", hd, e.eps[0])
+	e.offerMore("b", 1, hd, e.eps[0])
+	a, b := e.candidateByKey(e.eps[0], "a"), e.candidateByKey(e.eps[0], "b")
+	if en := e.entry(e.eps[0]); en.CandidateID != a.ID {
+		t.Fatalf("queued candidate %d, want %d to start with", en.CandidateID, a.ID)
+	}
+	if err := e.m.ExcludeCandidate(ctx, a.ID, "wrong cut"); err != nil {
+		t.Fatal(err)
+	}
+	if a := e.candidateByKey(e.eps[0], "a"); a.Disposition != tv.DispositionExcluded || a.Reason != "wrong cut" {
+		t.Errorf("excluded candidate: %s (%q), want excluded with the reason", a.Disposition, a.Reason)
+	}
+	if en := e.entry(e.eps[0]); en.CandidateID != b.ID {
+		t.Errorf("queued candidate %d, want the next one, %d", en.CandidateID, b.ID)
+	}
+}
+
 // Choosing a version of an ignored episode, which is how a deleted file is downloaded again,
 // wants it again.
 func TestChooseCandidateWantsIgnored(t *testing.T) {

@@ -208,6 +208,22 @@ func (m *Manager) seriesName(seriesID int64) string {
 // ranks it, so changing one makes the saved candidates out of date.
 var searchSettings = []string{"resolutions", "dynamic_range", "identifier", "search_string", "audio"}
 
+// AckConflicts records that the user has seen the series' numbering conflicts between
+// providers and is content with them, or withdraws that with acked false, and returns the
+// series as it now is.
+func (m *Manager) AckConflicts(ctx context.Context, seriesID int64, acked bool) (*tv.Series, error) {
+	st, err := m.store()
+	if err != nil {
+		return nil, err
+	}
+	if err := st.AckConflicts(ctx, seriesID, acked); err != nil {
+		return nil, err
+	}
+	log.Info("series conflicts acknowledged", "series", seriesID, "acked", acked)
+	m.publishSeries(seriesID)
+	return st.Series(ctx, seriesID)
+}
+
 // UpdateSubscription changes a series' subscription settings, given as setting names and
 // their values in text, as a form or the command line has them, and returns the series as it
 // now is. Settings and values that don't parse fail with ErrInvalid, and nothing changes. The

@@ -145,6 +145,28 @@ func (m *Manager) choose(ctx context.Context, st store.Store, ep *tv.Episode, ca
 	return c, nil
 }
 
+// ExcludeCandidate rules a candidate out, as the user rejecting it, with why. One being
+// downloaded can't be, and fails with store.ErrCandidateActive: SkipCandidate is the way to
+// stop that one. The episode's queue entry moves on to whatever's next.
+func (m *Manager) ExcludeCandidate(ctx context.Context, candidateID int64, reason string) error {
+	st, err := m.store()
+	if err != nil {
+		return err
+	}
+	c, err := st.Candidate(ctx, candidateID)
+	if err != nil {
+		return err
+	}
+	if err := st.SetCandidateDisposition(ctx, c.ID, tv.DispositionExcluded, reason); err != nil {
+		return err
+	}
+	log.Info("candidate excluded", "episode_id", c.EpisodeID, "candidate_id", c.ID, "file", c.Filename, "reason", reason)
+	m.recheck(c.EpisodeID)
+	m.publishEpisodes(ctx, []int64{c.EpisodeID})
+	m.publishQueue()
+	return nil
+}
+
 // SkipCandidate stops an episode taking the candidate it's downloading, or would download
 // next, and returns the one chosen in its place: the next best that can be had. The skipped
 // candidate is excluded, and a download of it stops and discards its partial, as
