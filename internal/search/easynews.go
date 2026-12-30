@@ -67,7 +67,7 @@ type Easynews struct {
 // business.
 func NewEasynews(client *http.Client, cfg config.EasynewsSearcher) (*Easynews, error) {
 	if cfg.Username == "" || cfg.Password == "" {
-		return nil, errors.New("search: easynews needs searchers.easynews.username and searchers.easynews.password")
+		return nil, errors.New("search: easynews credentials not configured (searchers.easynews.username and searchers.easynews.password)")
 	}
 	template := cfg.URL
 	if template == "" {

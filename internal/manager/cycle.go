@@ -260,13 +260,13 @@ func (m *Manager) check(ctx context.Context, em task.Emitter, sc scope, res *Cyc
 		found, err := m.search(ctx, st, w.series, w.all, w.due, true)
 		if errors.Is(err, ErrConfig) {
 			// Every series would fail the same way, and what's saved may still download.
-			log.Warn("can't search", "error", err)
+			log.Error("can't search", "error", err)
 			return nil
 		}
 		if errors.Is(err, search.ErrAuth) {
 			// Likewise, and asking again per series would only send the same refused
 			// credentials over and over, which a service may take for an attack on the account.
-			log.Warn("search credentials refused, skipping the rest of the check", "error", err)
+			log.Error("search credentials refused, skipping the rest of the check", "error", err)
 			em.Log(fmt.Sprintf("search credentials refused: %v", err))
 			return nil
 		}
