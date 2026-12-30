@@ -548,13 +548,42 @@ func (m *Manager) Retry(ctx context.Context, episodeIDs []int64) (int64, error) 
 	return n, nil
 }
 
+// HistoryEntry is one finished download.
+type HistoryEntry struct {
+	store.Retrieval
+	// Shared are the other episodes in the file the episode has now, which deleting its file
+	// deletes too, as FileSharers says. They're there whether or not their own downloads are
+	// in the history.
+	Shared []*tv.Episode `json:"shared,omitempty"`
+}
+
 // History lists the downloads finished at or after since, most recent first.
-func (m *Manager) History(ctx context.Context, since time.Time) ([]store.Retrieval, error) {
+func (m *Manager) History(ctx context.Context, since time.Time) ([]HistoryEntry, error) {
 	st, err := m.store()
 	if err != nil {
 		return nil, err
 	}
-	return st.Retrievals(ctx, since)
+	rs, err := st.Retrievals(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	sharers := map[int64]map[int64][]*tv.Episode{}
+	out := make([]HistoryEntry, len(rs))
+	for i, r := range rs {
+		out[i].Retrieval = r
+		if r.Filename == "" {
+			continue
+		}
+		if sharers[r.SeriesID] == nil {
+			eps, err := st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &r.SeriesID})
+			if err != nil {
+				return nil, err
+			}
+			sharers[r.SeriesID] = FileSharers(eps)
+		}
+		out[i].Shared = sharers[r.SeriesID][r.EpisodeID]
+	}
+	return out, nil
 }
 
 // SeriesWithBanner returns, for each series that has a banner cached, the banner's hash. A

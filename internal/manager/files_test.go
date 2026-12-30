@@ -48,6 +48,30 @@ func (e *env) episode(id int64) *tv.Episode {
 	return ep
 }
 
+// Episodes share a file when they're in one series under one filename. The same filename in
+// another series is another file, and an episode alone in its file shares it with nobody.
+func TestFileSharers(t *testing.T) {
+	ep := func(id, series int64, episode int, filename string) *tv.Episode {
+		return &tv.Episode{ID: id, SeriesID: series, Season: 1, Episode: episode, Filename: filename}
+	}
+	got := FileSharers([]*tv.Episode{
+		ep(3, 1, 3, "s1/e2-4.mkv"), ep(1, 1, 1, "s1/e1.mkv"), ep(2, 1, 2, "s1/e2-4.mkv"),
+		ep(4, 1, 4, "s1/e2-4.mkv"), ep(5, 2, 2, "s1/e2-4.mkv"), ep(6, 1, 6, ""), ep(7, 1, 7, ""),
+	})
+	ids := func(eps []*tv.Episode) []int64 {
+		var out []int64
+		for _, e := range eps {
+			out = append(out, e.ID)
+		}
+		return out
+	}
+	for id, want := range map[int64][]int64{2: {3, 4}, 3: {2, 4}, 4: {2, 3}, 1: nil, 5: nil, 6: nil, 7: nil} {
+		if g := ids(got[id]); !slices.Equal(g, want) {
+			t.Errorf("episode %d shares with %v, want %v", id, g, want)
+		}
+	}
+}
+
 // Deleting one episode of a multi-episode file deletes the file for both, ignores both and
 // forgets the file, and tells Kodi to rescan the series.
 func TestDeleteFilesMultiEpisode(t *testing.T) {

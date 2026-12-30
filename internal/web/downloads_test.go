@@ -7,20 +7,25 @@ import (
 
 	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/store"
+	"go.urandom.ca/stagehand/internal/tv"
 )
 
-// The completed list has one row per episode, for its latest download, and episodes sharing a
-// file know of each other, since deleting one deletes the file for both.
+// The completed list has one row per episode, for its latest download, naming the episodes the
+// manager says share its file, since deleting one deletes the file for both.
 func TestGroupRetrievals(t *testing.T) {
 	now := time.Now()
-	r := func(ep, cand int64, ago time.Duration, filename string) store.Retrieval {
-		return store.Retrieval{EpisodeID: ep, SeriesID: 1, CandidateID: cand, RetrievedAt: now.Add(-ago),
-			Filename: filename, Season: 1, Episode: int(ep)}
+	r := func(ep, cand int64, ago time.Duration, filename string, shared ...int64) manager.HistoryEntry {
+		h := manager.HistoryEntry{Retrieval: store.Retrieval{EpisodeID: ep, SeriesID: 1, CandidateID: cand,
+			RetrievedAt: now.Add(-ago), Filename: filename, Season: 1, Episode: int(ep), Identifier: tv.IdentifierEpcode}}
+		for _, o := range shared {
+			h.Shared = append(h.Shared, &tv.Episode{ID: o, Season: 1, Episode: int(o), Name: "Part"})
+		}
+		return h
 	}
-	rows := groupRetrievals([]store.Retrieval{
-		r(1, 5, time.Hour, "s1/e1.mkv"),     // the replacement, most recent
-		r(3, 4, 2*time.Hour, "s1/e3-4.mkv"), // a two-episode file
-		r(4, 4, 2*time.Hour, "s1/e3-4.mkv"),
+	rows := groupRetrievals([]manager.HistoryEntry{
+		r(1, 5, time.Hour, "s1/e1.mkv"),        // the replacement, most recent
+		r(3, 4, 2*time.Hour, "s1/e3-4.mkv", 4), // a two-episode file
+		r(4, 4, 2*time.Hour, "s1/e3-4.mkv", 3),
 		r(2, 3, 3*time.Hour, ""),          // deleted since
 		r(1, 2, 4*time.Hour, "s1/e1.mkv"), // replaced by the first
 	})
@@ -33,7 +38,7 @@ func TestGroupRetrievals(t *testing.T) {
 	if !rows[3].Deleted() || rows[0].Deleted() {
 		t.Errorf("deleted: %v %v, want only episode 2's", rows[0].Deleted(), rows[3].Deleted())
 	}
-	if len(rows[1].Shared) != 1 || rows[1].Shared[0].EpisodeID != 4 || len(rows[0].Shared) != 0 {
+	if s := rows[1].Shared; len(s) != 1 || s[0].EpisodeID != 4 || s[0].Code != "1x4" || len(rows[0].Shared) != 0 {
 		t.Errorf("shared %+v / %+v, want episodes 3 and 4 to name each other only", rows[1].Shared, rows[0].Shared)
 	}
 }
@@ -43,11 +48,18 @@ func TestGroupRetrievals(t *testing.T) {
 // the other's too.
 func TestLeaveOutQueued(t *testing.T) {
 	now := time.Now()
-	retrievals := []store.Retrieval{
-		{EpisodeID: 1, SeriesID: 1, CandidateID: 1, RetrievedAt: now.Add(-time.Hour), Filename: "s1/e1.mkv", Season: 1, Episode: 1},
-		{EpisodeID: 2, SeriesID: 1, CandidateID: 2, RetrievedAt: now.Add(-2 * time.Hour), Filename: "", Season: 1, Episode: 2},
-		{EpisodeID: 3, SeriesID: 1, CandidateID: 3, RetrievedAt: now.Add(-3 * time.Hour), Filename: "s1/e3-4.mkv", Season: 1, Episode: 3},
-		{EpisodeID: 4, SeriesID: 1, CandidateID: 3, RetrievedAt: now.Add(-3 * time.Hour), Filename: "s1/e3-4.mkv", Season: 1, Episode: 4},
+	h := func(r store.Retrieval, shared ...int64) manager.HistoryEntry {
+		e := manager.HistoryEntry{Retrieval: r}
+		for _, o := range shared {
+			e.Shared = append(e.Shared, &tv.Episode{ID: o, Season: 1, Episode: int(o)})
+		}
+		return e
+	}
+	retrievals := []manager.HistoryEntry{
+		h(store.Retrieval{EpisodeID: 1, SeriesID: 1, CandidateID: 1, RetrievedAt: now.Add(-time.Hour), Filename: "s1/e1.mkv", Season: 1, Episode: 1}),
+		h(store.Retrieval{EpisodeID: 2, SeriesID: 1, CandidateID: 2, RetrievedAt: now.Add(-2 * time.Hour), Filename: "", Season: 1, Episode: 2}),
+		h(store.Retrieval{EpisodeID: 3, SeriesID: 1, CandidateID: 3, RetrievedAt: now.Add(-3 * time.Hour), Filename: "s1/e3-4.mkv", Season: 1, Episode: 3}, 4),
+		h(store.Retrieval{EpisodeID: 4, SeriesID: 1, CandidateID: 3, RetrievedAt: now.Add(-3 * time.Hour), Filename: "s1/e3-4.mkv", Season: 1, Episode: 4}, 3),
 	}
 	ids := func(rows []completedRow) []int64 {
 		var out []int64

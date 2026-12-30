@@ -319,9 +319,10 @@ func newSeriesView(m *manager.Manager, id int64, d *manager.SeriesDetail, target
 
 	states := d.Facts.States()
 	rows := make([]seriesRow, len(states))
-	byFile := map[string][]int{}
+	episodes := make([]*tv.Episode, len(states))
 	for i, f := range d.Facts.Episodes {
 		rows[i] = seriesRow{Facts: f, State: states[i], Code: displayCode(f), Release: d.Releases[f.Episode.ID]}
+		episodes[i] = f.Episode
 		switch f.Episode.Status {
 		case tv.StatusHave:
 			v.Have++
@@ -336,20 +337,16 @@ func newSeriesView(m *manager.Manager, id int64, d *manager.SeriesDetail, target
 		case manager.StateNoUsable:
 			v.Unusable++
 		}
-		if name := f.Episode.Filename; name != "" {
-			byFile[name] = append(byFile[name], i)
-		}
 	}
-	for _, idx := range byFile {
-		if len(idx) < 2 {
-			continue
-		}
-		for _, i := range idx {
-			for _, j := range idx {
-				if i != j {
-					rows[i].Shared = append(rows[i].Shared, seriesRow{Facts: rows[j].Facts, Code: rows[j].Code})
-				}
-			}
+	sharers := manager.FileSharers(episodes)
+	byID := make(map[int64]int, len(rows))
+	for i, r := range rows {
+		byID[r.Facts.Episode.ID] = i
+	}
+	for i := range rows {
+		for _, o := range sharers[rows[i].Facts.Episode.ID] {
+			j := byID[o.ID]
+			rows[i].Shared = append(rows[i].Shared, seriesRow{Facts: rows[j].Facts, Code: rows[j].Code})
 		}
 	}
 	v.Seasons = groupSeasons(rows, currentSeason(d.Facts.Episodes, d.Facts.Now, s.Schedule()))

@@ -1,7 +1,6 @@
 package web
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -16,7 +15,6 @@ import (
 	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
-	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/task"
 	"go.urandom.ca/stagehand/internal/tv"
 )
@@ -214,8 +212,8 @@ type completedRow struct {
 	// Filename is the episode's file now, relative to the series directory, empty if it was
 	// deleted.
 	Filename string
-	// Shared are the other episodes listed whose file is this one's (a multi-episode file),
-	// which deleting this one's file deletes too.
+	// Shared are the other episodes in this one's file (a multi-episode file), which deleting
+	// this one's file deletes too, listed here or not.
 	Shared []completedRow
 }
 
@@ -244,9 +242,9 @@ func renderCompleted(ctx context.Context, v *view) (templ.Component, error) {
 // leaveOutQueued drops the rows of episodes that have a queue entry, so an episode is on the
 // page once and the queue wins: a Download again, a replacement and a failure waiting to retry
 // are shown in the queue until they leave it, and then the episode is here again, as its new
-// latest download if it finished, or as it was if it was ignored or cancelled. It runs after
-// the rows are grouped, so an episode that shares a file with a hidden one still names it, and
-// deleting its file still says what else goes.
+// latest download if it finished, or as it was if it was ignored or cancelled. An episode that
+// shares a file with a hidden one still names it, and deleting its file still says what else
+// goes, since the manager says what shares a file whatever is shown.
 func leaveOutQueued(rows []completedRow, queue []manager.QueueEntry) []completedRow {
 	if len(queue) == 0 {
 		return rows
@@ -259,9 +257,8 @@ func leaveOutQueued(rows []completedRow, queue []manager.QueueEntry) []completed
 }
 
 // groupRetrievals makes one row per episode from the history, which is most recent first, so
-// an episode's first entry is its latest download. Episodes sharing a file name each other in
-// Shared.
-func groupRetrievals(rs []store.Retrieval) []completedRow {
+// an episode's first entry is its latest download.
+func groupRetrievals(rs []manager.HistoryEntry) []completedRow {
 	var rows []completedRow
 	seen := map[int64]bool{}
 	for _, r := range rs {
@@ -270,21 +267,13 @@ func groupRetrievals(rs []store.Retrieval) []completedRow {
 		}
 		seen[r.EpisodeID] = true
 		ep := &tv.Episode{Season: r.Season, Episode: r.Episode, Airdate: r.Airdate}
-		rows = append(rows, completedRow{EpisodeID: r.EpisodeID, SeriesID: r.SeriesID, Series: r.Series,
+		row := completedRow{EpisodeID: r.EpisodeID, SeriesID: r.SeriesID, Series: r.Series,
 			Code: tv.DisplayCode(r.Identifier, ep), Title: r.Title, Release: r.Release, Airdate: r.Airdate, Size: r.Size,
-			FinishedAt: r.RetrievedAt, Filename: r.Filename})
-	}
-	for i := range rows {
-		if rows[i].Deleted() {
-			continue
+			FinishedAt: r.RetrievedAt, Filename: r.Filename}
+		for _, o := range r.Shared {
+			row.Shared = append(row.Shared, completedRow{EpisodeID: o.ID, Code: tv.DisplayCode(r.Identifier, o), Title: o.Name})
 		}
-		for j, o := range rows {
-			if j != i && o.SeriesID == rows[i].SeriesID && o.Filename == rows[i].Filename {
-				rows[i].Shared = append(rows[i].Shared, completedRow{EpisodeID: o.EpisodeID, Code: o.Code, Title: o.Title})
-			}
-		}
-		// In episode order, as the confirmation names them.
-		slices.SortFunc(rows[i].Shared, func(a, b completedRow) int { return cmp.Compare(a.Code, b.Code) })
+		rows = append(rows, row)
 	}
 	return rows
 }

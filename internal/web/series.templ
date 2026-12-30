@@ -825,6 +825,8 @@ templ seriesRowItem(sv seriesView, r seriesRow) {
 		data-ignorable?={ r.Ignorable() }
 		data-searchable?={ r.BulkSearchable() }
 		data-downloading?={ r.Downloading() }
+		// The bulk Delete groups rows by their file to say what else a deletion takes. The page
+		// is one series', so the filename alone is the key manager.FileSharers groups by.
 		if r.HasFile() {
 			data-file={ e.Filename }
 		}

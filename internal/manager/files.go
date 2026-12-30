@@ -31,6 +31,42 @@ type FileDeletion struct {
 	dir string
 }
 
+// FileSharers maps each of the episodes that has a file to the others among them in the same
+// file, in episode order. Episodes with a file of their own map to nothing.
+//
+// A multi-episode file is recorded against every episode it holds, under the one filename in
+// the series' directory, so the episodes of a series with the same filename are one file. This
+// is the rule DeleteFiles deletes by, so anything telling the user what deleting a file takes
+// with it has to go by this too, or the confirmation and the deletion can disagree.
+func FileSharers(episodes []*tv.Episode) map[int64][]*tv.Episode {
+	type fileKey struct {
+		series   int64
+		filename string
+	}
+	byFile := map[fileKey][]*tv.Episode{}
+	for _, ep := range episodes {
+		if ep.Filename != "" {
+			k := fileKey{ep.SeriesID, ep.Filename}
+			byFile[k] = append(byFile[k], ep)
+		}
+	}
+	out := map[int64][]*tv.Episode{}
+	for _, eps := range byFile {
+		if len(eps) < 2 {
+			continue
+		}
+		slices.SortFunc(eps, episodeOrder)
+		for _, ep := range eps {
+			out[ep.ID] = slices.DeleteFunc(slices.Clone(eps), func(o *tv.Episode) bool { return o.ID == ep.ID })
+		}
+	}
+	return out
+}
+
+func episodeOrder(a, b *tv.Episode) int {
+	return cmp.Or(cmp.Compare(a.Season, b.Season), cmp.Compare(a.Episode, b.Episode))
+}
+
 // PlanDeleteFiles says what DeleteFiles would delete for the episodes, without deleting
 // anything. Episodes with no file are left out, and with none left it fails with ErrInvalid.
 // So does a recorded file that isn't safely inside the library, which DeleteFiles would refuse.
@@ -40,14 +76,11 @@ func (m *Manager) PlanDeleteFiles(ctx context.Context, episodeIDs []int64) ([]Fi
 		return nil, err
 	}
 	cfg := m.config(ctx)
-	// Keyed by series and filename, which is what makes two episodes one file.
-	type fileKey struct {
-		series   int64
-		filename string
-	}
-	plans := map[fileKey]*FileDeletion{}
-	var order []fileKey
-	seriesEps := map[int64][]*tv.Episode{}
+	var out []FileDeletion
+	// covered holds the episodes already in a plan, so a file asked about through two of its
+	// episodes is planned once.
+	covered := map[int64]bool{}
+	sharers := map[int64]map[int64][]*tv.Episode{}
 	for _, id := range episodeIDs {
 		ep, err := st.Episode(ctx, id)
 		if err != nil {
@@ -57,8 +90,7 @@ func (m *Manager) PlanDeleteFiles(ctx context.Context, episodeIDs []int64) ([]Fi
 			log.Debug("not deleting a file for an episode that has none", "episode_id", id)
 			continue
 		}
-		key := fileKey{ep.SeriesID, ep.Filename}
-		if plans[key] != nil {
+		if covered[ep.ID] {
 			continue
 		}
 		s, err := st.Series(ctx, ep.SeriesID)
@@ -71,30 +103,24 @@ func (m *Manager) PlanDeleteFiles(ctx context.Context, episodeIDs []int64) ([]Fi
 			log.Info("refusing to delete a file", "series", s.Name, "code", ep.Code(), "file", ep.Filename, "error", err)
 			return nil, invalidf("not deleting %s: %v", filepath.Join(dir, ep.Filename), err)
 		}
-		if seriesEps[s.ID] == nil {
-			if seriesEps[s.ID], err = st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &s.ID}); err != nil {
+		if sharers[s.ID] == nil {
+			eps, err := st.ListEpisodes(ctx, store.EpisodeFilter{SeriesID: &s.ID})
+			if err != nil {
 				return nil, err
 			}
+			sharers[s.ID] = FileSharers(eps)
 		}
-		p := &FileDeletion{SeriesID: s.ID, Series: s.Name, Path: path, Missing: missing, dir: dir}
+		p := FileDeletion{SeriesID: s.ID, Series: s.Name, Path: path, Missing: missing, dir: dir}
 		// Every episode recorded in the file goes with it, asked for or not.
-		for _, sib := range seriesEps[s.ID] {
-			if sib.Filename == ep.Filename {
-				p.Episodes = append(p.Episodes, sib)
-			}
+		p.Episodes = append([]*tv.Episode{ep}, sharers[s.ID][ep.ID]...)
+		slices.SortFunc(p.Episodes, episodeOrder)
+		for _, e := range p.Episodes {
+			covered[e.ID] = true
 		}
-		slices.SortFunc(p.Episodes, func(a, b *tv.Episode) int {
-			return cmp.Or(cmp.Compare(a.Season, b.Season), cmp.Compare(a.Episode, b.Episode))
-		})
-		plans[key] = p
-		order = append(order, key)
+		out = append(out, p)
 	}
-	if len(order) == 0 {
+	if len(out) == 0 {
 		return nil, invalidf("none of the episodes has a downloaded file")
-	}
-	out := make([]FileDeletion, len(order))
-	for i, k := range order {
-		out[i] = *plans[k]
 	}
 	return out, nil
 }
