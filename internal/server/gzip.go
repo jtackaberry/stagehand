@@ -82,6 +82,9 @@ func (w *gzipResponseWriter) Flush() {
 	}
 }
 
+// Unwrap lets http.ResponseController reach the connection underneath, for write deadlines.
+func (w *gzipResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 // close finalizes the gzip writer and returns it to the pool.
 func (w *gzipResponseWriter) close() error {
 	if w.gzipWriter == nil {

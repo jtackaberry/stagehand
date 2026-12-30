@@ -39,6 +39,9 @@ func (r *loggingResponseWriter) Flush() {
 	}
 }
 
+// Unwrap lets http.ResponseController reach the connection underneath, for write deadlines.
+func (r *loggingResponseWriter) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
 // LoggingHandler is an HTTP handler middleware that logs all requests after completion,
 // and, in addition to any attributes added by the user handler using [Request], includes
 // attributes in the log line for response status, request path, request method, handler

@@ -136,7 +136,7 @@ func TestSendLogIsSilent(t *testing.T) {
 	log.Info("something to send")
 
 	rec := httptest.NewRecorder()
-	s := &stream{rw: rec, fl: rec, ctx: context.Background()}
+	s := &stream{rw: rec, rc: http.NewResponseController(rec), ctx: context.Background()}
 	before := log.Buffered(0).Last
 	s.sendLog(&logTail{run: "r"})
 	if after := log.Buffered(0).Last; after != before || rec.Body.Len() == 0 {

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -16,6 +17,18 @@ import (
 	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/middleware"
 	"go.urandom.ca/stagehand/internal/web"
+)
+
+const (
+	// readHeaderTimeout is how long a client has to send its request headers. Without it, a
+	// client that opens connections and dribbles bytes can hold them open indefinitely.
+	readHeaderTimeout = 10 * time.Second
+	// idleTimeout is how long a keep-alive connection may sit between requests.
+	idleTimeout = 2 * time.Minute
+	// shutdownTimeout is how long shutdown waits for requests in progress to finish. The live
+	// update streams end as soon as they're told to, so anything still running after this
+	// is stuck.
+	shutdownTimeout = 10 * time.Second
 )
 
 type Server struct {
@@ -146,9 +159,13 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	addr := net.JoinHostPort(s.bindAddress, strconv.Itoa(s.port))
+	// No WriteTimeout: it bounds a whole response, and the live update streams are meant to
+	// last as long as the tab is open. They bound each write themselves instead.
 	server := &http.Server{
-		Addr:    addr,
-		Handler: handler,
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 
 	// Shutdown reports back through a channel so a failed or timed-out shutdown surfaces as
@@ -161,7 +178,16 @@ func (s *Server) Run(ctx context.Context) error {
 			time.Sleep(s.shutdownGrace)
 		}
 		log.Info("shutting down now")
-		shutdownErr <- server.Shutdown(context.Background())
+		// Bounded, so one handler that won't finish can't keep the process from exiting.
+		// What's still open when time runs out is closed under it.
+		sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		err := server.Shutdown(sctx)
+		if errors.Is(err, context.DeadlineExceeded) {
+			log.Warn("requests still running at shutdown, closing them", "waited", shutdownTimeout)
+			err = server.Close()
+		}
+		shutdownErr <- err
 	}()
 	router.HandleFunc("GET "+assets.URLPrefix+"{asset...}", s.handleAsset)
 	// Suppress logging for health check endpoint

@@ -3,6 +3,7 @@ package web
 import (
 	"bufio"
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -111,12 +112,48 @@ func TestStreamToastAudience(t *testing.T) {
 	}
 }
 
+// A client that stops reading without hanging up must not pin its stream. Without a deadline
+// the write blocks for as long as TCP takes to give up, and the stream can't see the server
+// shutting down meanwhile.
+func TestStreamGivesUpOnStalledClient(t *testing.T) {
+	prev := streamWriteTimeout
+	streamWriteTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { streamWriteTimeout = prev })
+
+	gaveUp := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		s := &stream{rw: rw, rc: http.NewResponseController(rw), ctx: r.Context()}
+		rw.WriteHeader(http.StatusOK)
+		// Enough to fill the socket buffers at both ends, after which writing blocks.
+		chunk := make([]byte, 1<<20)
+		for s.write(chunk) {
+		}
+		close(gaveUp)
+	}))
+	defer srv.Close()
+
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// Asks, then never reads a byte of the answer.
+	if _, err := conn.Write([]byte("GET / HTTP/1.1\r\nHost: test\r\n\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-gaveUp:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stream is still writing to a client that stopped reading")
+	}
+}
+
 // A page that shows an operation's outcome itself (the add page, moving on to the new series
 // with its toast) doesn't also get the toast announcing it. A toast about another operation,
 // or about none, still comes.
 func TestStreamToastReportedByPage(t *testing.T) {
 	rec := httptest.NewRecorder()
-	s := &stream{rw: rec, fl: rec, ctx: context.Background(), tab: "tab-a", regions: []region{
+	s := &stream{rw: rec, rc: http.NewResponseController(rec), ctx: context.Background(), tab: "tab-a", regions: []region{
 		{id: "status", reports: func(*view) string { return "refresh-7" }},
 	}}
 	for _, task := range []string{"refresh-7", "refresh-8", ""} {

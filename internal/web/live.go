@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -41,6 +42,11 @@ const (
 	// an ordinary burst.
 	subscriberBuffer = 64
 )
+
+// streamWriteTimeout is how long one push may take to reach a client before the stream gives
+// up on it. A push is a few kilobytes of HTML, so a client this far behind has gone. A
+// variable so a test needn't wait this long.
+var streamWriteTimeout = 15 * time.Second
 
 // region is one live part of a page.
 type region struct {
@@ -211,8 +217,7 @@ func (v *view) Banners(ctx context.Context) map[int64]string {
 // handleEvents streams a page's live updates until the browser goes away or the server shuts
 // down.
 func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
-	fl, ok := rw.(http.Flusher)
-	if !ok {
+	if _, ok := rw.(http.Flusher); !ok {
 		http.Error(rw, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
@@ -225,7 +230,7 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := withSettingsEnabled(withBase(r.Context(), w.base), w.settings.Enabled)
-	s := &stream{w: w, rw: rw, fl: fl, ctx: ctx, regions: regionsFor(page, query),
+	s := &stream{w: w, rw: rw, rc: http.NewResponseController(rw), ctx: ctx, regions: regionsFor(page, query),
 		tab: events.AudienceFrom(r.Context()), last: map[string]string{}, shapes: map[string]string{}}
 	fresh := func() *view {
 		v := newView(w.manager, query)
@@ -393,7 +398,7 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 type stream struct {
 	w       *Web
 	rw      http.ResponseWriter
-	fl      http.Flusher
+	rc      *http.ResponseController
 	ctx     context.Context
 	regions []region
 	// tab is the browser tab the stream belongs to, or empty if it didn't say. It gets the
@@ -491,10 +496,24 @@ func (s *stream) toast(t *events.Toast, v *view) bool {
 }
 
 func (s *stream) write(b []byte) bool {
-	if _, err := s.rw.Write(b); err != nil {
+	// A client that vanished without closing the connection (a laptop going to sleep, a phone
+	// changing networks) stops reading, and once the socket's buffers fill a write blocks until
+	// TCP gives up, which takes many minutes. Until then the stream can't notice the request
+	// ending or the server shutting down. The deadline is cleared again afterwards since,
+	// under HTTP/2, one that expires resets the stream even while nothing is being written.
+	if err := s.rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		log.Debug("can't set a write deadline on live updates", "error", err)
 		return false
 	}
-	s.fl.Flush()
+	if _, err := s.rw.Write(b); err != nil {
+		log.Debug("live updates write failed", "error", err)
+		return false
+	}
+	if err := s.rc.Flush(); err != nil {
+		log.Debug("live updates write failed", "error", err)
+		return false
+	}
+	s.rc.SetWriteDeadline(time.Time{})
 	return true
 }
 
