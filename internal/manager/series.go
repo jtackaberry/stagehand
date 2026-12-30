@@ -436,10 +436,6 @@ func setSubscriptionField(sub *tv.Subscription, key, value string) error {
 	return nil
 }
 
-// removeWait bounds how long RemoveSeries waits for the series' downloads to stop. They stop
-// within a read once their lease is gone, so this is only a guard against a wedged one.
-const removeWait = 30 * time.Second
-
 // RemoveSeries unsubscribes from a series and returns what it was. Downloaded episodes are
 // left where they are, but partial downloads are deleted: with the series gone, nothing would
 // ever resume them or find them to clean up. Downloads of the series running in this process
@@ -471,19 +467,10 @@ func (m *Manager) RemoveSeries(ctx context.Context, seriesID int64) (*tv.Series,
 	log.Info("series removed", "series", s.Name, "id", s.ID)
 	m.publishSeries(s.ID)
 	m.publishQueue()
-	running := m.downloadsOf(ids)
 	if d := m.existingDownloader(); d != nil {
 		d.Recheck(ids)
 	}
-	wctx, cancel := context.WithTimeout(ctx, removeWait)
-	defer cancel()
-	for _, h := range running {
-		select {
-		case <-h.Finished():
-		case <-wctx.Done():
-			log.Info("a download of the removed series hasn't stopped yet", "task", h.ID())
-		}
-	}
+	m.waitForDownloads(ctx, ids)
 	// The series is gone from the store, so its own directory is named explicitly: a series
 	// outside the library keeps its partials beside its files.
 	cfg := m.config(ctx)

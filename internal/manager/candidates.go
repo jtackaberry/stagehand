@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"time"
 
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/store"
@@ -290,16 +291,22 @@ func (m *Manager) recheck(episodeID int64) {
 	m.queue.release(episodeID)
 }
 
-// waitForDownloads waits, briefly, for this process's downloads of the episodes to end.
-func (m *Manager) waitForDownloads(ctx context.Context, episodeIDs []int64) {
-	ctx, cancel := context.WithTimeout(ctx, removeWait)
+// stopWait bounds how long waitForDownloads waits. A download that's been told to stop does
+// so within a read, so this only matters for one stuck on a dead connection.
+const stopWait = 30 * time.Second
+
+// waitForDownloads waits, for up to stopWait, for this process's downloads of the episodes to
+// end, and reports whether they all did.
+func (m *Manager) waitForDownloads(ctx context.Context, episodeIDs []int64) bool {
+	ctx, cancel := context.WithTimeout(ctx, stopWait)
 	defer cancel()
 	for _, h := range m.downloadsOf(episodeIDs) {
 		select {
 		case <-h.Finished():
 		case <-ctx.Done():
 			log.Info("a download hasn't stopped yet", "task", h.ID())
-			return
+			return false
 		}
 	}
+	return true
 }

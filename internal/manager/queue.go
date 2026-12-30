@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -43,9 +44,9 @@ type queue struct {
 	haltHeld map[int64]bool
 	// batch is what downloads produced since the processor was last idle.
 	batch []*download.Result
-	// moving counts the changes to misc.tvdir under way, which stop new downloads starting
-	// until the downloads under the old directory are stopped and their partials gone.
-	moving int
+	// holds counts the holds on starting downloads (see hold), such as a change to misc.tvdir
+	// under way, which mustn't start one under the old directory.
+	holds int
 
 	serving  bool
 	limit    int
@@ -59,6 +60,14 @@ type liveDownload struct {
 	preempt    context.CancelCauseFunc
 	preempting bool
 	progress   *DownloadProgress
+}
+
+// stop preempts the download, freeing its slot and keeping its partial. Until it has stopped
+// it still counts as live, but not as running: nothing new starts for the episode meanwhile.
+// Call it with the queue locked.
+func (l *liveDownload) stop(cause error) {
+	l.preempting = true
+	l.preempt(cause)
 }
 
 // DownloadProgress is how far a download running in this process has got.
@@ -99,6 +108,45 @@ func (q *queue) report(episodeID int64, c *tv.Candidate, p retrieve.Progress) {
 	if l := q.live[episodeID]; l != nil {
 		l.progress = &DownloadProgress{CandidateID: c.ID, Filename: c.Filename, Position: p.Position, Total: p.Total,
 			Rate: p.Rate, UpdatedAt: time.Now()}
+	}
+}
+
+// liveEpisodes returns the episodes with a download running in this process, stopping or not.
+func (q *queue) liveEpisodes() []int64 {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.Collect(maps.Keys(q.live))
+}
+
+// stop preempts the episode's download in this process, keeping its partial, and reports
+// whether there was one. One already stopping counts, since it hasn't stopped yet either.
+func (q *queue) stop(episodeID int64, cause error) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	l := q.live[episodeID]
+	if l == nil {
+		return false
+	}
+	if !l.preempting {
+		l.stop(cause)
+	}
+	return true
+}
+
+// hold stops the processor starting downloads until the returned release is called. Holds
+// nest, and downloads already running carry on.
+func (q *queue) hold() (release func()) {
+	q.mu.Lock()
+	q.holds++
+	q.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			q.mu.Lock()
+			q.holds--
+			q.mu.Unlock()
+			poke(q.wake)
+		})
 	}
 }
 
@@ -295,7 +343,7 @@ func (m *Manager) align(ctx context.Context, st store.Store) (bool, error) {
 	if err != nil {
 		return busy, err
 	}
-	canStart := q.halted == nil && q.moving == 0 && ctx.Err() == nil && (q.limit == 0 || q.count < q.limit)
+	canStart := q.halted == nil && q.holds == 0 && ctx.Err() == nil && (q.limit == 0 || q.count < q.limit)
 
 	// The head of the queue: what's running here, and what could be started, in queue order.
 	// A download running elsewhere, or a held episode, takes no place in it. A running download
@@ -328,8 +376,7 @@ func (m *Manager) align(ctx context.Context, st store.Store) (bool, error) {
 	for id, l := range q.live {
 		if !l.preempting && listed(id) && !inHead(id) {
 			log.Info("pausing a download for one ahead of it in the queue", "episode_id", id)
-			l.preempting = true
-			l.preempt(download.ErrPreempted)
+			l.stop(download.ErrPreempted)
 			m.publishQueue()
 		}
 	}
