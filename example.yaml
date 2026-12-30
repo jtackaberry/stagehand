@@ -177,9 +177,8 @@ searchers:
   # global bind address rather than replacing it, so searches use the OS default route.
   bind_address: ""
 
-  # Nothing searches until you name a searcher here.
-  enabled: []
-  #  - easynews
+  # Stagehand currently only supports easynews, so it's enabled by default.
+  enabled: [easynews]
 
   # How long an episode's saved search results are trusted. A check within this long of the
   # last search for an episode doesn't search for it again, so checking twice in a row, or

@@ -121,7 +121,8 @@ searchers:
   # Overrides misc.bind_address for search traffic only. "*" disables the global bind
   # address rather than overriding it.
   bind_address: ""
-  enabled: []
+  # There only is easynews, so enable it by default
+  enabled: [easynews]
   # How long saved search results are trusted before a check searches again. 0 always searches.
   results_ttl: 4h
   easynews:
