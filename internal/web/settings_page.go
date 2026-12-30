@@ -206,8 +206,7 @@ func loadSettings(ctx context.Context, m *manager.Manager) (*pageSettings, error
 func namingExamples(ctx context.Context, m *manager.Manager, values map[string]string) namingView {
 	ex, err := m.PreviewNaming(ctx, values)
 	if err != nil {
-		var se *manager.SettingError
-		if errors.As(err, &se) {
+		if se, ok := errors.AsType[*manager.SettingError](err); ok {
 			return namingView{Err: se.Message}
 		}
 		// Not the user's template, so there's nothing for them to fix. The fields still work.

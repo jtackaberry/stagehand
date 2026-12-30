@@ -146,8 +146,8 @@ func TestToggleSettingValue(t *testing.T) {
 // Also known as lists each title as matching reads it once, in its first spelling, none that
 // reads as the name, and orders them: the user's languages, then Latin script, then the rest.
 func TestAlsoKnownAs(t *testing.T) {
-	s := settingsView{seriesView: seriesView{
-		Series: &tv.Series{SeriesInfo: tv.SeriesInfo{Name: "Frieren: Beyond Journey's End", AltTitles: []tv.AltTitle{
+	s := settingsView{
+		Series: &tv.Series{Name: "Frieren: Beyond Journey's End", AltTitles: []tv.AltTitle{
 			{Name: "葬送のフリーレン", Language: "jpn"},
 			{Name: "Sousou no Frieren"},
 			{Name: "Frieren: Más allá del final del viaje", Language: "spa"},
@@ -156,9 +156,8 @@ func TestAlsoKnownAs(t *testing.T) {
 			{Name: "Sōsō no Furīren"},
 			{Name: "SOUSOU NO FRIEREN"},
 			{Name: "Frieren", Language: "deu"},
-		}}},
-		Detail: &manager.SeriesDetail{Audio: []string{"jpn"}, Language: "deu"},
-	}}
+		}},
+		Detail: &manager.SeriesDetail{Audio: []string{"jpn"}, Language: "deu"}}
 	got := strings.Join(s.alsoKnownAs(), " | ")
 	want := "葬送のフリーレン | Frieren | Sousou no Frieren | Frieren: Más allá del final del viaje | Sōsō no Furīren | Фрірен"
 	if got != want {

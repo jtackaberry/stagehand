@@ -75,8 +75,7 @@ func (e *DownloadError) Unwrap() error { return e.Err }
 //
 //	res, err := manager.DownloadOutcome(f.Value(ctx))
 func DownloadOutcome(res *download.Result, err error) (*download.Result, error) {
-	var de *DownloadError
-	if errors.As(err, &de) {
+	if de, ok := errors.AsType[*DownloadError](err); ok {
 		return de.Result, de.Err
 	}
 	return res, err

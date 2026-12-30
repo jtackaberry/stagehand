@@ -111,7 +111,7 @@ func parseOne[T ~string](name string, all []T, what string) (T, error) {
 
 func parseList[T ~string](text string, parse func(string) (T, error), what string) ([]T, error) {
 	var out []T
-	for _, part := range strings.Split(text, ",") {
+	for part := range strings.SplitSeq(text, ",") {
 		if strings.TrimSpace(part) == "" {
 			continue
 		}

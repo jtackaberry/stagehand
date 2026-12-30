@@ -19,8 +19,7 @@ import (
 // A stream gets the toasts for everyone and those addressed to its own tab, which it names in
 // the request header, and not those addressed to another tab.
 func TestStreamToastAudience(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	// No store: the page's regions fail to render and are left out, so only toasts are sent.
 	m := manager.New(ctx, &app.App{}, manager.Options{})
 	w := New(m, "")

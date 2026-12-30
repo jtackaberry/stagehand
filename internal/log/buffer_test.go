@@ -121,7 +121,7 @@ func TestBufferSink(t *testing.T) {
 	reset(t)
 	read := captureStderr(t)
 	defer read()
-	if err := SetOptions(Options{Level: Option(LevelInfo), Colorize: Option(Never)}); err != nil {
+	if err := SetOptions(Options{Level: new(LevelInfo), Colorize: new(Never)}); err != nil {
 		t.Fatalf("SetOptions: %v", err)
 	}
 	before := Buffered(0).Last

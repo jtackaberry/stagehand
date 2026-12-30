@@ -51,7 +51,7 @@ const AudioOriginal = "original"
 // checking each is a language or AudioOriginal. Empty input is an empty preference.
 func ParseAudio(text string) ([]string, error) {
 	var out []string
-	for _, part := range strings.Split(text, ",") {
+	for part := range strings.SplitSeq(text, ",") {
 		if part = strings.TrimSpace(part); part != "" {
 			out = append(out, part)
 		}

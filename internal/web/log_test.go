@@ -83,7 +83,7 @@ func TestLogTail(t *testing.T) {
 	_, srv := logServer(t)
 	// The buffer is the process's, so it's emptied of what earlier tests logged.
 	for _, size := range []int{0, log.DefaultBufferSize} {
-		if err := log.SetOptions(log.Options{BufferSize: log.Option(size)}); err != nil {
+		if err := log.SetOptions(log.Options{BufferSize: new(size)}); err != nil {
 			t.Fatal(err)
 		}
 	}

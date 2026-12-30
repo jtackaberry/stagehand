@@ -64,7 +64,7 @@ var (
 func ParseEpisodeSpec(args ...string) (EpisodeSpec, error) {
 	var spec EpisodeSpec
 	for _, arg := range args {
-		for _, text := range strings.Split(arg, ",") {
+		for text := range strings.SplitSeq(arg, ",") {
 			text = strings.TrimSpace(text)
 			if text == "" {
 				continue

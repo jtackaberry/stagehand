@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -311,9 +312,7 @@ func (t *TVmaze) Series(ctx context.Context, id, ordering string) (*Series, erro
 		series.Genres = append(series.Genres, t)
 	}
 	series.Distribution = show.distribution()
-	for kind, id := range show.refs() {
-		series.Refs[kind] = id
-	}
+	maps.Copy(series.Refs, show.refs())
 	for _, a := range show.Embedded.Akas {
 		// An aka is for a country, not a language, so it has none.
 		series.AltTitles = append(series.AltTitles, tv.AltTitle{Name: a.Name})

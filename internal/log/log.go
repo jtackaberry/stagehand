@@ -134,11 +134,6 @@ func init() {
 	_ = SetOptions(Options{})
 }
 
-// Option returns the address of a given value. See [SetOptions].
-func Option[T any](val T) *T {
-	return &val
-}
-
 // getOpt takes a pointer to any value and returns it as long as it's not nil.  If it is
 // nil, then oldVal is returned instead, and if that's nil then a pointer to the given
 // default is returned as a last resort (which wil never be nil).
@@ -154,7 +149,7 @@ func getOpt[T any](newVal *T, oldVal *T, def T) *T {
 
 // SetOptions receives an Options struct which sets options for logs subsequently
 // generated.  All values in the Options struct are pointers, which can be set using
-// [Option]. Any option not set will use the existing value and will not be changed.
+// new(value). Any option not set will use the existing value and will not be changed.
 //
 // This is the only way logging is configured: level, console presentation, and the
 // optional file sink all arrive through here. An error means the log file couldn't be
@@ -345,7 +340,7 @@ func SetLevel(level slog.Level) {
 	// Every handler holds the same Leveler, so this takes effect without rebuilding them,
 	// and a level-only change can't fail: the file sink is only touched when its path
 	// changes.
-	_ = SetOptions(Options{Level: Option(level)})
+	_ = SetOptions(Options{Level: new(level)})
 }
 
 // tintOptions builds the handler options for one sink.

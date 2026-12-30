@@ -11,7 +11,7 @@ import (
 // several differ), and nothing that isn't shaped like an id gets through to a URL.
 func TestExternalIDs(t *testing.T) {
 	series := func(preferred, imdb string, providers map[string]string) *tv.Series {
-		return &tv.Series{Subscription: tv.Subscription{Preferred: preferred}, SeriesInfo: tv.SeriesInfo{IMDBID: imdb}, Providers: providers}
+		return &tv.Series{Preferred: preferred, IMDBID: imdb, Providers: providers}
 	}
 	ref := func(provider string, kind tv.RefKind, value string) store.SeriesRef {
 		return store.SeriesRef{Provider: provider, Kind: kind, Value: value}

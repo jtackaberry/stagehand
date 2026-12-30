@@ -130,10 +130,10 @@ func (a *App) Close() error {
 func (a *App) ApplyLogging(ctx context.Context) {
 	cfg := a.Settings.Config(ctx)
 	err := log.SetOptions(log.Options{
-		Level: log.Option(log.GetLevelFromString(cfg.Misc.LogLevel)),
-		File:  log.Option(cfg.Misc.LogFile()),
+		Level: new(log.GetLevelFromString(cfg.Misc.LogLevel)),
+		File:  new(cfg.Misc.LogFile()),
 
-		BufferSize: log.Option(cfg.Misc.LogBuffer),
+		BufferSize: new(cfg.Misc.LogBuffer),
 	})
 	if err != nil {
 		// The console sink is unaffected and is the one that matters, so losing the file is

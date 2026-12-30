@@ -69,7 +69,7 @@ func TestRemoveRecordedFile(t *testing.T) {
 	cfg.Misc.TVDir = tvdir
 	d := &Downloader{}
 	job := func(path string) *job {
-		s := &tv.Series{Subscription: tv.Subscription{Path: path}}
+		s := &tv.Series{Path: path}
 		return &job{series: s, seriesDir: libpath.SeriesDir(cfg, s), cfg: cfg}
 	}
 

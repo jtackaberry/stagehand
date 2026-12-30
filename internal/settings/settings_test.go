@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -56,9 +57,7 @@ func (c *countingStore) Settings(ctx context.Context) (map[string]json.RawMessag
 		return nil, c.err
 	}
 	out := make(map[string]json.RawMessage, len(c.rows))
-	for key, val := range c.rows {
-		out[key] = val
-	}
+	maps.Copy(out, c.rows)
 	return out, nil
 }
 
@@ -394,13 +393,11 @@ func TestConcurrentReadsShareOneQuery(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 32 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if got := s.Config(ctx).Misc.Language; got != "es" {
 				t.Errorf("language = %q, want es", got)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 

@@ -162,7 +162,7 @@ func configuredValue(entry Entry, frozen map[string]any) any {
 // valueAt reads a dotted path out of a settings tree.
 func valueAt(tree map[string]any, key string) (any, bool) {
 	var cur any = tree
-	for _, part := range strings.Split(key, ".") {
+	for part := range strings.SplitSeq(key, ".") {
 		nested, ok := cur.(map[string]any)
 		if !ok {
 			return nil, false

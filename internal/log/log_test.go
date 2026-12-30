@@ -42,9 +42,9 @@ func reset(t *testing.T) {
 			t.Fatalf("Close: %v", err)
 		}
 		if err := SetOptions(Options{
-			Level:    Option(LevelInfo),
-			Colorize: Option(Never),
-			Logfmt:   Option(Never),
+			Level:    new(LevelInfo),
+			Colorize: new(Never),
+			Logfmt:   new(Never),
 		}); err != nil {
 			t.Fatalf("SetOptions: %v", err)
 		}
@@ -59,17 +59,17 @@ func TestFileSinkFanout(t *testing.T) {
 
 	readStderr := captureStderr(t)
 	if err := SetOptions(Options{
-		File:     Option(path),
-		Level:    Option(LevelInfo),
-		Colorize: Option(Never),
-		Logfmt:   Option(Never),
+		File:     new(path),
+		Level:    new(LevelInfo),
+		Colorize: new(Never),
+		Logfmt:   new(Never),
 	}); err != nil {
 		t.Fatalf("SetOptions: %v", err)
 	}
 	Info("to both sinks", "n", 1)
 
 	// Dropping the file sink must not disturb console logging.
-	if err := SetOptions(Options{File: Option("")}); err != nil {
+	if err := SetOptions(Options{File: new("")}); err != nil {
 		t.Fatalf("SetOptions: %v", err)
 	}
 	Info("console only", "n", 2)
@@ -105,10 +105,10 @@ func TestSetLevelDoesNotRebuild(t *testing.T) {
 
 	readStderr := captureStderr(t)
 	if err := SetOptions(Options{
-		File:     Option(path),
-		Level:    Option(LevelInfo),
-		Colorize: Option(Never),
-		Logfmt:   Option(Never),
+		File:     new(path),
+		Level:    new(LevelInfo),
+		Colorize: new(Never),
+		Logfmt:   new(Never),
 	}); err != nil {
 		t.Fatalf("SetOptions: %v", err)
 	}
@@ -160,9 +160,9 @@ func TestFileSinkError(t *testing.T) {
 
 	readStderr := captureStderr(t)
 	err := SetOptions(Options{
-		File:     Option(filepath.Join(blocker, "sub", "stagehand.log")),
-		Colorize: Option(Never),
-		Logfmt:   Option(Never),
+		File:     new(filepath.Join(blocker, "sub", "stagehand.log")),
+		Colorize: new(Never),
+		Logfmt:   new(Never),
 	})
 	Info("console still works")
 	console := readStderr()
@@ -181,7 +181,7 @@ func TestLevelAttribute(t *testing.T) {
 	reset(t)
 	for _, logfmt := range []Tristate{Always, Never} {
 		readStderr := captureStderr(t)
-		if err := SetOptions(Options{Level: Option(LevelInfo), Colorize: Option(Never), Logfmt: Option(logfmt)}); err != nil {
+		if err := SetOptions(Options{Level: new(LevelInfo), Colorize: new(Never), Logfmt: new(logfmt)}); err != nil {
 			t.Fatal(err)
 		}
 		Info("logging changing", "level", "debug")

@@ -29,12 +29,12 @@ func TestUpcomingGroups(t *testing.T) {
 		}
 		e := &tv.Episode{ID: id, SeriesID: id, Season: season, Episode: int(id), Airdate: day}
 		return manager.UpcomingEpisode{
-			EpisodeFacts: manager.EpisodeFacts{Episode: e, Series: series},
-			Air:          d.Add(time.Duration(hour) * time.Hour), TimeKnown: exact,
+			Episode: e, Series: series,
+			Air: d.Add(time.Duration(hour) * time.Hour), TimeKnown: exact,
 		}
 	}
 	up := &manager.Upcoming{
-		SharedFacts: manager.SharedFacts{Now: now},
+		Now: now,
 		Episodes: []manager.UpcomingEpisode{ // as the manager orders them: by air time
 			ep("Old", 1, 1, "2026-12-14", 21, true),
 			ep("Newer", 2, 1, "2026-12-16", 20, false),
@@ -95,8 +95,7 @@ func TestUpcomingGroups(t *testing.T) {
 // Tests can't wait for midnight, so the stream tells the time by its web UI's clock. A page with
 // a daily region is sent that region again when the date changes, and nothing else prompts it.
 func TestStreamMidnight(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	m := manager.New(ctx, &app.App{}, manager.Options{})
 	w := New(m, "")
 	// The clock is the real one shifted to 400ms before a midnight, which is long enough for

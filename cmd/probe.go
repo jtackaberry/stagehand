@@ -113,8 +113,7 @@ func writeProbeJSON(w io.Writer, info *media.Info, verdict error) error {
 	}{Info: info, Duration: info.Duration.Seconds()}
 	if probeFlags.verify {
 		v := "accepted"
-		var r *media.Rejection
-		if errors.As(verdict, &r) {
+		if r, ok := errors.AsType[*media.Rejection](verdict); ok {
 			v, out.Gate = r.Reason, string(r.Gate)
 		}
 		out.Verdict = &v

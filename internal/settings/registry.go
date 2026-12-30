@@ -410,7 +410,7 @@ func writableDir(value string) error {
 // fails for a key that isn't a field, such as one inside a map.
 func Value(cfg config.Root, key string) (any, bool) {
 	v := reflect.ValueOf(cfg)
-	for _, part := range strings.Split(strings.ToLower(key), ".") {
+	for part := range strings.SplitSeq(strings.ToLower(key), ".") {
 		if v.Kind() != reflect.Struct {
 			return nil, false
 		}

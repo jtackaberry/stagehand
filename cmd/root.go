@@ -96,7 +96,7 @@ func init() {
 // misc.loglevel and the log file once the load has finished.
 func loadConfig(cmd *cobra.Command, args []string) error {
 	if rootFlags.noColor {
-		if err := log.SetOptions(log.Options{Colorize: log.Option(log.Never)}); err != nil {
+		if err := log.SetOptions(log.Options{Colorize: new(log.Never)}); err != nil {
 			return err
 		}
 	}
@@ -130,10 +130,10 @@ func loadConfig(cmd *cobra.Command, args []string) error {
 	}
 
 	err = log.SetOptions(log.Options{
-		Level: log.Option(log.GetLevelFromString(cfg.Misc.LogLevel)),
-		File:  log.Option(cfg.Misc.LogFile()),
+		Level: new(log.GetLevelFromString(cfg.Misc.LogLevel)),
+		File:  new(cfg.Misc.LogFile()),
 
-		BufferSize: log.Option(cfg.Misc.LogBuffer),
+		BufferSize: new(cfg.Misc.LogBuffer),
 	})
 	if err != nil {
 		// Losing the log file is worth complaining about but not worth refusing to start

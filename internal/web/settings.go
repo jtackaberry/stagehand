@@ -118,8 +118,7 @@ type settingRefusal struct {
 // settingFailed answers a save, reset or preview that failed: 422 for a value refused, with
 // which setting it was refused for, and anything else as any action's failure.
 func settingFailed(rw http.ResponseWriter, title string, err error) {
-	var se *manager.SettingError
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[*manager.SettingError](err); ok {
 		writeJSON(rw, http.StatusUnprocessableEntity, settingRefusal{Key: se.Key, Error: se.Message})
 		return
 	}
@@ -308,8 +307,7 @@ func (w *Web) handleSettingsTest(rw http.ResponseWriter, r *http.Request) {
 		msg, err = w.manager.TestNotifier(r.Context(), name, values)
 	}
 	if err != nil {
-		var se *manager.SettingError
-		if errors.As(err, &se) {
+		if se, ok := errors.AsType[*manager.SettingError](err); ok {
 			if fromPage(r) {
 				w.writeTestResult(rw, r, http.StatusUnprocessableEntity, name, refusalText("", se), true)
 				return

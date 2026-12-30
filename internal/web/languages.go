@@ -81,7 +81,7 @@ func newAudioPicker(id, inputID, name, stored, original, placeholder string) aud
 	p.Choices = append(make([]audioChoice, 0, len(base)+1), orig)
 	p.Choices = append(p.Choices, base...)
 
-	for _, entry := range strings.Split(stored, ",") {
+	for entry := range strings.SplitSeq(stored, ",") {
 		entry = strings.ToLower(strings.TrimSpace(entry))
 		if entry == "" {
 			continue

@@ -266,7 +266,7 @@ func TestClaimAcrossProcesses(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tv.db")
 	var stores []store.Store
 	for range 2 {
-		st, err := sqlite.Open(sqlite.Options{Path: path, OpenOptions: store.OpenOptions{Migrate: true}})
+		st, err := sqlite.Open(sqlite.Options{Path: path, Migrate: true})
 		if err != nil {
 			t.Fatal(err)
 		}

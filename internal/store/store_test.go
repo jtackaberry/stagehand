@@ -243,7 +243,7 @@ func TestRejectsForeignDatabase(t *testing.T) {
 			tc.setup(t, path)
 			before := hashFile(t, path)
 
-			st, err := sqlite.Open(sqlite.Options{Path: path, OpenOptions: store.OpenOptions{Migrate: true}})
+			st, err := sqlite.Open(sqlite.Options{Path: path, Migrate: true})
 			if err == nil {
 				st.Close()
 				t.Fatal("Open accepted a database that isn't ours")
@@ -263,7 +263,7 @@ func TestRejectsNewerSchema(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "tv.db")
 
-	st, err := sqlite.Open(sqlite.Options{Path: path, OpenOptions: store.OpenOptions{Migrate: true}})
+	st, err := sqlite.Open(sqlite.Options{Path: path, Migrate: true})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -277,7 +277,7 @@ func TestRejectsNewerSchema(t *testing.T) {
 	exec(t, path, fmt.Sprintf("PRAGMA user_version = %d", info.LatestVersion+5))
 	before := hashFile(t, path)
 
-	st, err = sqlite.Open(sqlite.Options{Path: path, OpenOptions: store.OpenOptions{Migrate: true}})
+	st, err = sqlite.Open(sqlite.Options{Path: path, Migrate: true})
 	if err == nil {
 		st.Close()
 		t.Fatal("Open accepted a schema from the future")
@@ -328,16 +328,16 @@ func TestExclusiveLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tv.db")
 
 	first, err := sqlite.Open(sqlite.Options{
-		Path:        path,
-		OpenOptions: store.OpenOptions{Migrate: true, Exclusive: true},
+		Path:    path,
+		Migrate: true, Exclusive: true,
 	})
 	if err != nil {
 		t.Fatalf("first exclusive Open: %v", err)
 	}
 
 	second, err := sqlite.Open(sqlite.Options{
-		Path:        path,
-		OpenOptions: store.OpenOptions{Migrate: true, Exclusive: true},
+		Path:    path,
+		Migrate: true, Exclusive: true,
 	})
 	if err == nil {
 		second.Close()
@@ -370,8 +370,8 @@ func TestExclusiveLock(t *testing.T) {
 	// Closing releases it, so the next exclusive open succeeds.
 	first.Close()
 	third, err := sqlite.Open(sqlite.Options{
-		Path:        path,
-		OpenOptions: store.OpenOptions{Migrate: true, Exclusive: true},
+		Path:    path,
+		Migrate: true, Exclusive: true,
 	})
 	if err != nil {
 		t.Fatalf("exclusive Open after release: %v", err)
@@ -384,7 +384,7 @@ func TestBackupIsRestorable(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tv.db")
 
-	st, err := sqlite.Open(sqlite.Options{Path: path, OpenOptions: store.OpenOptions{Migrate: true}})
+	st, err := sqlite.Open(sqlite.Options{Path: path, Migrate: true})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

@@ -127,7 +127,7 @@ func (f fakeProviders) Names() []string {
 func setup(t *testing.T) (*Library, *fakeProvider, store.Store) {
 	t.Helper()
 	st, err := sqlite.Open(sqlite.Options{Path: filepath.Join(t.TempDir(), "tv.db"),
-		OpenOptions: store.OpenOptions{Migrate: true}})
+		Migrate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestAddDisambiguatesPath(t *testing.T) {
 // comparing the preferred provider with nothing finds no disagreement.
 func TestRefreshReconcilesProviders(t *testing.T) {
 	st, err := sqlite.Open(sqlite.Options{Path: filepath.Join(t.TempDir(), "tv.db"),
-		OpenOptions: store.OpenOptions{Migrate: true}})
+		Migrate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +486,7 @@ func (f *flipStore) ApplyRefresh(ctx context.Context, id int64, r tv.SeriesRefre
 // one rather than failing or, worse, being stored from the old point of view.
 func TestRefreshRetriesWhenPreferredChanges(t *testing.T) {
 	st, err := sqlite.Open(sqlite.Options{Path: filepath.Join(t.TempDir(), "tv.db"),
-		OpenOptions: store.OpenOptions{Migrate: true}})
+		Migrate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +513,7 @@ func TestRefreshRetriesWhenPreferredChanges(t *testing.T) {
 func newStore(t *testing.T) store.Store {
 	t.Helper()
 	st, err := sqlite.Open(sqlite.Options{Path: filepath.Join(t.TempDir(), "tv.db"),
-		OpenOptions: store.OpenOptions{Migrate: true}})
+		Migrate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -837,7 +837,7 @@ func TestDisagreeingReferences(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 	disagreements := func() []string {
 		var out []string
-		for _, line := range strings.Split(buf.String(), "\n") {
+		for line := range strings.SplitSeq(buf.String(), "\n") {
 			if strings.Contains(line, "disagree about a series reference") {
 				out = append(out, line)
 			}

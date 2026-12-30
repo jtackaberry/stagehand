@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -433,7 +434,7 @@ func runProviderResolve(cmd *cobra.Command, args []string) error {
 	}
 
 	kind := tv.RefKind(strings.ToLower(fromName))
-	if !slicesContains(resolver.Resolvable(), kind) {
+	if !slices.Contains(resolver.Resolvable(), kind) {
 		return usageErrorf("%s cannot resolve a %s reference", target.Name(), fromName)
 	}
 
@@ -443,16 +444,6 @@ func runProviderResolve(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "%s:%s\n", target.Name(), resolved)
 	return nil
-}
-
-// slicesContains avoids depending on the element type being comparable by the caller.
-func slicesContains(kinds []tv.RefKind, want tv.RefKind) bool {
-	for _, kind := range kinds {
-		if kind == want {
-			return true
-		}
-	}
-	return false
 }
 
 // parseSince accepts a plain date or a full timestamp, because both are things a person

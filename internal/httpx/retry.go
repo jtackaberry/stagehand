@@ -137,10 +137,7 @@ func retryDelay(resp *http.Response, attempt int) time.Duration {
 		}
 	}
 
-	delay := retryBaseDelay << (attempt - 1)
-	if delay > retryMaxDelay {
-		delay = retryMaxDelay
-	}
+	delay := min(retryBaseDelay<<(attempt-1), retryMaxDelay)
 	// Jittered so that several clients meeting the same limit do not come back in step.
 	return delay/2 + time.Duration(rand.Int64N(int64(delay/2)+1))
 }

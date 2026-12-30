@@ -63,7 +63,7 @@ type SeriesRef struct {
 // Spellings are the user's own spellings of the title, from SearchString.
 func (s SeriesRef) Spellings() []string {
 	var out []string
-	for _, part := range strings.Split(s.SearchString, ",") {
+	for part := range strings.SplitSeq(s.SearchString, ",") {
 		if part = strings.TrimSpace(part); part != "" {
 			out = append(out, part)
 		}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,11 +94,8 @@ func fromMediainfo(t *testing.T, path string) string {
 	}
 	var ds tv.DynamicRanges
 	for _, d := range tv.AllDynamicRanges {
-		for _, g := range got {
-			if g == d {
-				ds = append(ds, d)
-				break
-			}
+		if slices.Contains(got, d) {
+			ds = append(ds, d)
 		}
 	}
 	return ds.String()

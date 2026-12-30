@@ -11,8 +11,7 @@ import (
 // struct can be compared against what viper actually knows about.
 func structKeys(t *testing.T, typ reflect.Type, prefix string) (leaves, maps []string) {
 	t.Helper()
-	for i := range typ.NumField() {
-		field := typ.Field(i)
+	for field := range typ.Fields() {
 		tag := field.Tag.Get("mapstructure")
 		if tag == "" {
 			t.Errorf("%s.%s has no mapstructure tag", typ.Name(), field.Name)

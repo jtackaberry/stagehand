@@ -227,8 +227,7 @@ func (l *Library) add(ctx context.Context, em task.Emitter, req AddRequest) (int
 	em.Progress(0, 0, "storing "+fetched.Name)
 	id, err := l.store.AddSeries(ctx, sub, refresh)
 	if err != nil {
-		var claimed *store.ProviderIDClaimedError
-		if errors.As(err, &claimed) {
+		if claimed, ok := errors.AsType[*store.ProviderIDClaimedError](err); ok {
 			// Lost a race with another add of the same series since the check above.
 			return 0, fmt.Errorf("%w: %s", ErrAlreadySubscribed, claimed)
 		}

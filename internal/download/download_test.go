@@ -60,7 +60,7 @@ func newEnvAt(t *testing.T, episodes int, path string) *env {
 	t.Helper()
 	e := &env{t: t, tvdir: t.TempDir(), files: map[string][]byte{}, ranges: map[string][]string{}, stall: map[string]bool{}}
 	st, err := sqlite.Open(sqlite.Options{Path: filepath.Join(t.TempDir(), "db.sqlite"),
-		OpenOptions: store.OpenOptions{Migrate: true}})
+		Migrate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -679,10 +679,9 @@ func TestUnwantedStopsDownload(t *testing.T) {
 			e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
 			e.stall["/hd"] = true
 			e.d.heartbeat = tc.heartbeat
-			// Stopped on the way out whatever happens, or a stalled request would hold the
-			// test server open until it timed out.
-			ctx, stop := context.WithCancel(context.Background())
-			defer stop()
+			// The test's context is canceled before its cleanups run, so a stalled request
+			// can't hold the test server open when it's closed.
+			ctx := t.Context()
 			done := make(chan error, 1)
 			go func() {
 				_, err := e.d.Episode(ctx, Request{EpisodeID: e.eps[0]})
@@ -753,8 +752,7 @@ func TestChoosingAnotherStopsDownload(t *testing.T) {
 	e.offer("other", 5, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
 	e.stall["/hd"] = true
 	e.d.heartbeat = time.Hour
-	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
+	ctx := t.Context()
 	done := make(chan error, 1)
 	go func() {
 		_, err := e.d.Episode(ctx, Request{EpisodeID: e.eps[0]})
@@ -870,8 +868,8 @@ func TestPossibleMatchOnlyWhilePinned(t *testing.T) {
 // A chosen version may be one the series refuses, so verifying it skips both of the gates
 // that refuse: resolution and dynamic range.
 func TestChosenCriteria(t *testing.T) {
-	j := &job{series: &tv.Series{Subscription: tv.Subscription{
-		Resolutions: tv.Resolutions{tv.ResolutionHD}, DynamicRange: tv.DynamicRanges{tv.DynamicRangeSDR}}}}
+	j := &job{series: &tv.Series{
+		Resolutions: tv.Resolutions{tv.ResolutionHD}, DynamicRange: tv.DynamicRanges{tv.DynamicRangeSDR}}}
 	c := j.criteria(&tv.Candidate{})
 	if c.Resolutions.String() != "HD" || c.DynamicRange.String() != "SDR" {
 		t.Errorf("automatic: %+v, want the series' lists", c)

@@ -15,8 +15,8 @@ import (
 func TestGroupRetrievals(t *testing.T) {
 	now := time.Now()
 	r := func(ep, cand int64, ago time.Duration, filename string, shared ...int64) manager.HistoryEntry {
-		h := manager.HistoryEntry{Retrieval: store.Retrieval{EpisodeID: ep, SeriesID: 1, CandidateID: cand,
-			RetrievedAt: now.Add(-ago), Filename: filename, Season: 1, Episode: int(ep), Identifier: tv.IdentifierEpcode}}
+		h := manager.HistoryEntry{EpisodeID: ep, SeriesID: 1, CandidateID: cand,
+			RetrievedAt: now.Add(-ago), Filename: filename, Season: 1, Episode: int(ep), Identifier: tv.IdentifierEpcode}
 		for _, o := range shared {
 			h.Shared = append(h.Shared, &tv.Episode{ID: o, Season: 1, Episode: int(o), Name: "Part"})
 		}
@@ -69,7 +69,7 @@ func TestLeaveOutQueued(t *testing.T) {
 		return out
 	}
 	entry := func(ep int64) manager.QueueEntry {
-		return manager.QueueEntry{QueueItem: store.QueueItem{EpisodeID: ep}}
+		return manager.QueueEntry{EpisodeID: ep}
 	}
 
 	// Episode 2 was deleted and is being downloaded again, and 4 is being replaced.

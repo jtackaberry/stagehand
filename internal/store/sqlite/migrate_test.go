@@ -5,15 +5,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"go.urandom.ca/stagehand/internal/store"
 )
 
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
 	st, err := Open(Options{
-		Path:        filepath.Join(t.TempDir(), "tv.db"),
-		OpenOptions: store.OpenOptions{Migrate: true},
+		Path:    filepath.Join(t.TempDir(), "tv.db"),
+		Migrate: true,
 	})
 	if err != nil {
 		t.Fatalf("Open: %v", err)

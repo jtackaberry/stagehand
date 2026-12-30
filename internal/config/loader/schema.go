@@ -20,7 +20,7 @@ import (
 // struct.
 func (l *Loader[T]) IsKnownKey(key string) bool {
 	typ := reflect.TypeFor[T]()
-	for _, part := range strings.Split(strings.ToLower(key), ".") {
+	for part := range strings.SplitSeq(strings.ToLower(key), ".") {
 		switch typ.Kind() {
 		case reflect.Map:
 			// Below a map, the names are the caller's to choose.
@@ -41,8 +41,7 @@ func (l *Loader[T]) IsKnownKey(key string) bool {
 
 // fieldByTag finds a struct field by the name mapstructure would match it under.
 func fieldByTag(typ reflect.Type, name string) (reflect.StructField, bool) {
-	for i := range typ.NumField() {
-		field := typ.Field(i)
+	for field := range typ.Fields() {
 		if strings.ToLower(field.Tag.Get("mapstructure")) == name {
 			return field, true
 		}
@@ -98,8 +97,7 @@ func walkSensitive(typ reflect.Type, prefix string, out map[string]bool) {
 	if typ.Kind() != reflect.Struct {
 		return
 	}
-	for i := range typ.NumField() {
-		field := typ.Field(i)
+	for field := range typ.Fields() {
 		key := strings.ToLower(field.Tag.Get("mapstructure"))
 		if key == "" {
 			continue

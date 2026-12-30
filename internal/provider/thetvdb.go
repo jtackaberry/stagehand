@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -524,9 +525,7 @@ func (t *TheTVDB) Series(ctx context.Context, id, ordering string) (*Series, err
 			series.Genres = append(series.Genres, name)
 		}
 	}
-	for kind, id := range remoteRefs(record.RemoteIDs) {
-		series.Refs[kind] = id
-	}
+	maps.Copy(series.Refs, remoteRefs(record.RemoteIDs))
 
 	if t.wantsTranslation(record) {
 		if err := t.translateSeries(ctx, id, record, series); err != nil {
@@ -582,7 +581,7 @@ func (t *TheTVDB) episodes(ctx context.Context, id, ordering, language string) (
 	path += "?page=0"
 
 	var episodes []Episode
-	for page := 0; page < theTVDBMaxPages; page++ {
+	for range theTVDBMaxPages {
 		var page tvdbEpisodePage
 		env, err := t.get(ctx, path, &page)
 		if err != nil {
@@ -678,7 +677,7 @@ func (t *TheTVDB) ChangedSince(ctx context.Context, since time.Time) ([]string, 
 	// at one twice is wasted work.
 	seen := make(map[int64]bool)
 
-	for page := 0; page < theTVDBMaxPages; page++ {
+	for range theTVDBMaxPages {
 		var updates []tvdbUpdate
 		env, err := t.fetch(ctx, path, &updates, true)
 		if err != nil {

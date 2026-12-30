@@ -269,7 +269,7 @@ func (m *Manager) facts(ctx context.Context, eps []*tv.Episode, queue []QueueEnt
 	}
 	now := time.Now()
 	cfg := m.config(ctx)
-	out := &Facts{SharedFacts: SharedFacts{Now: now}}
+	out := &Facts{Now: now}
 	if next, ok := m.NextCheck(); ok {
 		out.NextCheck = next
 	}
