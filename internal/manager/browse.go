@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"go.urandom.ca/stagehand/internal/download"
+	"go.urandom.ca/stagehand/internal/libpath"
 	"go.urandom.ca/stagehand/internal/library"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/provider"
@@ -431,7 +431,7 @@ func (m *Manager) SeriesDetail(ctx context.Context, seriesID int64) (*SeriesDeta
 	if lang := tv.NormalizeLanguage(cfg.Misc.Language); lang != tv.Undetermined {
 		out.Language = lang
 	}
-	out.Dir = download.SeriesDir(cfg, s)
+	out.Dir = libpath.SeriesDir(cfg, s)
 	if reg, err := m.Providers(ctx); err == nil {
 		out.Providers = reg.Names()
 	} else {

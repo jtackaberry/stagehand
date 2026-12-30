@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"go.urandom.ca/stagehand/internal/download"
+	"go.urandom.ca/stagehand/internal/libpath"
 	"go.urandom.ca/stagehand/internal/settings"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
@@ -49,7 +49,7 @@ func (m *Manager) PreviewNaming(ctx context.Context, values map[string]string) (
 	}
 	out := make([]NamingExample, 0, len(examples))
 	for _, ex := range examples {
-		path, err := download.LibraryPath(cfg, ex.series, ex.episodes, "mkv", ex.release)
+		path, err := libpath.Preview(cfg, ex.series, ex.episodes, "mkv", ex.release)
 		if err != nil {
 			return nil, &SettingError{Message: err.Error()}
 		}

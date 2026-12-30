@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go.urandom.ca/stagehand/internal/config"
+	"go.urandom.ca/stagehand/internal/libpath"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/media"
 	"go.urandom.ca/stagehand/internal/naming"
@@ -171,28 +172,7 @@ func (d *Downloader) newJob(ctx context.Context, seriesID int64, req Request) (*
 	if err != nil {
 		return nil, err
 	}
-	return &job{series: s, seriesDir: SeriesDir(cfg, s), cfg: cfg, namer: namer, req: req}, nil
-}
-
-// SeriesDir is a series' directory, absolute: its path, under misc.tvdir unless the path is
-// absolute already.
-func SeriesDir(cfg config.Root, s *tv.Series) string {
-	if filepath.IsAbs(s.Path) {
-		return s.Path
-	}
-	return filepath.Join(cfg.Misc.TVDir, s.Path)
-}
-
-// LibraryPath is where a file holding eps would be filed in the library, absolute, by the
-// naming settings in cfg: under the series' directory, named from a release with the given
-// name and extension (without the dot). It's for showing a name before there's a file.
-func LibraryPath(cfg config.Root, s *tv.Series, eps []*tv.Episode, ext, release string) (string, error) {
-	namer, err := naming.Compile(cfg.Naming.Format())
-	if err != nil {
-		return "", err
-	}
-	j := &job{series: s, seriesDir: SeriesDir(cfg, s), cfg: cfg, namer: namer}
-	return j.path(eps, ext, release)
+	return &job{series: s, seriesDir: libpath.SeriesDir(cfg, s), cfg: cfg, namer: namer, req: req}, nil
 }
 
 // Episode downloads an episode: it resumes a claim another process abandoned, if there is one,
@@ -380,12 +360,7 @@ func (d *Downloader) destination(ctx context.Context, j *job, claim *store.Claim
 
 // path names the file for eps, from a release with the given name and extension.
 func (j *job) path(eps []*tv.Episode, ext, release string) (string, error) {
-	rel, err := j.namer.Path(naming.Request{Show: j.series.Name, Identifier: j.series.Identifier,
-		Episodes: eps, Ext: ext, Release: release})
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(j.seriesDir, rel), nil
+	return libpath.FilePath(j.namer, j.seriesDir, j.series, eps, ext, release)
 }
 
 // Destination is where c's file would be filed for ep, for showing before downloading. The

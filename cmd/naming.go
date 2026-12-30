@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"go.urandom.ca/stagehand/internal/download"
+	"go.urandom.ca/stagehand/internal/libpath"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
@@ -69,7 +69,7 @@ func runNamingPreview(cmd *cobra.Command, args []string) error {
 	}
 	var out []namingPreview
 	for _, g := range groups {
-		path, err := download.LibraryPath(cfg, s, g, namingFlags.ext, namingFlags.release)
+		path, err := libpath.Preview(cfg, s, g, namingFlags.ext, namingFlags.release)
 		if err != nil {
 			return usageErrorf("%v", err)
 		}

@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
 	"go.urandom.ca/stagehand/internal/download"
+	"go.urandom.ca/stagehand/internal/libpath"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/settings"
 	"go.urandom.ca/stagehand/internal/store"
@@ -149,7 +149,7 @@ func (m *Manager) stopDownloadsUnderTVDir(ctx context.Context, st store.Store) [
 // which are taken over and let go first. A claim another process is still renewing is left
 // alone, and that download finishes under from.
 func (m *Manager) discardPartialsUnder(ctx context.Context, st store.Store, from, to string) {
-	under := func(p string) bool { return p != "" && within(from, p) && !within(to, p) }
+	under := func(p string) bool { return p != "" && libpath.Within(from, p) && !libpath.Within(to, p) }
 	d, err := m.Downloader(ctx)
 	if err != nil {
 		log.Info("not discarding partial downloads", "error", err)
@@ -186,8 +186,8 @@ func (m *Manager) discardPartialsUnder(ctx context.Context, st store.Store, from
 		}
 		// The old directory is named as the root explicitly: by now it may no longer be
 		// misc.tvdir, which is what the deletion guard would otherwise insist on.
-		if err := download.RemovePartial(p, from); err != nil {
-			if !errors.Is(err, download.ErrNotOurPartial) {
+		if err := libpath.RemovePartial(p, from); err != nil {
+			if !errors.Is(err, libpath.ErrNotOurPartial) {
 				log.Info("couldn't delete a partial download", "path", p, "error", err)
 			}
 			continue
@@ -229,15 +229,6 @@ func (m *Manager) activeElsewhereUnder(ctx context.Context, st store.Store, owne
 		}
 	}
 	return n
-}
-
-// within says whether path is inside dir, lexically.
-func within(dir, path string) bool {
-	if dir == "" {
-		return false
-	}
-	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
-	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // TVDirImpact is what changing misc.tvdir affects, for the warning before it's changed.

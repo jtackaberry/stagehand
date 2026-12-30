@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 
-	"go.urandom.ca/stagehand/internal/download"
 	"go.urandom.ca/stagehand/internal/events"
+	"go.urandom.ca/stagehand/internal/libpath"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/store"
 	"go.urandom.ca/stagehand/internal/tv"
@@ -97,8 +97,8 @@ func (m *Manager) PlanDeleteFiles(ctx context.Context, episodeIDs []int64) ([]Fi
 		if err != nil {
 			return nil, err
 		}
-		dir := download.SeriesDir(cfg, s)
-		path, missing, err := download.LibraryFile(dir, ep.Filename, download.SeriesRoots(cfg, s)...)
+		dir := libpath.SeriesDir(cfg, s)
+		path, missing, err := libpath.Resolve(dir, ep.Filename, libpath.SeriesRoots(cfg, s)...)
 		if err != nil {
 			log.Info("refusing to delete a file", "series", s.Name, "code", ep.Code(), "file", ep.Filename, "error", err)
 			return nil, invalidf("not deleting %s: %v", filepath.Join(dir, ep.Filename), err)
@@ -199,7 +199,7 @@ func (m *Manager) DeleteFiles(ctx context.Context, episodeIDs []int64) ([]FileDe
 // such as a replacement that was paused for another download, and forgets them. Nothing will
 // resume them now the episodes aren't wanted.
 func (m *Manager) discardPartials(ctx context.Context, st store.Store, episodeIDs []int64) {
-	roots := download.LibraryRoots(ctx, m.config(ctx), st)
+	roots := libpath.Roots(ctx, m.config(ctx), st)
 	for _, id := range episodeIDs {
 		cands, err := st.ListCandidates(ctx, id)
 		if err != nil {
@@ -211,8 +211,8 @@ func (m *Manager) discardPartials(ctx context.Context, st store.Store, episodeID
 				continue
 			}
 			// Only ever our own partials, in the library, as RemovePartial insists.
-			if err := download.RemovePartial(c.TempPath, roots...); err != nil {
-				if !errors.Is(err, download.ErrNotOurPartial) {
+			if err := libpath.RemovePartial(c.TempPath, roots...); err != nil {
+				if !errors.Is(err, libpath.ErrNotOurPartial) {
 					log.Info("couldn't delete a partial download", "path", c.TempPath, "error", err)
 				}
 				continue

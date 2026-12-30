@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.urandom.ca/stagehand/internal/app"
-	"go.urandom.ca/stagehand/internal/download"
+	"go.urandom.ca/stagehand/internal/libpath"
 	"go.urandom.ca/stagehand/internal/notify"
 )
 
@@ -124,7 +124,7 @@ func runNotifyLibrary(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		dirs = []string{download.SeriesDir(stagehand.Settings.Config(ctx), s)}
+		dirs = []string{libpath.SeriesDir(stagehand.Settings.Config(ctx), s)}
 	}
 	var failed error
 	updaters := 0

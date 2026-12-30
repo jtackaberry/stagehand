@@ -9,6 +9,7 @@ import (
 
 	"go.urandom.ca/stagehand/internal/config"
 	"go.urandom.ca/stagehand/internal/download"
+	"go.urandom.ca/stagehand/internal/libpath"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/notify"
 	"go.urandom.ca/stagehand/internal/tv"
@@ -181,7 +182,7 @@ func (m *Manager) retrievedEvent(ctx context.Context, results []*download.Result
 			}
 			i = len(ev.Items)
 			index[r.SeriesID] = i
-			ev.Items = append(ev.Items, notify.Item{Series: s, Dir: download.SeriesDir(cfg, s)})
+			ev.Items = append(ev.Items, notify.Item{Series: s, Dir: libpath.SeriesDir(cfg, s)})
 		}
 		ids := r.Episodes
 		if len(ids) == 0 {
