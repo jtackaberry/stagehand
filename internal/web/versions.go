@@ -106,11 +106,11 @@ type versionsView struct {
 	ID       int64
 	SeriesID int64
 	Series   string
-	Code   string
-	Title  string
-	State  manager.EpisodeState
-	Now    time.Time
-	Rows   []versionRow
+	Code     string
+	Title    string
+	State    manager.EpisodeState
+	Now      time.Time
+	Rows     []versionRow
 	// Hidden is how many versions wait behind "Show more": those that can't be had.
 	Hidden int
 	// Possible is how many are possible matches the user hasn't chosen, and Refused how many
