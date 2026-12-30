@@ -18,7 +18,6 @@ import (
 	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/search"
 	"go.urandom.ca/stagehand/internal/store"
-	"go.urandom.ca/stagehand/internal/task"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
@@ -533,11 +532,6 @@ func (w *Web) handleUnchooseVersion(rw http.ResponseWriter, r *http.Request) {
 	rw.WriteHeader(http.StatusNoContent)
 }
 
-// searchFailureWait bounds how long a request for a search waits to hear it failed. A search
-// that can't start (no searcher enabled) fails within a moment, and then the request can say
-// so. Anything slower is shown as a toast, when it ends.
-const searchFailureWait = 300 * time.Millisecond
-
 // handleSearchVersions searches for the episode again, saving what it finds, whatever
 // searchers.results_ttl says. It answers with the dialog's footer, busy, so the button never
 // looks idle between the click and the search's own event. When the search ends the dialog
@@ -553,17 +547,11 @@ func (w *Web) handleSearchVersions(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Info("search again from the web UI", "episode_id", id)
-	fut := w.manager.Search(manager.SearchRequest{SeriesID: ev.Facts.Episode.SeriesID, EpisodeIDs: []int64{id}, Save: true})
-	select {
-	case <-fut.Finished():
-		if _, err := fut.Value(r.Context()); err != nil {
-			actionError(rw, "Couldn't search again", err)
-			return
-		}
-	case <-time.After(searchFailureWait):
-		// A search that fails later has nobody waiting for its answer, so it says so itself.
-		go w.toastSearchFailure(fut, events.AudienceFrom(r.Context()), ev.Facts.Series+" "+displayCode(ev.Facts))
-	case <-r.Context().Done():
+	// A search that fails once started has nobody waiting for its answer, so the manager
+	// toasts it.
+	if _, err := w.manager.Search(r.Context(), manager.SearchRequest{SeriesID: ev.Facts.Episode.SeriesID,
+		EpisodeIDs: []int64{id}, Save: true}); err != nil {
+		actionError(rw, "Couldn't search again", err)
 		return
 	}
 	ev, err = w.manager.Versions(r.Context(), id)
@@ -575,20 +563,4 @@ func (w *Web) handleSearchVersions(rw http.ResponseWriter, r *http.Request) {
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
 	partial("#versions-footer", "innerMorph").Render(templ.WithChildren(ctx, versionsFooter(newVersionsView(ev))), rw)
-}
-
-// toastSearchFailure tells the tab that asked for a search that it failed, once it has. tab
-// is read from the request before it ends, since this outlives it.
-func (w *Web) toastSearchFailure(fut *task.Future[manager.SearchResult], tab, what string) {
-	_, err := fut.Value(context.Background())
-	if err == nil || errors.Is(err, context.Canceled) {
-		return
-	}
-	log.Info("search from the web UI failed", "episode", what, "error", err)
-	if tab == "" {
-		return
-	}
-	w.manager.Events().Publish(events.Event{Topic: events.TopicToast, Toast: &events.Toast{
-		Type: events.ToastError, Title: "Search for " + what + " failed", Description: err.Error(), Audience: tab,
-	}})
 }

@@ -177,9 +177,6 @@ func (m *Manager) App() *app.App { return m.app }
 // Events is the bus the manager announces changes on.
 func (m *Manager) Events() *events.Bus { return m.events }
 
-// Tasks is the registry operations run in.
-func (m *Manager) Tasks() *task.Registry { return m.tasks }
-
 func (m *Manager) config(ctx context.Context) config.Root { return m.app.Settings.Config(ctx) }
 
 // rangeDefaults is what a new series starts from, as the settings have it now. Settings that

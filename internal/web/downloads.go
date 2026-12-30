@@ -15,7 +15,6 @@ import (
 	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
-	"go.urandom.ca/stagehand/internal/task"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
@@ -279,40 +278,36 @@ func groupRetrievals(rs []manager.HistoryEntry) []completedRow {
 }
 
 func renderCheckButton(ctx context.Context, v *view) (templ.Component, error) {
-	return checkButton(checking(v.m)), nil
-}
-
-// checking reports whether an episode check is running, whoever started it.
-func checking(m *manager.Manager) bool {
-	for _, h := range m.Tasks().List() {
-		if h.Kind() == task.KindCheck {
-			return true
-		}
-	}
-	return false
+	return checkButton(v.m.Checking()), nil
 }
 
 // checkStartWait bounds how long a request for a check waits to see it start. The schedule
-// starts it within moments, unless a check is already running, which it then joins.
+// starts it within moments, and without the schedule (stagehand run) it never starts.
 const checkStartWait = 2 * time.Second
+
+// awaitCheck waits for started, as manager.Check returns it, for up to checkStartWait, and
+// reports whether there's still a request to answer.
+func awaitCheck(ctx context.Context, started <-chan struct{}) bool {
+	select {
+	case <-started:
+	case <-time.After(checkStartWait):
+	case <-ctx.Done():
+		return false
+	}
+	return true
+}
 
 // handleCheck asks for a check of every series. It answers with the button as it now is,
 // once the check has started, so there's no moment between the click and the task's own event
 // where the button looks idle.
 func (w *Web) handleCheck(rw http.ResponseWriter, r *http.Request) {
-	w.manager.Check(manager.CheckRequest{})
 	log.Info("episode check asked for from the web UI")
-	deadline := time.Now().Add(checkStartWait)
-	for !checking(w.manager) && time.Now().Before(deadline) {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-time.After(25 * time.Millisecond):
-		}
+	if !awaitCheck(r.Context(), w.manager.Check(manager.CheckRequest{})) {
+		return
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	ctx := withBase(r.Context(), w.base)
-	partial("#check-button", "innerMorph").Render(templ.WithChildren(ctx, checkButton(checking(w.manager))), rw)
+	partial("#check-button", "innerMorph").Render(templ.WithChildren(ctx, checkButton(w.manager.Checking())), rw)
 }
 
 // displayCode is how a row names its episode.

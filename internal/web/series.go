@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -26,7 +25,6 @@ import (
 	"go.urandom.ca/stagehand/internal/provider"
 	"go.urandom.ca/stagehand/internal/search"
 	"go.urandom.ca/stagehand/internal/store"
-	"go.urandom.ca/stagehand/internal/task"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
@@ -315,7 +313,8 @@ func newSeriesView(m *manager.Manager, id int64, d *manager.SeriesDetail, target
 	v.Banner = seriesBanner{Shown: d.Banner != "", Hash: d.Banner}
 	v.Status, v.StatusFamily = seriesStatusLabel(s)
 	v.Years = seriesYears(s, d.Facts.Episodes)
-	v.Refreshing, v.Checking, v.Switching = seriesTasks(m, id)
+	busy := m.SeriesBusy(id)
+	v.Refreshing, v.Checking, v.Switching = busy.Refreshing, busy.Checking, busy.Switching
 
 	states := d.Facts.States()
 	rows := make([]seriesRow, len(states))
@@ -356,26 +355,6 @@ func newSeriesView(m *manager.Manager, id int64, d *manager.SeriesDetail, target
 		}
 	}
 	return v
-}
-
-// seriesTasks says which of the series page's busy buttons are busy: whether the series is
-// being refreshed (on its own or with every series), checked, or switched to another provider.
-func seriesTasks(m *manager.Manager, id int64) (refreshing, checking, switching bool) {
-	switchKey := "preferred:" + strconv.FormatInt(id, 10) + ":"
-	for _, h := range m.Tasks().List() {
-		sc := h.Scope()
-		covers := sc.All || slices.Contains(sc.SeriesIDs, id)
-		switch {
-		case !covers:
-		case h.Kind() == task.KindCheck:
-			checking = true
-		case h.Kind() == task.KindRefresh && strings.HasPrefix(h.Key(), switchKey):
-			switching = true
-		case h.Kind() == task.KindRefresh:
-			refreshing = true
-		}
-	}
-	return refreshing, checking, switching
 }
 
 // seriesYears is the span a series aired over, as its page's header gives it: "2019–2023",
@@ -935,18 +914,9 @@ func (w *Web) handleSeriesCheck(rw http.ResponseWriter, r *http.Request) {
 		actionError(rw, "Couldn't check the series", err)
 		return
 	}
-	w.manager.Check(manager.CheckRequest{SeriesIDs: []int64{id}})
 	log.Info("series check asked for from the web UI", "series", id)
-	deadline := time.Now().Add(checkStartWait)
-	for time.Now().Before(deadline) {
-		if _, checking, _ := seriesTasks(w.manager, id); checking {
-			break
-		}
-		select {
-		case <-r.Context().Done():
-			return
-		case <-time.After(25 * time.Millisecond):
-		}
+	if !awaitCheck(r.Context(), w.manager.Check(manager.CheckRequest{SeriesIDs: []int64{id}})) {
+		return
 	}
 	w.answerActions(rw, r, id)
 }
@@ -998,36 +968,17 @@ func (w *Web) handleEpisodeStatus(ctx context.Context, r *http.Request, ids []in
 }
 
 // handleSeriesSearch searches again for episodes of the series, saving what it finds, as one
-// search. A search that fails at once (no searcher enabled) says so in the answer, and one
-// that fails later in a toast. The rows show it as searching meanwhile, from the task's events.
+// search. A search that can't start (no searcher enabled) says so in the answer, and one that
+// fails later in the manager's toast. The rows show it as searching meanwhile, from the task's
+// events.
 func (w *Web) handleSeriesSearch(ctx context.Context, r *http.Request, ids []int64) error {
 	id, err := pathID(r, "id")
 	if err != nil {
 		return err
 	}
 	log.Info("search from the web UI", "series", id, "episodes", ids)
-	fut := w.manager.Search(manager.SearchRequest{SeriesID: id, EpisodeIDs: ids, Save: true})
-	select {
-	case <-fut.Finished():
-		_, err := fut.Value(ctx)
-		return err
-	case <-time.After(searchFailureWait):
-		what := w.seriesLabel(ctx, id, len(ids))
-		go w.toastSearchFailure(fut, events.AudienceFrom(ctx), what)
-	case <-ctx.Done():
-	}
-	return nil
-}
-
-// seriesLabel names episodes of a series for a message: "Severance (3 episodes)".
-func (w *Web) seriesLabel(ctx context.Context, id int64, n int) string {
-	name := fmt.Sprintf("series %d", id)
-	if st := w.manager.App().Store; st != nil {
-		if s, err := st.Series(ctx, id); err == nil {
-			name = s.Name
-		}
-	}
-	return name + " (" + plural(n, "episode", "episodes") + ")"
+	_, err = w.manager.Search(ctx, manager.SearchRequest{SeriesID: id, EpisodeIDs: ids, Save: true})
+	return err
 }
 
 // providerChoices are the providers the series' provider field offers: the enabled ones, and

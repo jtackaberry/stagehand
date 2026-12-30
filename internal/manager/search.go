@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"go.urandom.ca/stagehand/internal/config"
+	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/search"
 	"go.urandom.ca/stagehand/internal/store"
@@ -36,7 +38,14 @@ type SearchResult struct {
 // the same search while it's running joins it. A searcher that fails doesn't fail the search:
 // it's reported in the result's Failed, and the episodes it was asked about keep the
 // candidates they had.
-func (m *Manager) Search(req SearchRequest) *task.Future[SearchResult] {
+//
+// It fails at once, starting nothing, when there's nothing to search with: no searcher
+// enabled, or one that can't be built. A search that fails later is toasted to the tab that
+// asked (see announce), since by then nobody is waiting on its answer.
+func (m *Manager) Search(ctx context.Context, req SearchRequest) (*task.Future[SearchResult], error) {
+	if _, err := m.searchers(m.config(ctx)); err != nil {
+		return nil, err
+	}
 	ids := slices.Clone(req.EpisodeIDs)
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
@@ -48,7 +57,7 @@ func (m *Manager) Search(req SearchRequest) *task.Future[SearchResult] {
 	}
 	key := fmt.Sprintf("series:%d:episodes:%s:save:%t", req.SeriesID, strings.Join(parts, ","), req.Save)
 	scope := task.Scope{SeriesIDs: []int64{req.SeriesID}, EpisodeIDs: ids}
-	return task.StartScoped(m.tasks, task.KindSearch, key, scope, func(ctx context.Context, em task.Emitter) (SearchResult, error) {
+	f := task.StartScoped(m.tasks, task.KindSearch, key, scope, func(ctx context.Context, em task.Emitter) (SearchResult, error) {
 		st, err := m.store()
 		if err != nil {
 			return SearchResult{}, err
@@ -59,6 +68,39 @@ func (m *Manager) Search(req SearchRequest) *task.Future[SearchResult] {
 		}
 		return m.search(ctx, st, s, all, wanted, req.Save)
 	})
+	m.announce(f.Handle, events.AudienceFrom(ctx), func() *events.Toast {
+		_, err := f.Value(context.Background())
+		if err == nil || errors.Is(err, context.Canceled) {
+			return nil
+		}
+		what := m.searchLabel(req.SeriesID, ids)
+		log.Info("search failed", "search", what, "error", err)
+		return &events.Toast{Type: events.ToastError, Title: "Search for " + what + " failed", Description: err.Error()}
+	})
+	return f, nil
+}
+
+// searchLabel names what a search was for in a message: "Severance 1x02" for one episode,
+// "Severance (3 episodes)" for several.
+func (m *Manager) searchLabel(seriesID int64, episodeIDs []int64) string {
+	name := m.seriesName(seriesID)
+	if len(episodeIDs) != 1 {
+		return fmt.Sprintf("%s (%d episodes)", name, len(episodeIDs))
+	}
+	st, err := m.store()
+	if err != nil {
+		return name
+	}
+	ctx := context.Background()
+	s, err := st.Series(ctx, seriesID)
+	if err != nil {
+		return name
+	}
+	ep, err := st.Episode(ctx, episodeIDs[0])
+	if err != nil {
+		return name
+	}
+	return name + " " + tv.DisplayCode(s.Identifier, ep)
 }
 
 // loadEpisodes reads a series, all its episodes, and those of them with the given ids, in id

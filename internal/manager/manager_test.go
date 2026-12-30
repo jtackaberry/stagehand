@@ -481,6 +481,38 @@ func TestCycleStopsWhenCredentialsRefused(t *testing.T) {
 	}
 }
 
+// A search that can't start fails at once and starts nothing. One that fails once started is
+// toasted to the tab that asked, naming what it was for, since nobody waits on its answer.
+func TestSearchFailures(t *testing.T) {
+	e := newEnv(t, 1)
+	ctx := events.WithAudience(context.Background(), "tab-a")
+	id := e.series()
+	if _, err := e.m.Search(ctx, SearchRequest{SeriesID: id, EpisodeIDs: e.eps}); !errors.Is(err, ErrConfig) {
+		t.Fatalf("with no searcher: %v, want ErrConfig", err)
+	}
+
+	e = newEnv(t, 1, withSearcher...)
+	id = e.series()
+	e.rssRefused = true
+	sub := e.m.Events().Subscribe(16, events.TopicToast)
+	defer sub.Close()
+	f, err := e.m.Search(ctx, SearchRequest{SeriesID: id, EpisodeIDs: e.eps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Value(context.Background()); err == nil {
+		t.Fatal("the search succeeded, want the refusal")
+	}
+	select {
+	case ev := <-sub.Events():
+		if tt := ev.Toast; tt.Audience != "tab-a" || tt.Type != events.ToastError || tt.Title != "Search for Some Show 1x1 failed" {
+			t.Errorf("toast %+v, want an error to tab-a for Some Show 1x1", tt)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no toast for the failed search")
+	}
+}
+
 // Merging check requests keeps force per series.
 func TestScopeMerge(t *testing.T) {
 	var sc scope
@@ -567,6 +599,38 @@ func TestRunSchedule(t *testing.T) {
 			t.Errorf("Run = %v", err)
 		}
 		done <- nil // for the deferred stop
+	})
+}
+
+// The channel Check returns closes once the cycle that takes the request has started, and not
+// before, so a button waiting on it shows the check running when it stops waiting.
+func TestCheckSaysWhenStarted(t *testing.T) {
+	e := newEnv(t, 1, "providers.enabled=")
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(context.Background())
+		m := New(ctx, e.m.app, Options{UserAgent: "test"})
+		defer m.Close(context.Background())
+		// Holds the cycle back from starting until released.
+		release := make(chan struct{})
+		m.loop.started = func(cycleOptions) { <-release }
+		started := m.Check(CheckRequest{SeriesIDs: []int64{1}})
+		done := make(chan error, 1)
+		go func() { done <- m.Run(ctx) }()
+		defer func() { stop(); <-done }()
+
+		synctest.Wait()
+		select {
+		case <-started:
+			t.Fatal("closed before the cycle started")
+		default:
+		}
+		close(release)
+		synctest.Wait()
+		select {
+		case <-started:
+		default:
+			t.Fatal("still open once the cycle had started")
+		}
 	})
 }
 

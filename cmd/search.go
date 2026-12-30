@@ -79,7 +79,10 @@ func runSearch(cmd *cobra.Command, args []string) error {
 	for i, e := range wanted {
 		ids[i] = e.ID
 	}
-	f := stagehand.Search(manager.SearchRequest{SeriesID: s.ID, EpisodeIDs: ids, Save: searchFlags.save})
+	f, err := stagehand.Search(ctx, manager.SearchRequest{SeriesID: s.ID, EpisodeIDs: ids, Save: searchFlags.save})
+	if err != nil {
+		return managerError(err)
+	}
 	if err := watch(ctx, cmd, f.Handle); err != nil {
 		return managerError(err)
 	}

@@ -503,11 +503,20 @@ func (l *Library) SwitchPreferred(req SwitchRequest) *task.Future[tv.EpisodePlan
 	// caller a result for something it didn't ask: a refresh, a switch to another provider, or
 	// an unconfirmed switch's refusal. Switches that differ race in the store instead, which
 	// refuses whichever loses.
-	key := fmt.Sprintf("preferred:%d:%s:%t", req.SeriesID, req.Provider, req.Confirmed)
+	key := switchKeyPrefix(req.SeriesID) + fmt.Sprintf("%s:%t", req.Provider, req.Confirmed)
 	scope := task.Scope{SeriesIDs: []int64{req.SeriesID}}
 	return task.StartScoped(l.tasks, task.KindRefresh, key, scope, func(ctx context.Context, em task.Emitter) (tv.EpisodePlan, error) {
 		return l.switchPreferred(ctx, em, req)
 	})
+}
+
+// switchKeyPrefix begins the operation key of every switch of the series' preferred provider.
+func switchKeyPrefix(seriesID int64) string { return fmt.Sprintf("preferred:%d:", seriesID) }
+
+// IsSwitch reports whether an operation is a switch of the series' preferred provider. A
+// switch is a refresh as far as its kind goes, since it refetches the episodes too.
+func IsSwitch(h *task.Handle, seriesID int64) bool {
+	return h.Kind() == task.KindRefresh && strings.HasPrefix(h.Key(), switchKeyPrefix(seriesID))
 }
 
 func (l *Library) switchPreferred(ctx context.Context, em task.Emitter, req SwitchRequest) (tv.EpisodePlan, error) {

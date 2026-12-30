@@ -24,7 +24,10 @@ type loop struct {
 	mu        sync.Mutex
 	pending   scope
 	syncAsked bool
-	wake      chan struct{}
+	// waiting are the channels Check handed out for the pending requests, closed when the
+	// cycle that takes them starts.
+	waiting []chan struct{}
+	wake    chan struct{}
 	// running is set while Run runs, and next is when its next scheduled check is due, zero
 	// when none is scheduled.
 	running bool
@@ -45,14 +48,29 @@ func poke(ch chan struct{}) {
 	}
 }
 
-// Check asks for an episode check soon. It returns at once, and requests made while one is
-// pending or running merge into one, which runs when the current cycle ends. A request made
-// before Run starts waits for it, and without Run it does nothing.
-func (m *Manager) Check(req CheckRequest) {
+// Check asks for an episode check soon. Requests made while one is pending or running merge
+// into one, which runs when the current cycle ends. A request made before Run starts waits for
+// it, and without Run it does nothing.
+//
+// It returns at once, with a channel closed once a check covering the request is under way:
+// one already running, or the cycle the request starts. Without Run it never closes, so wait
+// on it only for as long as there's a point. It's for a button that would otherwise look idle
+// between being pressed and the check's own event.
+func (m *Manager) Check(req CheckRequest) <-chan struct{} {
+	started := make(chan struct{})
+	// Looked at before taking the loop's lock, so that lock is never held over the task
+	// registry's. A check ending in between only means the channel waits for the next one.
+	covered := m.checkCovers(req)
 	m.loop.mu.Lock()
 	m.loop.pending.add(req)
+	if covered {
+		close(started)
+	} else {
+		m.loop.waiting = append(m.loop.waiting, started)
+	}
 	m.loop.mu.Unlock()
 	poke(m.loop.wake)
+	return started
 }
 
 // NextCheck returns when the next scheduled check is due. It's unknown (false) when Run isn't
@@ -159,8 +177,8 @@ func (m *Manager) Run(ctx context.Context) error {
 		}
 		if running == nil && ctx.Err() == nil {
 			m.loop.mu.Lock()
-			sc, syncAsked := m.loop.pending, m.loop.syncAsked
-			m.loop.pending, m.loop.syncAsked = scope{}, false
+			sc, syncAsked, waiting := m.loop.pending, m.loop.syncAsked, m.loop.waiting
+			m.loop.pending, m.loop.syncAsked, m.loop.waiting = scope{}, false, nil
 			m.loop.mu.Unlock()
 			doSync := syncAsked || m.syncIsDue(ctx, now)
 			if doSync || !sc.empty() {
@@ -170,6 +188,10 @@ func (m *Manager) Run(ctx context.Context) error {
 					m.loop.started(opts)
 				}
 				running = m.cycle(opts)
+			}
+			// Closed once the cycle's task exists, so a page rendered then shows it running.
+			for _, ch := range waiting {
+				close(ch)
 			}
 		}
 

@@ -73,7 +73,7 @@ func TestAnnounceJoinedTabs(t *testing.T) {
 	e := newEnv(t, 1)
 	ch := toasts(t, e.m)
 	release := make(chan struct{})
-	h := e.m.Tasks().Start(task.KindRefresh, "joined", func(ctx context.Context, em task.Emitter) error {
+	h := e.m.tasks.Start(task.KindRefresh, "joined", func(ctx context.Context, em task.Emitter) error {
 		<-release
 		return nil
 	})
@@ -110,7 +110,7 @@ func TestRefreshJoinsOrderingSwitch(t *testing.T) {
 	id := e.series()
 	release := make(chan struct{})
 	defer close(release)
-	sw := e.m.Tasks().Start(task.KindRefresh, orderingKeyPrefix(id)+"absolute", func(context.Context, task.Emitter) error {
+	sw := e.m.tasks.Start(task.KindRefresh, orderingKeyPrefix(id)+"absolute", func(context.Context, task.Emitter) error {
 		<-release
 		return nil
 	})

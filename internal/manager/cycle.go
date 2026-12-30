@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"go.urandom.ca/stagehand/internal/library"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/search"
 	"go.urandom.ca/stagehand/internal/store"
@@ -22,6 +23,57 @@ type CheckRequest struct {
 	SeriesIDs []int64
 	// Force searches even for episodes searched within searchers.results_ttl.
 	Force bool
+}
+
+// SeriesBusy says what's under way for one series, for the buttons that start each.
+type SeriesBusy struct {
+	// Refreshing is a refresh of the series, alone or with every series, or a switch of its
+	// episode ordering, which refreshes it.
+	Refreshing bool
+	// Checking is a check covering the series.
+	Checking bool
+	// Switching is a switch of its preferred provider.
+	Switching bool
+}
+
+// SeriesBusy says what's under way for the series.
+func (m *Manager) SeriesBusy(seriesID int64) SeriesBusy {
+	var b SeriesBusy
+	for _, h := range m.tasks.List() {
+		if sc := h.Scope(); !sc.All && !slices.Contains(sc.SeriesIDs, seriesID) {
+			continue
+		}
+		switch {
+		case h.Kind() == task.KindCheck:
+			b.Checking = true
+		case library.IsSwitch(h, seriesID):
+			b.Switching = true
+		case h.Kind() == task.KindRefresh:
+			b.Refreshing = true
+		}
+	}
+	return b
+}
+
+// Checking reports whether an episode check is running, whoever started it.
+func (m *Manager) Checking() bool {
+	return slices.ContainsFunc(m.tasks.List(), func(h *task.Handle) bool { return h.Kind() == task.KindCheck })
+}
+
+// checkCovers reports whether a check running now covers everything req asks about.
+func (m *Manager) checkCovers(req CheckRequest) bool {
+	for _, h := range m.tasks.List() {
+		if h.Kind() != task.KindCheck {
+			continue
+		}
+		sc := h.Scope()
+		if sc.All || len(req.SeriesIDs) > 0 && !slices.ContainsFunc(req.SeriesIDs, func(id int64) bool {
+			return !slices.Contains(sc.SeriesIDs, id)
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 // scope is what a cycle checks. Requests that arrive while one is pending merge into it, and
