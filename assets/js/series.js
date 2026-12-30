@@ -5,14 +5,9 @@
 // Seasons and rows are morphed by every push, so they carry only what the server knows, as
 // data attributes, and constant x-data expressions, so their components survive. The page
 // component sits on an element no push swaps. It copies the rows' facts into its state after
-// each swap and paints the selection back onto the rows, as the Downloads queue does.
+// each swap, and the selection (see selection.js) is painted back onto them.
 import { Utils } from './utils.js';
-
-/** How long a press has to last to select a row on a touch screen, in milliseconds. */
-const longPress = 500;
-
-/** How far a finger may wander, in pixels, before a press counts as a scroll instead. */
-const pressSlop = 10;
+import { sameList, selection } from './selection.js';
 
 /**
  * How long the ring on a linked-to episode lasts, in milliseconds. It's the length of the
@@ -20,9 +15,6 @@ const pressSlop = 10;
  * state that holds the ring, and is the whole of the ring for reduced motion, which has none.
  */
 const ringDuration = 800;
-
-/** Touch screens get the touch design, decided by the primary pointer, as on Downloads. */
-const coarse = window.matchMedia('(pointer: coarse)');
 
 /** The rows of the page, in page order. */
 const rowSelector = '#series-seasons li[data-id]';
@@ -95,16 +87,6 @@ document.addEventListener('drawer-open-change', (ev) => {
  */
 
 /**
- * The page's rows, in page order.
- *
- * @param {Element} root
- * @returns {HTMLElement[]}
- */
-function seriesRows(root) {
-  return Array.from(root.querySelectorAll(rowSelector), (el) => /** @type {HTMLElement} */ (el));
-}
-
-/**
  * Reads a row's facts.
  *
  * @param {HTMLElement} row
@@ -124,17 +106,6 @@ function factsOf(row) {
 }
 
 /**
- * Whether two lists hold the same strings in the same order.
- *
- * @param {string[]} a
- * @param {string[]} b
- * @returns {boolean}
- */
-function sameList(a, b) {
-  return a.length === b.length && a.every((v, i) => v === b[i]);
-}
-
-/**
  * Says how many episodes, as a confirmation does.
  *
  * @param {number} n
@@ -146,20 +117,17 @@ function episodes(n) {
 
 document.addEventListener('alpine:init', () => {
   Utils.getAlpine().data('seriesPage', () => Utils.$alpine({
-    /** @type {string[]} The selected rows' episode ids, in page order. */
-    selected: [],
-    /** @type {string[]} Every row's episode id, in page order, as the server last rendered. */
-    order: [],
+    // The title is a button only so the keyboard can open the details, so a press or tap on it
+    // is one on the row. The row's other controls are their own.
+    ...selection({
+      rows: rowSelector,
+      pressIgnore: 'button:not([data-row-title]), a, input, select',
+      tapIgnore: 'button:not([data-row-title]), a, input, label, select',
+    }),
     /** @type {Record<string, RowFacts>} Each row's facts, by episode id. */
     facts: {},
     /** The facts as last read, serialized, so a push that changed nothing changes nothing. */
     factsKey: '',
-    /** @type {string|null} The checkbox last clicked, where a shift-click range starts. */
-    anchor: null,
-    /** @type {{timer: number, x: number, y: number, id: string}|null} A press that may become long. */
-    press: null,
-    /** Whether a long press just selected a row, so the click that ends it does nothing. */
-    swallowClick: false,
     /**
      * The episode id whose row is ringed, empty when none is. The rows bind their ring to this,
      * so a push that morphs them doesn't strip it.
@@ -173,7 +141,7 @@ document.addEventListener('alpine:init', () => {
     landed: '',
 
     init() {
-      this.$watch('selected', () => this.paint());
+      this.$watch('selected', () => this.paintRows());
       this.sync();
       // The episode to land on is read once. The server has opened its season already, so by
       // the next tick the row is where it will stay. The ring's state is set now, before the
@@ -384,7 +352,7 @@ document.addEventListener('alpine:init', () => {
      * included, so it only touches state when something changed.
      */
     sync() {
-      const rows = seriesRows(this.$root);
+      const rows = this.rowElements();
       const order = rows.map((r) => r.dataset.id ?? '');
       /** @type {Record<string, RowFacts>} */
       const facts = {};
@@ -397,55 +365,7 @@ document.addEventListener('alpine:init', () => {
       }
       const kept = this.order.filter((id) => this.selected.includes(id));
       if (!sameList(kept, this.selected)) this.selected = kept;
-      this.paint();
-    },
-
-    /** Shows the selection on the rows and their checkboxes. */
-    paint() {
-      const sel = new Set(this.selected);
-      for (const row of seriesRows(this.$root)) {
-        const on = sel.has(row.dataset.id ?? '');
-        // "true", not a bare attribute: the stylesheet's data-selected variant matches
-        // [data-selected="true"].
-        if (on) row.setAttribute('data-selected', 'true');
-        else row.removeAttribute('data-selected');
-        const box = /** @type {HTMLInputElement|null} */ (row.querySelector('[data-row-check]'));
-        if (box) box.checked = on;
-      }
-    },
-
-    /**
-     * Selects or deselects episodes, keeping the selection in page order.
-     *
-     * @param {string[]} ids
-     * @param {boolean} on
-     */
-    set(ids, on) {
-      const next = new Set(this.selected);
-      for (const id of ids) {
-        if (on) next.add(id);
-        else next.delete(id);
-      }
-      this.selected = this.order.filter((id) => next.has(id));
-    },
-
-    /** Clears the selection, which on a touch screen ends selection mode. */
-    clear() {
-      this.selected = [];
-      this.anchor = null;
-    },
-
-    /**
-     * Clears the selection, unless the key was meant for something else: a dialog, which
-     * has focus while it's open, or a field.
-     *
-     * @param {KeyboardEvent} ev
-     */
-    escape(ev) {
-      const t = ev.target;
-      if (ev.defaultPrevented || !this.count) return;
-      if (t instanceof Element && t.closest('[role="dialog"], input:not([type="checkbox"]), textarea, select')) return;
-      this.clear();
+      this.paintRows();
     },
 
     /**
@@ -481,7 +401,7 @@ document.addEventListener('alpine:init', () => {
         this.set([id], on);
         return;
       }
-      const rows = seriesRows(this.$root);
+      const rows = this.rowElements();
       const from = rows.findIndex((r) => r.dataset.id === anchor);
       const to = rows.findIndex((r) => r.dataset.id === id);
       if (from < 0 || to < 0 || !rows[from].checkVisibility()) {
@@ -494,85 +414,14 @@ document.addEventListener('alpine:init', () => {
 
     /**
      * Swallows the click that ends a long press, before it reaches a button in the row or
-     * the row's own click. In selection mode on a touch screen, a tap on a row toggles it,
-     * and the row's own click (which opens its details) is told it's been handled.
+     * the row's own click. In selection mode on a touch screen, a tap on a row toggles it, in
+     * the capture phase, so the row's own click (which opens its details) is told it's been
+     * handled.
      *
      * @param {MouseEvent} ev
      */
     clickCapture(ev) {
-      if (this.swallowClick) {
-        this.swallowClick = false;
-        ev.preventDefault();
-        ev.stopPropagation();
-        return;
-      }
-      const t = ev.target;
-      if (!coarse.matches || !this.count || !(t instanceof Element)) return;
-      const row = /** @type {HTMLElement|null} */ (t.closest(rowSelector));
-      // The title is a button only so the keyboard can open the details. A tap on it is a
-      // tap on the row.
-      if (!row || t.closest('button:not([data-row-title]), a, input, label, select')) return;
-      const id = row.dataset.id ?? '';
-      this.set([id], !this.selected.includes(id));
-      ev.preventDefault();
-    },
-
-    /**
-     * Starts timing a press on a touch screen, which becomes a selection if it lasts.
-     *
-     * @param {PointerEvent} ev
-     */
-    pointerDown(ev) {
-      this.swallowClick = false;
-      this.cancelPress();
-      if (!coarse.matches || ev.pointerType === 'mouse' || !ev.isPrimary) return;
-      const t = ev.target;
-      if (!(t instanceof Element) || t.closest('button:not([data-row-title]), a, input, select')) return;
-      const row = /** @type {HTMLElement|null} */ (t.closest(rowSelector));
-      if (!row) return;
-      const id = row.dataset.id ?? '';
-      const timer = window.setTimeout(() => {
-        this.press = null;
-        this.set([id], true);
-        this.swallowClick = true;
-      }, longPress);
-      this.press = { timer, x: ev.clientX, y: ev.clientY, id };
-    },
-
-    /**
-     * A finger that moves is scrolling, not pressing.
-     *
-     * @param {PointerEvent} ev
-     */
-    pointerMove(ev) {
-      if (this.press && Math.hypot(ev.clientX - this.press.x, ev.clientY - this.press.y) > pressSlop) {
-        this.cancelPress();
-      }
-    },
-
-    /** The press ended before it was long. */
-    pointerEnd() {
-      this.cancelPress();
-    },
-
-    /** Forgets a press that hasn't become long yet. */
-    cancelPress() {
-      if (this.press) {
-        clearTimeout(this.press.timer);
-        this.press = null;
-      }
-    },
-
-    /**
-     * A long press on a touch screen opens the context menu, which mustn't happen on a row,
-     * where it selects instead.
-     *
-     * @param {MouseEvent} ev
-     */
-    contextMenu(ev) {
-      if (coarse.matches && ev.target instanceof Element && ev.target.closest(rowSelector)) {
-        ev.preventDefault();
-      }
+      if (!this.swallow(ev)) this.tap(ev);
     },
   }));
 

@@ -1,68 +1,28 @@
-// The Downloads page's queue: selecting rows (checkboxes and shift-click ranges with a mouse,
-// a long press and taps on a touch screen), the bulk bar's rules, and reordering by drag.
+// The Downloads page's queue: selecting rows (see selection.js), the bulk bar's rules, and
+// reordering by drag or keyboard.
 //
-// The rows are morphed by every push from the server, so they hold only what the server knows
-// (data-id, data-failed) and no Alpine bindings. The component lives on the section around
-// them, which nothing swaps, copies those facts into its state after each swap, and paints the
-// selection back onto the rows: data-selected, which the morph is told to leave alone, and the
-// checkboxes' checked property, which a morph never touches.
+// The rows hold only what the server knows (data-id, data-failed) and no Alpine bindings. The
+// component lives on the section around them, which nothing swaps, and copies those facts
+// into its state after each swap.
 import { Utils } from './utils.js';
-
-/** How long a press has to last to select a row on a touch screen, in milliseconds. */
-const longPress = 500;
-
-/** How far a finger may wander, in pixels, before a press counts as a scroll instead. */
-const pressSlop = 10;
-
-/**
- * Touch screens get the touch design: no checkboxes or grips at rest, and a long press to
- * select. It's the primary pointer that decides, not the screen's width, so a touchscreen
- * laptop gets it too. The stylesheet decides the same way, with pointer-coarse.
- */
-const coarse = window.matchMedia('(pointer: coarse)');
+import { sameList, selection } from './selection.js';
 
 // A drag holds off pushes of the queue's rows: the list carries data-dragging while it lasts,
 // and its children are left alone by the morph, so nothing moves under the pointer. Progress
-// cells are pushed by their own ids, so they keep updating. The marker and the selection are
-// attributes the server never renders, so the morph is told not to strip them.
+// cells are pushed by their own ids, so they keep updating. The marker is an attribute the
+// server never renders, so the morph is told not to strip it.
 htmx.config.morphSkipChildren += ', [data-dragging]';
-htmx.config.morphIgnore = [...htmx.config.morphIgnore, 'data-dragging', 'data-selected'];
+htmx.config.morphIgnore = [...htmx.config.morphIgnore, 'data-dragging'];
 
-/**
- * The rows the queue shows, in order.
- *
- * @param {Element} root
- * @returns {HTMLElement[]}
- */
-function queueRows(root) {
-  return Array.from(root.querySelectorAll('#queue-list > li[data-id]'), (el) => /** @type {HTMLElement} */ (el));
-}
-
-/**
- * Whether two lists hold the same strings in the same order.
- *
- * @param {string[]} a
- * @param {string[]} b
- * @returns {boolean}
- */
-function sameList(a, b) {
-  return a.length === b.length && a.every((v, i) => v === b[i]);
-}
+/** The queue's rows. */
+const rowSelector = '#queue-list > li[data-id]';
 
 document.addEventListener('alpine:init', () => {
   Utils.getAlpine().data('queueSelection', () => Utils.$alpine({
-    /** @type {string[]} The selected rows' episode ids, in queue order. */
-    selected: [],
-    /** @type {string[]} Every row's episode id, in queue order, as the server last rendered. */
-    order: [],
+    // A press on a grip is a drag. A tap on the row's own controls is theirs.
+    ...selection({ rows: rowSelector, pressIgnore: '.drag-handle', tapIgnore: 'button, a, input, .drag-handle' }),
     /** @type {string[]} The rows whose download failed. */
     failed: [],
-    /** @type {string|null} The checkbox last clicked, where a shift-click range starts. */
-    anchor: null,
-    /** @type {{timer: number, x: number, y: number, id: string}|null} A press that may become long. */
-    press: null,
-    /** Whether a long press just selected a row, so the click that ends it does nothing. */
-    swallowClick: false,
     /** What the queue's live region last said about a keyboard move. */
     announcement: '',
     /** Whether a keyboard move is on its way to the server, so key repeat can't pile up more. */
@@ -110,7 +70,7 @@ document.addEventListener('alpine:init', () => {
      * changed.
      */
     sync() {
-      const rows = queueRows(this.$root);
+      const rows = this.rowElements();
       const order = rows.map((r) => r.dataset.id ?? '');
       const failed = rows.filter((r) => r.hasAttribute('data-failed')).map((r) => r.dataset.id ?? '');
       if (!sameList(order, this.order)) this.order = order;
@@ -147,7 +107,7 @@ document.addEventListener('alpine:init', () => {
     async key(ev) {
       const t = ev.target;
       if (!(t instanceof HTMLElement) || !t.classList.contains('drag-handle')) return;
-      const row = /** @type {HTMLElement|null} */ (t.closest('#queue-list > li[data-id]'));
+      const row = /** @type {HTMLElement|null} */ (t.closest(rowSelector));
       if (!row) return;
       const id = row.dataset.id ?? '';
       const from = this.order.indexOf(id);
@@ -172,56 +132,13 @@ document.addEventListener('alpine:init', () => {
      * Shows the selection on the rows, the checkboxes and the select-all box.
      */
     paint() {
-      const sel = new Set(this.selected);
-      for (const row of queueRows(this.$root)) {
-        const on = sel.has(row.dataset.id ?? '');
-        // "true", not a bare attribute: the stylesheet's data-selected variant matches
-        // [data-selected="true"].
-        if (on) row.setAttribute('data-selected', 'true');
-        else row.removeAttribute('data-selected');
-        const box = /** @type {HTMLInputElement|null} */ (row.querySelector('[data-row-check]'));
-        if (box) box.checked = on;
-      }
+      this.paintRows();
       const all = /** @type {HTMLInputElement|null} */ (this.$root.querySelector('[data-select-all]'));
       if (all) {
         all.checked = this.count > 0 && this.count === this.order.length;
         // A property with no attribute behind it, so only script can set it.
         all.indeterminate = this.count > 0 && this.count < this.order.length;
       }
-    },
-
-    /**
-     * Selects or deselects episodes, keeping the selection in queue order.
-     *
-     * @param {string[]} ids
-     * @param {boolean} on
-     */
-    set(ids, on) {
-      const next = new Set(this.selected);
-      for (const id of ids) {
-        if (on) next.add(id);
-        else next.delete(id);
-      }
-      this.selected = this.order.filter((id) => next.has(id));
-    },
-
-    /** Clears the selection, which on a touch screen ends selection mode. */
-    clear() {
-      this.selected = [];
-      this.anchor = null;
-    },
-
-    /**
-     * Clears the selection, unless the key was meant for something else: a dialog, which
-     * has focus while it's open, or a field.
-     *
-     * @param {KeyboardEvent} ev
-     */
-    escape(ev) {
-      const t = ev.target;
-      if (ev.defaultPrevented || !this.count) return;
-      if (t instanceof Element && t.closest('[role="dialog"], input:not([type="checkbox"]), textarea, select')) return;
-      this.clear();
     },
 
     /**
@@ -242,13 +159,9 @@ document.addEventListener('alpine:init', () => {
         this.check(t.value, t.checked, ev.shiftKey);
         return;
       }
-      if (!coarse.matches || !this.count) return;
-      const row = /** @type {HTMLElement|null} */ (t.closest('#queue-list > li[data-id]'));
-      if (!row || t.closest('button, a, input, .drag-handle')) return;
-      const id = row.dataset.id ?? '';
-      this.set([id], !this.selected.includes(id));
-      // Handled, so a tap on the row's status selects it without opening its versions too.
-      ev.preventDefault();
+      // In the bubble phase, after the row's controls have had their click. Marked handled,
+      // so a tap on the row's status selects it without opening its versions too.
+      this.tap(ev);
     },
 
     /**
@@ -277,69 +190,7 @@ document.addEventListener('alpine:init', () => {
      * @param {MouseEvent} ev
      */
     clickCapture(ev) {
-      if (!this.swallowClick) return;
-      this.swallowClick = false;
-      ev.preventDefault();
-      ev.stopPropagation();
-    },
-
-    /**
-     * Starts timing a press on a touch screen, which becomes a selection if it lasts. A
-     * press on a grip is a drag instead.
-     *
-     * @param {PointerEvent} ev
-     */
-    pointerDown(ev) {
-      this.swallowClick = false;
-      this.cancelPress();
-      if (!coarse.matches || ev.pointerType === 'mouse' || !ev.isPrimary) return;
-      const t = ev.target;
-      if (!(t instanceof Element) || t.closest('.drag-handle')) return;
-      const row = /** @type {HTMLElement|null} */ (t.closest('#queue-list > li[data-id]'));
-      if (!row) return;
-      const id = row.dataset.id ?? '';
-      const timer = window.setTimeout(() => {
-        this.press = null;
-        this.set([id], true);
-        this.swallowClick = true;
-      }, longPress);
-      this.press = { timer, x: ev.clientX, y: ev.clientY, id };
-    },
-
-    /**
-     * A finger that moves is scrolling, not pressing.
-     *
-     * @param {PointerEvent} ev
-     */
-    pointerMove(ev) {
-      if (this.press && Math.hypot(ev.clientX - this.press.x, ev.clientY - this.press.y) > pressSlop) {
-        this.cancelPress();
-      }
-    },
-
-    /** The press ended before it was long. */
-    pointerEnd() {
-      this.cancelPress();
-    },
-
-    /** Forgets a press that hasn't become long yet. */
-    cancelPress() {
-      if (this.press) {
-        clearTimeout(this.press.timer);
-        this.press = null;
-      }
-    },
-
-    /**
-     * A long press on a touch screen opens the context menu, which mustn't happen on a row,
-     * where it selects instead.
-     *
-     * @param {MouseEvent} ev
-     */
-    contextMenu(ev) {
-      if (coarse.matches && ev.target instanceof Element && ev.target.closest('#queue-list > li')) {
-        ev.preventDefault();
-      }
+      this.swallow(ev);
     },
 
     /**
