@@ -763,7 +763,13 @@ func (l *Library) fetch(ctx context.Context, providerName, id, ordering string, 
 	if err != nil {
 		return nil, err
 	}
-	v, err, shared := l.fetches.Do(providerName+":"+id+":"+ordering, func() (any, error) {
+	// The fetch is shared, so it can't run under any one caller's context: the first to ask
+	// would otherwise decide for everyone, and a preview the browser abandoned would fail the
+	// add or the sync that joined it. It runs detached, bounded by the HTTP client's own
+	// timeouts, while each caller waits only as long as its own context allows. One left
+	// running after everyone has given up still finishes into the cache.
+	ch := l.fetches.DoChan(providerName+":"+id+":"+ordering, func() (any, error) {
+		ctx := context.WithoutCancel(ctx)
 		log.Debug("fetching series", "provider", providerName, "id", id)
 		s, err := p.Series(ctx, id, ordering)
 		if err == nil {
@@ -771,13 +777,19 @@ func (l *Library) fetch(ctx context.Context, providerName, id, ordering string, 
 		}
 		return s, err
 	})
-	if err != nil {
-		return nil, err
+	var res singleflight.Result
+	select {
+	case res = <-ch:
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	if shared {
+	if res.Err != nil {
+		return nil, res.Err
+	}
+	if res.Shared {
 		log.Debug("shared an in-flight fetch", "provider", providerName, "id", id)
 	}
-	return v.(*provider.Series), nil
+	return res.Val.(*provider.Series), nil
 }
 
 // buildRefresh reconciles what the providers said about a series' episodes and wraps the

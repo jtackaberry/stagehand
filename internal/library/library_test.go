@@ -1131,3 +1131,51 @@ func TestRefreshDemotesUnaired(t *testing.T) {
 		}
 	}
 }
+
+// contextProvider is a provider whose fetches wait for release, giving up when their context
+// ends, as a real request would.
+type contextProvider struct {
+	*fakeProvider
+	release chan struct{}
+}
+
+func (p contextProvider) Series(ctx context.Context, id, ordering string) (*provider.Series, error) {
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return p.fakeProvider.Series(ctx, id, ordering)
+}
+
+// A fetch shared by two callers survives the first of them giving up. A preview the browser
+// abandoned mustn't fail the add that joined its fetch.
+func TestSharedFetchOutlivesFirstCaller(t *testing.T) {
+	st := newStore(t)
+	p := contextProvider{&fakeProvider{name: "a", series: map[string]*provider.Series{"1": show("1", "Show")}},
+		make(chan struct{})}
+	lib := New(st, fakeProviders{p}, task.NewRegistry(context.Background()), Options{Separator: "_"})
+
+	first, cancel := context.WithCancel(context.Background())
+	firstErr := make(chan error, 1)
+	go func() {
+		_, err := lib.fetch(first, "a", "1", "", mustAsk)
+		firstErr <- err
+	}()
+	secondErr := make(chan error, 1)
+	go func() {
+		// Late enough to join the first caller's fetch rather than start its own.
+		time.Sleep(50 * time.Millisecond)
+		_, err := lib.fetch(context.Background(), "a", "1", "", mustAsk)
+		secondErr <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	if err := <-firstErr; !errors.Is(err, context.Canceled) {
+		t.Errorf("first caller: %v, want its own cancellation", err)
+	}
+	close(p.release)
+	if err := <-secondErr; err != nil {
+		t.Errorf("second caller: %v, want the series", err)
+	}
+}
