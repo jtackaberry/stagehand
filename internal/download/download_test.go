@@ -880,3 +880,55 @@ func TestChosenCriteria(t *testing.T) {
 		t.Errorf("chosen: %+v, want both gates skipped", c)
 	}
 }
+
+// flakyStore fails the next failures calls to ListCandidates, as a database having a moment.
+type flakyStore struct {
+	store.Store
+	mu       sync.Mutex
+	failures int
+}
+
+func (s *flakyStore) ListCandidates(ctx context.Context, episodeID int64) ([]*tv.Candidate, error) {
+	s.mu.Lock()
+	fail := s.failures > 0
+	if fail {
+		s.failures--
+	}
+	s.mu.Unlock()
+	if fail {
+		return nil, errors.New("flaky: database is locked")
+	}
+	return s.Store.ListCandidates(ctx, episodeID)
+}
+
+// A download whose first look at whether it's wanted fails is still watched. The look is tried
+// again on the next beat, so ignoring the episode afterwards still stops it.
+func TestWatchesAfterFailedFirstLook(t *testing.T) {
+	e := newEnv(t, 1)
+	e.offer("hd", 10, fixture(t, "hd-eng-fre.mkv"), e.eps[0])
+	ctx := context.Background()
+	claim, err := e.st.ClaimCandidate(ctx, e.eps[0], store.ClaimOptions{Owner: "me", Dir: e.tvdir, MaxAttempts: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flaky := &flakyStore{Store: e.st, failures: 1}
+	e.d.opts.Store = flaky
+	e.d.heartbeat = 10 * time.Millisecond
+
+	dctx, stop := e.d.keepAlive(ctx, claim, false)
+	defer stop()
+	// A few beats, for the look to be tried again and succeed. Until it has, there's no
+	// telling a change from how things were at the start.
+	time.Sleep(100 * time.Millisecond)
+	if err := e.st.SetEpisodeStatus(ctx, e.eps[:1], tv.StatusIgnore); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-dctx.Done():
+		if cause := context.Cause(dctx); !errors.Is(cause, ErrUnwanted) {
+			t.Errorf("stopped because %v, want ErrUnwanted", cause)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the download carried on after its episode was ignored")
+	}
+}

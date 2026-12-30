@@ -546,14 +546,24 @@ func (d *Downloader) keepAlive(ctx context.Context, claim *store.Claim, explicit
 	// Registered before the first look, so a Recheck from here on wakes the loop, and one
 	// that came before is answered by the look itself.
 	wake, unregister := d.register(claim)
-	initial := d.verdict(ctx, claim)
-	if initial != nil && !errors.Is(initial, ErrUnwanted) && !errors.Is(initial, ErrSuperseded) {
-		log.Debug("can't tell whether the download is wanted, so not watching", "candidate_id", candidateID, "error", initial)
+	// The first verdict to come back is the baseline that decides whether the download is
+	// watched at all. One that can't be had (a database hiccup, say) decides nothing, and the
+	// next beat asks again. Not watching on that account would leave a download nobody wants
+	// any more running to the end, and watching anyway could stop one asked for by hand of an
+	// episode that was never wanted.
+	settled, watch := false, false
+	settle := func(v error) {
+		if v != nil && !errors.Is(v, ErrUnwanted) && !errors.Is(v, ErrSuperseded) {
+			log.Debug("can't tell yet whether the download is wanted", "candidate_id", candidateID, "error", v)
+			return
+		}
+		settled = true
+		watch = v == nil || errors.Is(v, ErrSuperseded) && !explicit
+		if watch && errors.Is(v, ErrSuperseded) {
+			cancel(v)
+		}
 	}
-	watch := initial == nil || errors.Is(initial, ErrSuperseded) && !explicit
-	if watch && errors.Is(initial, ErrSuperseded) {
-		cancel(initial)
-	}
+	settle(d.verdict(ctx, claim))
 	// beat renews the lease and, when watching, checks the download is still wanted. It
 	// reports whether the download has been stopped.
 	beat := func() bool {
@@ -566,6 +576,10 @@ func (d *Downloader) keepAlive(ctx context.Context, claim *store.Claim, explicit
 			// A missed beat or two is what StaleAfter allows for.
 			log.Debug("heartbeat failed", "candidate_id", candidateID, "error", err)
 			return false
+		}
+		if !settled {
+			settle(d.verdict(dctx, claim))
+			return dctx.Err() != nil
 		}
 		if !watch {
 			return false
