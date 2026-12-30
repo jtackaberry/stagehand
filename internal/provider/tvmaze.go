@@ -336,7 +336,7 @@ func (t *TVmaze) Series(ctx context.Context, id, ordering string) (*Series, erro
 			Episode:  *episode.Number,
 			Name:     episode.Name,
 			Overview: plainText(episode.Summary),
-			Airdate:  episode.Airdate,
+			Airdate:  parseAirdate(episode.Airdate),
 			AirsAt:   parseAirstamp(episode.Airstamp),
 		})
 	}

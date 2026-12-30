@@ -311,8 +311,10 @@ func (s *state) placedInStage2(e entry) bool {
 // the same year, or where either air date is unknown.
 //
 // Only the unmatched episode joins the group. If its partner is also unmatched, it reaches the
-// same key on its own turn. If the partner was matched in stage 3, this one forms a group of
-// one, which is harmless: groups of one are legitimate.
+// same key on its own turn, which is why the key is the year of whichever side has a date:
+// keyed on its own date alone, an undated episode and its dated partner would each start a
+// group of their own. If the partner was matched in stage 3, this one forms a group of one,
+// which is harmless: groups of one are legitimate.
 func (s *state) leftoversByName() {
 	var still []entry
 	for _, a := range s.unmatched {
@@ -321,15 +323,11 @@ func (s *state) leftoversByName() {
 			if b.Provider == a.Provider {
 				continue
 			}
-			aDate, bDate := a.Episode.Airdate, b.Episode.Airdate
-			if aDate != "" && bDate != "" && aDate[:4] != bDate[:4] {
+			aYear, bYear := year(a.Episode.Airdate), year(b.Episode.Airdate)
+			if aYear != "" && bYear != "" && aYear != bYear {
 				continue
 			}
-			date := bDate
-			if aDate != "" {
-				date = aDate[:4]
-			}
-			s.add(s.matches, groupKey{name: a.nn, hasName: true, date: date, hasDate: true},
+			s.add(s.matches, groupKey{name: a.nn, hasName: true, date: cmp.Or(aYear, bYear), hasDate: true},
 				4, "same name, same year or an unknown air date", a.Ref)
 			placed = true
 			break
@@ -339,6 +337,14 @@ func (s *state) leftoversByName() {
 		}
 	}
 	s.unmatched = still
+}
+
+// year is a YYYY-MM-DD air date's year, or "" when the date is unknown or too short to have one.
+func year(airdate string) string {
+	if len(airdate) < 4 {
+		return ""
+	}
+	return airdate[:4]
 }
 
 // Stage 5: a match whose members disagree on episode code is a conflict after all.

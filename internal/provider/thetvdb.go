@@ -596,7 +596,7 @@ func (t *TheTVDB) episodes(ctx context.Context, id, ordering, language string) (
 				AbsoluteNumber: episode.AbsoluteNumber,
 				Name:           episode.Name,
 				Overview:       episode.Overview,
-				Airdate:        episode.Aired,
+				Airdate:        parseAirdate(episode.Aired),
 				// Filled in by Series, which knows the series' air time and zone.
 			})
 		}

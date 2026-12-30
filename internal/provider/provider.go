@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/tv"
 )
 
@@ -166,6 +167,21 @@ type Episode struct {
 	// AirsAt is the exact moment with its offset, for providers that publish one. Nil is
 	// normal: most give a date and leave the time to the series-level airtime.
 	AirsAt *time.Time `json:"airs_at,omitempty"`
+}
+
+// parseAirdate passes on an episode's air date only if it really is YYYY-MM-DD, and otherwise
+// treats it as unknown. Everything downstream (reconciling providers by year, naming, the
+// date range filters in the store) relies on the format, and a provider's API is the one
+// place that doesn't promise it.
+func parseAirdate(value string) string {
+	if value == "" {
+		return ""
+	}
+	if _, err := time.Parse(time.DateOnly, value); err != nil {
+		log.Debug("ignoring an air date that isn't a date", "value", value)
+		return ""
+	}
+	return value
 }
 
 // searchVariants lists the forms of a query to try, in order, stopping at the first that finds

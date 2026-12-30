@@ -137,6 +137,23 @@ func TestReconcileCases(t *testing.T) {
 			ratio: 1,
 		},
 		{
+			// Stage 4 again, with only one side dated. Both have to land in one group whichever
+			// of them takes its turn first, or the conflict goes unseen.
+			name: "stage 4 name match with one air date unknown",
+			in: input([]Episode{ep("a1", 1, 5, "The Heist", "2020-05-01")},
+				[]Episode{ep("b1", 1, 6, "The Heist", "")}),
+			want:  "C![a:a1 b:b1]",
+			ratio: 1,
+		},
+		{
+			// An air date too short to have a year counts as unknown, rather than panicking.
+			name: "stage 4 with a malformed air date",
+			in: input([]Episode{ep("a1", 1, 5, "The Heist", "20")},
+				[]Episode{ep("b1", 1, 6, "The Heist", "2020-05-01")}),
+			want:  "C![a:a1 b:b1]",
+			ratio: 1,
+		},
+		{
 			// A placeholder title stands in for the real one when date and code agree.
 			name: "placeholder rescued",
 			in: input([]Episode{ep("a1", 2, 3, "TBA", "2021-01-01")},
