@@ -289,6 +289,23 @@ func TestVerificationAbortsEarly(t *testing.T) {
 	}
 }
 
+// A verifier that panics on a file rejects it, and the process lives on. Verification runs on
+// a goroutine of the download's own, so an unrecovered panic there would end everything.
+func TestVerifierPanicRejects(t *testing.T) {
+	s := &server{body: content(2 << 20), perChunk: time.Millisecond}
+	h, c, path := setup(t, s)
+	err := retrieve(t, h, c, path, panickingVerifier{})
+	if !errors.Is(err, tv.ErrCandidateRejected) {
+		t.Errorf("got %v, want a rejection", err)
+	}
+}
+
+type panickingVerifier struct{}
+
+func (panickingVerifier) Verify(context.Context, media.PartialSource) error {
+	panic("index out of range")
+}
+
 // A verifier that never decides is a rejection once the file is complete, since nothing more
 // is coming.
 func TestUndecidedAtCompletionRejects(t *testing.T) {

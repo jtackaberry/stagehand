@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,7 +129,7 @@ func finish(ctx context.Context, req Request) error {
 	if err != nil {
 		return err
 	}
-	err = req.Verify.Verify(ctx, media.NewTruncated(req.Dest, size, size))
+	err = verifyPartial(ctx, req, media.NewTruncated(req.Dest, size, size))
 	if errors.Is(err, media.ErrNeedMoreData) {
 		// There's no more to come, so a verifier still asking for it has nothing to go on.
 		return &media.Rejection{Gate: media.GateContainer, Reason: "nothing to verify in the complete file"}
@@ -301,7 +302,7 @@ func (h *HTTP) watch(ctx context.Context, req Request, pos *atomic.Int64, total 
 				// The total only matters to verification as "more is coming", so an unknown
 				// one is anything past what's here.
 				expected := max(total, p+1)
-				err := req.Verify.Verify(ctx, media.NewTruncated(req.Dest, p, expected))
+				err := verifyPartial(ctx, req, media.NewTruncated(req.Dest, p, expected))
 				switch {
 				case err == nil:
 					verifying = false
@@ -313,6 +314,24 @@ func (h *HTTP) watch(ctx context.Context, req Request, pos *atomic.Int64, total 
 			}
 		}
 	}
+}
+
+// verifyPartial verifies what has arrived so far, or the whole file, turning a panic into a
+// rejection of the file.
+//
+// Verifying runs the media parsers over bytes from a stranger. While the download runs that's
+// on the watch's own goroutine, where nothing further up would catch a panic, so one would take
+// the whole process down. It rejects the file and not merely this attempt, since the same bytes
+// would only panic again on every resume.
+func verifyPartial(ctx context.Context, req Request, src media.PartialSource) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Error("verifying a download panicked", "candidate_id", req.Candidate.ID, "panic", p,
+				"stack", string(debug.Stack()))
+			err = &media.Rejection{Gate: media.GateContainer, Reason: fmt.Sprintf("reading the file panicked: %v", p)}
+		}
+	}()
+	return req.Verify.Verify(ctx, src)
 }
 
 // contentRange parses "bytes start-end/size" and "bytes */size". An unknown size ("*") comes
