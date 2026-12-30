@@ -88,6 +88,10 @@ type Def struct {
 	// at startup, before the database holding overrides is open, or because a wrong value set
 	// from the browser could cut the browser off.
 	ReadOnly bool `json:"read_only,omitempty"`
+	// DestinationOf names the secret this setting says where to send, such as the password a
+	// mail server is given. A stored secret only goes where it went when it was entered, so a
+	// change here from the web UI has to come with the secret again (see the manager).
+	DestinationOf string `json:"destination_of,omitempty"`
 
 	// check, when set, tests a value against the world rather than the configuration, which
 	// validation can't do: validation runs at every startup, and a directory that's missing
@@ -176,7 +180,8 @@ var registry = []Def{
 		Help: "Display a toast on all pages open in Stagehand when new episodes are downloaded.", Effect: EffectNow},
 	{Key: "notifiers.enabled", Group: GroupNotifications, Label: "Notifiers", Kind: KindChoiceList, Multiple: true,
 		Choices: labelled("kodi", "Kodi", "jellyfin", "Jellyfin", "email", "Email"), Effect: EffectNow},
-	{Key: "notifiers.kodi.host", Group: GroupNotifications, Label: "Kodi host", Kind: KindText, Effect: EffectNow},
+	{Key: "notifiers.kodi.host", Group: GroupNotifications, Label: "Kodi host", Kind: KindText, Effect: EffectNow,
+		DestinationOf: "notifiers.kodi.password"},
 	{Key: "notifiers.kodi.transport", Group: GroupNotifications, Label: "Kodi connection", Kind: KindChoiceList,
 		Choices: labelled("tcp", "JSON-RPC over TCP", "http", "Web server (HTTP)"),
 		Help:    "TCP needs no credentials. HTTP usually wants a username and password.", Effect: EffectNow},
@@ -191,12 +196,14 @@ var registry = []Def{
 		Help: "Off rescans the whole library.", Effect: EffectNow},
 	{Key: "notifiers.kodi.tvdir", Group: GroupNotifications, Label: "TV folder as Kodi sees it", Kind: KindText,
 		Help: "Only when Kodi runs elsewhere and sees the TV folder under another path.", Effect: EffectNow},
-	{Key: "notifiers.jellyfin.url", Group: GroupNotifications, Label: "Jellyfin URL", Kind: KindText, Effect: EffectNow},
+	{Key: "notifiers.jellyfin.url", Group: GroupNotifications, Label: "Jellyfin URL", Kind: KindText, Effect: EffectNow,
+		DestinationOf: "notifiers.jellyfin.api_key"},
 	{Key: "notifiers.jellyfin.api_key", Group: GroupNotifications, Label: "Jellyfin API key", Kind: KindSecret, Secret: true,
 		Help: "Made in Jellyfin's dashboard, under API Keys.", Effect: EffectNow},
 	{Key: "notifiers.jellyfin.tvdir", Group: GroupNotifications, Label: "TV folder as Jellyfin sees it", Kind: KindText,
 		Help: "Only when Jellyfin runs elsewhere and sees the TV folder under another path.", Effect: EffectNow},
-	{Key: "notifiers.email.host", Group: GroupNotifications, Label: "Mail server", Kind: KindText, Effect: EffectNow},
+	{Key: "notifiers.email.host", Group: GroupNotifications, Label: "Mail server", Kind: KindText, Effect: EffectNow,
+		DestinationOf: "notifiers.email.password"},
 	{Key: "notifiers.email.port", Group: GroupNotifications, Label: "Mail server port", Kind: KindNumber, Effect: EffectNow},
 	{Key: "notifiers.email.tls", Group: GroupNotifications, Label: "TLS from the start", Kind: KindSwitch,
 		Help: "As on port 465. Off uses STARTTLS when the server offers it.", Effect: EffectNow},
@@ -261,6 +268,18 @@ func Lookup(key string) (Def, bool) {
 	key = strings.ToLower(key)
 	for _, d := range registry {
 		if d.Key == key {
+			return d, true
+		}
+	}
+	return Def{}, false
+}
+
+// DestinationFor returns the setting that says where the secret with this key is sent, if
+// there is one.
+func DestinationFor(secret string) (Def, bool) {
+	secret = strings.ToLower(secret)
+	for _, d := range registry {
+		if d.DestinationOf != "" && d.DestinationOf == secret {
 			return d, true
 		}
 	}

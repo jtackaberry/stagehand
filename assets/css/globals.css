@@ -409,6 +409,16 @@
   display: grid;
 }
 
+/* A field in a settings block that only applies to one of its chooser's choices, such as Kodi's
+   HTTP port and login for the HTTP connection, hides while another choice is checked. It goes by
+   the choice as checked, so the fields follow a click before the save is answered. A secret
+   whose destination changed stays in view, since the change waits for it ([data-reenter], see
+   secretField). A chooser with other choices needs its values added here. */
+[data-chooser-block]:has([data-chooser] input[value="tcp"]:checked) [data-shown-for]:not([data-shown-for="tcp"]):not(:has([data-reenter])),
+[data-chooser-block]:has([data-chooser] input[value="http"]:checked) [data-shown-for]:not([data-shown-for="http"]):not(:has([data-reenter])) {
+  display: none;
+}
+
 /* The dark gradient over a banner on an Upcoming card, from the text side. It's solid where the
    text starts and eases out over the last 16rem of the block, which reaches under the end of
    the text column: a straight two-stop fade has a visible edge on bright art, and an eased one

@@ -77,21 +77,37 @@ document.addEventListener('alpine:init', () => {
       // A secret's field stays marked until it's saved or cancelled, since leaving it is what
       // saves it, and an answer that refuses the value mustn't empty the field.
       if (!on && t.hasAttribute('data-secret-input') && t instanceof HTMLInputElement && t.value) return;
+      // Likewise a secret's destination waiting for the secret to be entered again, or a push
+      // would put the saved one back while the user types the secret.
+      if (!on && t.hasAttribute('data-pending')) return;
       t.toggleAttribute('data-editing', on);
     },
   }));
 
   // A secret: whether there's one, and a field to replace it with. The field is never given
   // a value, and saves when Enter is pressed or it's left. Empty, leaving it cancels.
+  //
+  // When the setting saying where the secret goes changes (see destinationField), the field
+  // opens to have the secret entered again, and saving it saves the two together through the
+  // destination's form. Cancelling then puts the old destination back.
   Utils.getAlpine().data('secretField', () => Utils.$alpine({
     /** Whether the field for the new value shows. */
     open: false,
     /** Whether a save is on its way, so Enter and then leaving the field send one request. */
     saving: false,
+    /** Whether a changed destination is waiting for the secret. */
+    pending: false,
+    /** The id of the form of the destination that's waiting. */
+    destination: '',
 
     /** @returns {HTMLInputElement} */
     field() {
       return /** @type {HTMLInputElement} */ (Utils.required(this.$refs.input, 'the secret field'));
+    },
+
+    /** @returns {string} */
+    key() {
+      return this.field().form?.dataset.key ?? '';
     },
 
     /** Opens the field, ready to type in. */
@@ -103,7 +119,8 @@ document.addEventListener('alpine:init', () => {
     /**
      * Saves what's typed, or closes the field if nothing is. Leaving the field for a test
      * button doesn't save it: the test is of what's typed, and that's still the user's to
-     * keep or throw away.
+     * keep or throw away. A field waiting for the secret stays open when left empty, since
+     * the destination can't be saved without it.
      *
      * @param {FocusEvent} [ev]
      */
@@ -112,20 +129,39 @@ document.addEventListener('alpine:init', () => {
       if (ev?.relatedTarget instanceof Element && ev.relatedTarget.closest('[data-keeps-secret]')) return;
       if (this.saving || !this.open) return;
       if (!input.value) {
-        this.open = false;
+        if (!this.pending) this.open = false;
+        return;
+      }
+      if (this.pending) {
+        const form = document.getElementById(this.destination);
+        const carrier = form?.querySelector(`input[name="secret"]`);
+        if (!(form instanceof HTMLFormElement) || !(carrier instanceof HTMLInputElement)) return;
+        this.saving = true;
+        carrier.value = input.value;
+        form.dispatchEvent(new CustomEvent('destination-save'));
         return;
       }
       this.saving = true;
       input.form?.dispatchEvent(new CustomEvent('secret-save'));
     },
 
-    /** Closes the field without saving. */
+    /** Closes the field without saving, and puts back a destination waiting for it. */
     cancel() {
+      if (this.pending) {
+        window.dispatchEvent(new CustomEvent('secret-reenter-cancel', { detail: { key: this.key() } }));
+      }
+      this.close();
+    },
+
+    /** Empties and closes the field. */
+    close() {
       const input = this.field();
       input.value = '';
       input.removeAttribute('data-editing');
       this.saving = false;
       this.open = false;
+      this.pending = false;
+      this.destination = '';
     },
 
     /**
@@ -139,7 +175,136 @@ document.addEventListener('alpine:init', () => {
       const detail = /** @type {CustomEvent<{ctx?: HtmxRequestContext}>} */ (ev).detail;
       this.saving = false;
       const status = detail.ctx?.response?.status ?? 0;
-      if (status >= 200 && status < 300) this.cancel();
+      if (status >= 200 && status < 300) this.close();
+    },
+
+    /**
+     * A destination of this secret changed, and waits for the secret to be entered again.
+     *
+     * @param {Event} ev
+     */
+    reenter(ev) {
+      const detail = /** @type {CustomEvent<{key: string, destination: string}>} */ (ev).detail;
+      if (detail.key !== this.key()) return;
+      this.destination = detail.destination;
+      this.pending = true;
+      this.open = true;
+    },
+
+    /**
+     * The destination waiting for this secret no longer is: it was saved with the secret, or
+     * put back as it was. A refused save leaves the field open with what was typed.
+     *
+     * @param {Event} ev
+     */
+    reentered(ev) {
+      const detail = /** @type {CustomEvent<{key: string, ok: boolean}>} */ (ev).detail;
+      if (detail.key !== this.key() || !this.pending) return;
+      this.saving = false;
+      if (detail.ok) this.close();
+    },
+  }));
+
+  // A setting saying where a secret is sent, such as the mail server. While a secret is
+  // stored, a new value doesn't save on its own, since the server refuses to send a stored
+  // secret anywhere new unless it's entered again. The change is held instead (the input's
+  // change event is stopped before it reaches the form's hx-trigger), and the secret's field
+  // opens to ask for it. Saving that sends both from this form: the secret goes in the hidden
+  // field, which is emptied again once the save is answered.
+  Utils.getAlpine().data('destinationField', () => Utils.$alpine({
+    /** Whether a new value is waiting for the secret. */
+    pending: false,
+
+    /** @returns {HTMLInputElement} */
+    field() {
+      return /** @type {HTMLInputElement} */ (Utils.required(this.$refs.input, 'the destination field'));
+    },
+
+    /** @returns {HTMLInputElement} */
+    carrier() {
+      return /** @type {HTMLInputElement} */ (Utils.required(this.$refs.secret, 'the secret carrier'));
+    },
+
+    /**
+     * Whether the field says the same as what's saved, as the server judges it.
+     *
+     * @returns {boolean}
+     */
+    unchanged() {
+      const norm = (/** @type {string} */ v) => v.trim().toLowerCase();
+      return norm(this.field().value) === norm(this.$root.dataset.saved ?? '');
+    },
+
+    /**
+     * The field was changed. With a secret stored, a new value is held for the secret, and
+     * the old one typed back lets the secret's field go.
+     *
+     * @param {Event} ev
+     */
+    hold(ev) {
+      if (!this.$root.hasAttribute('data-secret-set')) return;
+      if (this.unchanged() && !this.pending) return;
+      ev.stopPropagation();
+      if (this.unchanged()) {
+        this.release();
+        this.announce(true);
+        return;
+      }
+      this.pending = true;
+      const input = this.field();
+      input.setAttribute('data-pending', '');
+      input.setAttribute('data-editing', '');
+      window.dispatchEvent(new CustomEvent('secret-reenter', {
+        detail: { key: this.$root.dataset.secret ?? '', destination: this.$root.id },
+      }));
+    },
+
+    /** Stops holding the field. */
+    release() {
+      this.pending = false;
+      const input = this.field();
+      input.removeAttribute('data-pending');
+      input.removeAttribute('data-editing');
+    },
+
+    /**
+     * Tells the secret's field how the wait ended.
+     *
+     * @param {boolean} ok
+     */
+    announce(ok) {
+      window.dispatchEvent(new CustomEvent('secret-reenter-done', {
+        detail: { key: this.$root.dataset.secret ?? '', ok },
+      }));
+    },
+
+    /**
+     * The secret's field was cancelled, so the saved value goes back in.
+     *
+     * @param {Event} ev
+     */
+    revert(ev) {
+      const detail = /** @type {CustomEvent<{key: string}>} */ (ev).detail;
+      if (detail.key !== this.$root.dataset.secret || !this.pending) return;
+      this.field().value = this.$root.dataset.saved ?? '';
+      this.release();
+    },
+
+    /**
+     * A save was answered. The secret never stays in the page. Saved with the secret, the wait
+     * is over, and refused, the secret's field stays open with what was typed.
+     *
+     * @param {Event} ev
+     */
+    saved(ev) {
+      const detail = /** @type {CustomEvent<{ctx?: HtmxRequestContext}>} */ (ev).detail;
+      const carried = this.carrier().value !== '';
+      this.carrier().value = '';
+      if (!this.pending || !carried) return;
+      const status = detail.ctx?.response?.status ?? 0;
+      const ok = status >= 200 && status < 300;
+      if (ok) this.release();
+      this.announce(ok);
     },
   }));
 

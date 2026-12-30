@@ -141,11 +141,47 @@ func editable(key string) (settings.Def, error) {
 // stored. A refusal is a SettingError.
 //
 // The change takes effect at once where it can (see applySettings). Changing misc.tvdir stops
-// the downloads under the old directory and discards their partials first.
+// the downloads under the old directory and discards their partials first. A setting saying
+// where a stored secret is sent can't be changed this way (see SetSettingWithSecret).
 func (m *Manager) SetSetting(ctx context.Context, key, value string) (Setting, error) {
+	return m.SetSettingWithSecret(ctx, key, value, "")
+}
+
+// SetSettingWithSecret is SetSetting for a setting that says where a secret is sent (a
+// mail server, say, which is given the mail password), with the secret to send there.
+//
+// Anyone who can reach the web UI can save settings, so without this, pointing the mail server
+// at a host of their own would hand them the stored password at the next notification, though
+// the page never shows it. So a stored secret is only ever sent where it was sent when it was
+// entered: a new destination is refused unless the secret comes with it, and the two are saved
+// together. With no secret stored there's nothing to protect, and the destination saves alone.
+//
+// The secret is saved first. Should saving the destination then fail, the new secret is sent
+// to the old destination, which is no worse than replacing it on its own.
+func (m *Manager) SetSettingWithSecret(ctx context.Context, key, value, secret string) (Setting, error) {
 	def, err := editable(key)
 	if err != nil {
 		return Setting{}, err
+	}
+	if secret != "" && def.DestinationOf == "" {
+		return Setting{}, &SettingError{Key: def.Key, Message: "doesn't say where a secret is sent, so it takes none"}
+	}
+	if guarded(def) {
+		m.credentials.Lock()
+		defer m.credentials.Unlock()
+	}
+	if def.DestinationOf != "" {
+		if err := checkDestination(m.config(ctx), def, value, secret != ""); err != nil {
+			log.Info("refused a new destination for a stored secret without the secret", "key", def.Key)
+			return Setting{}, err
+		}
+		if secret != "" {
+			sdef, _ := settings.Lookup(def.DestinationOf)
+			if err := m.app.Settings.Set(ctx, sdef.Key, secret); err != nil {
+				return Setting{}, settingError(sdef, secret, err)
+			}
+			log.Info("setting changed", "key", sdef.Key, "value", redacted)
+		}
 	}
 	if def.Key == "misc.tvdir" {
 		err = m.changeTVDir(ctx, value, func() error { return m.app.Settings.Set(ctx, def.Key, value) })
@@ -159,12 +195,49 @@ func (m *Manager) SetSetting(ctx context.Context, key, value string) (Setting, e
 	return m.settled(ctx, def)
 }
 
+// guarded says whether a setting is a secret with a destination, or a secret's destination,
+// whose saves are serialised (see Manager.credentials).
+func guarded(def settings.Def) bool {
+	if def.DestinationOf != "" {
+		return true
+	}
+	_, ok := settings.DestinationFor(def.Key)
+	return ok
+}
+
+// reenterMessage is the refusal of a new destination for a secret that didn't come with it,
+// worded to follow the secret's label.
+const reenterMessage = "has to be entered again when the server changes"
+
+// checkDestination refuses value as the new destination def names, in the configuration cur,
+// when a secret is stored for it and isn't given again. An unchanged destination needs nothing:
+// how it's written (case, spaces around it) doesn't send the secret anywhere new.
+func checkDestination(cur config.Root, def settings.Def, value string, secretGiven bool) error {
+	if def.DestinationOf == "" || secretGiven {
+		return nil
+	}
+	if stored, _ := settings.Value(cur, def.DestinationOf); settings.Text(stored) == "" {
+		return nil
+	}
+	was, _ := settings.Value(cur, def.Key)
+	if strings.EqualFold(strings.TrimSpace(settings.Text(was)), strings.TrimSpace(value)) {
+		return nil
+	}
+	return &SettingError{Key: def.DestinationOf, Message: reenterMessage}
+}
+
 // ResetSetting removes the stored value for a setting, so the config file's, the
 // environment's or the default applies again, and returns the setting as it now stands.
 func (m *Manager) ResetSetting(ctx context.Context, key string) (Setting, error) {
 	def, err := editable(key)
 	if err != nil {
 		return Setting{}, err
+	}
+	// A reset brings back the config file's value, the environment's or the default, all of
+	// which the operator wrote, so a destination can be reset without the secret.
+	if guarded(def) {
+		m.credentials.Lock()
+		defer m.credentials.Unlock()
 	}
 	unset := func() error { return m.app.Settings.Unset(ctx, def.Key) }
 	if def.Key == "misc.tvdir" {
@@ -245,6 +318,16 @@ func (m *Manager) candidate(ctx context.Context, values map[string]string) (conf
 			return config.Root{}, &SettingError{Key: d.Key, Message: err.Error()}
 		}
 		clean[d.Key], def = val, d
+	}
+	// A test with a new destination would send the stored secret there, which a save refuses
+	// for the same reason (see SetSettingWithSecret).
+	cur := m.config(ctx)
+	for key, val := range clean {
+		d, _ := settings.Lookup(key)
+		if err := checkDestination(cur, d, val, clean[d.DestinationOf] != ""); err != nil {
+			log.Info("refused to try a new destination for a stored secret without the secret", "key", key)
+			return config.Root{}, err
+		}
 	}
 	cfg, err := m.app.Settings.Candidate(ctx, clean)
 	if err != nil {

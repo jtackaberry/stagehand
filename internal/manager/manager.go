@@ -91,6 +91,10 @@ type Manager struct {
 	deferredWait time.Duration
 	// tvdirMove is the change of misc.tvdir under way, if there is one.
 	tvdirMove tvdirMove
+	// credentials serialises the saves of secrets and of the settings saying where they're
+	// sent, so that checking a destination against its secret and saving it can't interleave
+	// with another save of either.
+	credentials sync.Mutex
 	// stale says the settings the providers and library were built from have changed, so
 	// they're to be built again on next use.
 	stale atomic.Bool

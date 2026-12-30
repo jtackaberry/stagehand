@@ -38,6 +38,11 @@ type settingsBlock struct {
 	// Examples puts the naming examples under the block's fields, once for all of them, and has
 	// them follow what's typed in any.
 	Examples bool
+	// Chooser is the key of a choice in the block that decides which of its other fields
+	// apply, and ShownFor says which choice each of those is for. A field it doesn't name
+	// always shows.
+	Chooser  string
+	ShownFor map[string]string
 }
 
 type settingsSection struct {
@@ -73,16 +78,26 @@ var settingsLayout = []settingsSection{
 		{Keys: []string{"notifiers.enabled"}},
 		{Title: "In the browser", Keys: []string{"notifiers.web.enabled"},
 			Test: &settingsTest{Name: "web", Label: "Send a test toast"}},
+		// The connection comes first, since it decides which port applies and whether there's a
+		// login. The host is next to the login, whose password has to be entered again when the
+		// host changes.
 		{Title: "Kodi", Keys: []string{
-			"notifiers.kodi.host", "notifiers.kodi.transport", "notifiers.kodi.tcp_port", "notifiers.kodi.http_port",
-			"notifiers.kodi.username", "notifiers.kodi.password", "notifiers.kodi.notify", "notifiers.kodi.individual",
-			"notifiers.kodi.tvdir"},
+			"notifiers.kodi.transport", "notifiers.kodi.tcp_port", "notifiers.kodi.http_port",
+			"notifiers.kodi.host", "notifiers.kodi.username", "notifiers.kodi.password",
+			"notifiers.kodi.notify", "notifiers.kodi.individual", "notifiers.kodi.tvdir"},
+			Chooser: "notifiers.kodi.transport",
+			ShownFor: map[string]string{
+				"notifiers.kodi.tcp_port": "tcp", "notifiers.kodi.http_port": "http",
+				"notifiers.kodi.username": "http", "notifiers.kodi.password": "http",
+			},
 			Test: &settingsTest{Name: "kodi", Label: "Send a test to Kodi", Prefix: "notifiers.kodi."}},
 		{Title: "Jellyfin", Keys: []string{
 			"notifiers.jellyfin.url", "notifiers.jellyfin.api_key", "notifiers.jellyfin.tvdir"},
 			Test: &settingsTest{Name: "jellyfin", Label: "Test connection", Prefix: "notifiers.jellyfin."}},
+		// The port and its security come first, as mail clients have them, so the server is
+		// next to the login.
 		{Title: "Email", Keys: []string{
-			"notifiers.email.host", "notifiers.email.port", "notifiers.email.tls", "notifiers.email.tls_verify",
+			"notifiers.email.port", "notifiers.email.tls", "notifiers.email.tls_verify", "notifiers.email.host",
 			"notifiers.email.username", "notifiers.email.password", "notifiers.email.from", "notifiers.email.to"},
 			Test: &settingsTest{Name: "email", Label: "Send a test email", Prefix: "notifiers.email."}},
 	}},
@@ -219,11 +234,24 @@ type fieldView struct {
 	HasEntered bool
 	// Error is why the entry was refused.
 	Error string
+	// SecretLabel and SecretSet are, for a setting saying where a secret is sent, the
+	// secret's label and whether one is stored.
+	SecretLabel string
+	SecretSet   bool
+	// DestinationLabel is, for a secret, the label of the setting saying where it's sent.
+	DestinationLabel string
 }
 
 // field returns the view of one setting.
 func (d *pageSettings) field(key string) fieldView {
 	v := fieldView{Setting: d.byKey[key]}
+	if v.DestinationOf != "" {
+		sec := d.byKey[v.DestinationOf]
+		v.SecretLabel, v.SecretSet = sec.Label, sec.IsSet
+	}
+	if dest, ok := settings.DestinationFor(key); ok {
+		v.DestinationLabel = dest.Label
+	}
 	if r, ok := d.refused[key]; ok {
 		v.Error = r.message
 		if !v.Secret {
@@ -451,6 +479,10 @@ func settingEvent(key string) func(events.Event) bool {
 			return true
 		case key == rangeKey:
 			return slices.Contains(rangeKeys, ev.Setting)
+		}
+		// A secret's destination says whether there's a secret to enter again with it.
+		if def, ok := settings.Lookup(key); ok && def.DestinationOf != "" && ev.Setting == def.DestinationOf {
+			return true
 		}
 		return ev.Setting == key
 	}

@@ -92,6 +92,9 @@ templ settingsSectionView(sec settingsSection, d *pageSettings) {
 templ settingsBlockView(b settingsBlock, d *pageSettings, rule bool) {
 	<div
 		class={ "grid grid-cols-1 gap-5", templ.KV("border-t border-border pt-5", rule) }
+		if b.Chooser != "" {
+			data-chooser-block
+		}
 		if b.Examples {
 			x-data="namingExamples"
 			data-url={ string(href(ctx, "/settings/naming/preview")) }
@@ -103,7 +106,18 @@ templ settingsBlockView(b settingsBlock, d *pageSettings, rule bool) {
 			<h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{ b.Title }</h3>
 		}
 		for _, key := range b.Keys {
-			<div id={ slotID(key) } class="min-w-0">
+			// A field that only applies to one of the chooser's choices is hidden by CSS while
+			// another is checked (see globals.css), so it follows a click at once.
+			<div
+				id={ slotID(key) }
+				class="min-w-0"
+				if b.Chooser == key {
+					data-chooser
+				}
+				if shown, ok := b.ShownFor[key]; ok {
+					data-shown-for={ shown }
+				}
+			>
 				@settingContent(d, key)
 			</div>
 		}
@@ -143,6 +157,8 @@ templ settingBody(s fieldView) {
 			@prefTVDir(s)
 		case s.Kind == settings.KindSecret:
 			@prefSecret(s)
+		case s.DestinationOf != "":
+			@prefDestination(s)
 		case s.Kind == settings.KindSwitch:
 			@prefSwitch(s)
 		case s.Kind == settings.KindTemplate:
@@ -252,6 +268,52 @@ templ prefText(s fieldView) {
 			aria-invalid={ s.invalid() }
 			aria-describedby={ s.describedBy() }
 		/>
+		@prefFoot(s, nil)
+	</form>
+}
+
+// prefDestination is a setting that says where a secret is sent, such as Kodi's host. It's
+// typed in like any text, but while a secret is stored, a new value doesn't save on its own:
+// the secret's field asks for the secret again, and saving that saves both, sending the
+// secret in the hidden field (see destinationField). The server refuses the new value without
+// it, so this is only what makes the refusal something the page explains instead.
+templ prefDestination(s fieldView) {
+	<form
+		id={ fieldID(s.Key, "form") }
+		data-key={ s.Key }
+		class="group/setting"
+		x-data="destinationField"
+		data-saved={ s.Text }
+		data-secret={ s.DestinationOf }
+		if s.SecretSet {
+			data-secret-set
+		}
+		hx-post={ prefURL(ctx, s.Key) }
+		hx-trigger="change, destination-save"
+		hx-swap="none"
+		x-on:submit.prevent="$el.querySelector('input[type=text]')?.blur()"
+		x-on:htmx:after:request="saved($event)"
+		x-on:secret-reenter-cancel.window="revert($event)"
+	>
+		@prefHead(s, fieldID(s.Key, "input"))
+		<input
+			id={ fieldID(s.Key, "input") }
+			type="text"
+			name={ settingValueField }
+			value={ s.Current() }
+			autocomplete="off"
+			spellcheck="false"
+			data-setting
+			x-ref="input"
+			x-on:change="hold($event)"
+			class={ inputClass, settingBusy }
+			aria-invalid={ s.invalid() }
+			aria-describedby={ s.describedBy() }
+		/>
+		<input type="hidden" name={ settingSecretField } value="" x-ref="secret"/>
+		<p x-cloak x-show="pending" class="mt-1 text-xs text-warning" role="status">
+			{ "Saves once the " + s.SecretLabel + " is entered again." }
+		</p>
 		@prefFoot(s, nil)
 	</form>
 }
@@ -572,7 +634,12 @@ templ namingExamplesView(n namingView) {
 // leaves the server. Replace opens a field for the new one, which saves when Enter is pressed
 // or the field is left, and is never given a value to start from.
 templ prefSecret(s fieldView) {
-	<div x-data="secretField">
+	<div
+		x-data="secretField"
+		x-bind:data-reenter="pending ? '' : null"
+		x-on:secret-reenter.window="reenter($event)"
+		x-on:secret-reenter-done.window="reentered($event)"
+	>
 		<div class="mb-1 flex items-center gap-1.5 text-sm font-medium">
 			<span id={ fieldID(s.Key, "label") }>{ s.Label }</span>
 		</div>
@@ -636,6 +703,11 @@ templ prefSecret(s fieldView) {
 				>Cancel</button>
 			</form>
 		</div>
+		if s.DestinationLabel != "" {
+			<p x-cloak x-show="pending" class="mt-1 text-xs text-warning" role="status">
+				{ s.DestinationLabel + " changed. Enter this again to use it there, or cancel to undo the change." }
+			</p>
+		}
 		@prefFoot(s, nil)
 	</div>
 }

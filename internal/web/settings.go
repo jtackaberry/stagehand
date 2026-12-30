@@ -45,6 +45,10 @@ func (w *Web) requireSettings(next http.HandlerFunc) http.HandlerFunc {
 // settingValueField is the form field a save sends the value in.
 const settingValueField = "value"
 
+// settingSecretField is the form field a save of a secret's destination (a mail server, say)
+// sends the secret in, which has to come with a new destination when one is stored.
+const settingSecretField = "secret"
+
 // fromPage says whether the request is one the page made, which wants HTML back.
 func fromPage(r *http.Request) bool { return r.Header.Get("HX-Request") == "true" }
 
@@ -171,8 +175,8 @@ func (w *Web) handleSettingSet(rw http.ResponseWriter, r *http.Request) {
 			value = strings.Join(nonEmpty(vals), ",")
 		}
 	}
-	log.Debug("setting from the web UI", "key", key)
-	s, err := w.manager.SetSetting(r.Context(), key, value)
+	log.Debug("setting from the web UI", "key", key, "with_secret", r.PostForm.Get(settingSecretField) != "")
+	s, err := w.manager.SetSettingWithSecret(r.Context(), key, value, r.PostForm.Get(settingSecretField))
 	w.answerPref(rw, r, "Couldn't save the setting", key, vals, s, err)
 }
 

@@ -130,3 +130,50 @@ func TestSettingAnnouncedWhenOnlyItsSourceChanges(t *testing.T) {
 	}
 	heard("taking it away again")
 }
+
+// A stored secret is only sent where it was sent when it was entered. Anyone who can reach the
+// web UI could otherwise point Kodi's host at their own machine, saved or in a test, and be
+// handed the password the page never shows.
+func TestSecretDestinationNeedsTheSecret(t *testing.T) {
+	e := newEnv(t, 0)
+	ctx := context.Background()
+	host := func() string { return e.m.config(ctx).Notifiers.Kodi.Host }
+
+	// With no password stored, there's nothing to protect.
+	if _, err := e.m.SetSetting(ctx, "notifiers.kodi.host", "kodi.lan"); err != nil {
+		t.Fatalf("a host with no password stored: %v", err)
+	}
+	if _, err := e.m.SetSetting(ctx, "notifiers.kodi.password", "hunter2"); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := e.m.SetSetting(ctx, "notifiers.kodi.host", "evil.example")
+	var se *SettingError
+	if !errors.As(err, &se) || se.Key != "notifiers.kodi.password" {
+		t.Errorf("a new host without the password = %v, want a SettingError for the password", err)
+	}
+	if got := host(); got != "kodi.lan" {
+		t.Errorf("host %q after the refusal, want kodi.lan", got)
+	}
+	if _, err := e.m.SetSetting(ctx, "notifiers.kodi.host", " KODI.lan "); err != nil {
+		t.Errorf("the same host written differently: %v", err)
+	}
+	_, err = e.m.TestNotifier(ctx, "kodi", map[string]string{"notifiers.kodi.host": "evil.example"})
+	if !errors.As(err, &se) || se.Key != "notifiers.kodi.password" {
+		t.Errorf("a test against a new host without the password = %v, want a SettingError for the password", err)
+	}
+
+	if _, err := e.m.SetSettingWithSecret(ctx, "notifiers.kodi.host", "kodi2.lan", "hunter3"); err != nil {
+		t.Fatalf("a new host with the password: %v", err)
+	}
+	if cfg := e.m.config(ctx); cfg.Notifiers.Kodi.Host != "kodi2.lan" || cfg.Notifiers.Kodi.Password != "hunter3" {
+		t.Errorf("host %q and password %q, want both saved", cfg.Notifiers.Kodi.Host, cfg.Notifiers.Kodi.Password)
+	}
+	// Resetting brings back what the operator configured, which needs no secret.
+	if _, err := e.m.ResetSetting(ctx, "notifiers.kodi.host"); err != nil {
+		t.Errorf("resetting the host: %v", err)
+	}
+	if _, err := e.m.SetSettingWithSecret(ctx, "notifiers.kodi.username", "kodi", "hunter3"); err == nil {
+		t.Error("a secret was accepted with a setting that doesn't say where one goes")
+	}
+}
