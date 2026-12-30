@@ -199,37 +199,15 @@ func renderAddSubmit(ctx context.Context, v *view) ([]regionPart, error) {
 }
 
 func (w *Web) handleAddPage(rw http.ResponseWriter, r *http.Request) {
-	v := newView(w.manager, r.URL.Query())
-	v.adds = w.adds
-	content := map[string]templ.Component{}
-	for _, rg := range pageRegions["/library/add"] {
-		var c templ.Component
-		var err error
-		if rg.render != nil {
-			c, err = rg.render(r.Context(), v)
-		}
-		if err != nil {
-			log.Info("couldn't render the add series page", "region", rg.id, "error", err)
-			c = regionError()
-		}
-		content[rg.id] = c
-	}
+	content := renderRegions(r.Context(), w.newView(r.URL.Query()), "add series", pageRegions["/library/add"])
 	w.render(rw, r, http.StatusOK, addPage(page{Title: "Add series", Section: sectionLibrary}, content))
-}
-
-// fragment starts an answer that's HTML for the page to put somewhere with partials.
-func fragment(rw http.ResponseWriter) {
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Cache-Control", "no-store")
 }
 
 // handleAddSearch searches the providers and answers with the results for the page's list.
 func (w *Web) handleAddSearch(rw http.ResponseWriter, r *http.Request) {
 	query := strings.TrimSpace(r.PostFormValue("q"))
-	ctx := withBase(r.Context(), w.base)
 	if query == "" {
-		fragment(rw)
-		partial("#add-results", "innerHTML").Render(templ.WithChildren(ctx, addResultsHint("Type a series name to search for.")), rw)
+		w.fragment(rw, r, http.StatusOK, part{"#add-results", "innerHTML", addResultsHint("Type a series name to search for.")})
 		return
 	}
 	log.Info("provider search from the web UI", "query", query)
@@ -238,8 +216,7 @@ func (w *Web) handleAddSearch(rw http.ResponseWriter, r *http.Request) {
 		actionError(rw, "Couldn't search", err)
 		return
 	}
-	fragment(rw)
-	partial("#add-results", "innerHTML").Render(templ.WithChildren(ctx, addResults(query, found)), rw)
+	w.fragment(rw, r, http.StatusOK, part{"#add-results", "innerHTML", addResults(query, found)})
 }
 
 // seriesRef reads the provider and id a request names a series by.
@@ -262,9 +239,7 @@ func (w *Web) handleAddPreview(rw http.ResponseWriter, r *http.Request) {
 		actionError(rw, "Couldn't look up the series", err)
 		return
 	}
-	ctx := withBase(r.Context(), w.base)
-	fragment(rw)
-	partial("#add-detail", "innerHTML").Render(templ.WithChildren(ctx, addDetail(p, newAddForm(p))), rw)
+	w.fragment(rw, r, http.StatusOK, part{"#add-detail", "innerHTML", addDetail(p, newAddForm(p))})
 }
 
 // handleAddRange answers with a series' resolutions and dynamic range as a new subscription
@@ -280,9 +255,7 @@ func (w *Web) handleAddRange(rw http.ResponseWriter, r *http.Request) {
 		actionError(rw, "Couldn't look up the series", err)
 		return
 	}
-	ctx := withBase(r.Context(), w.base)
-	fragment(rw)
-	partial("#add-range", "outerMorph").Render(templ.WithChildren(ctx, addRangeBlock(newAddForm(p))), rw)
+	w.fragment(rw, r, http.StatusOK, part{"#add-range", "outerMorph", addRangeBlock(newAddForm(p))})
 }
 
 // handleAddBanner serves the banner of a series that isn't subscribed to yet. The page's
@@ -405,14 +378,11 @@ func (w *Web) handleAdd(rw http.ResponseWriter, r *http.Request) {
 		actionError(rw, "Couldn't add the series", badRequestError{"a provider and an id are needed"})
 		return
 	}
-	ctx := withBase(r.Context(), w.base)
 	req, ok := form.request()
 	if !ok {
 		form.Saved = w.manager.RangeDefaults(r.Context())
 		log.Debug("add series refused", "provider", form.Provider, "id", form.ID, "errors", form.Errors)
-		fragment(rw)
-		rw.WriteHeader(http.StatusUnprocessableEntity)
-		partial("#add-form", "outerHTML").Render(templ.WithChildren(ctx, addFormFields(form)), rw)
+		w.fragment(rw, r, http.StatusUnprocessableEntity, part{"#add-form", "outerHTML", addFormFields(form)})
 		return
 	}
 
@@ -432,10 +402,10 @@ func (w *Web) handleAdd(rw http.ResponseWriter, r *http.Request) {
 		q = u.Query()
 	}
 	q.Set(addParam, key)
-	fragment(rw)
-	partial("#"+addSubmitID(key), "innerMorph").Render(templ.WithChildren(ctx, addSubmitButton(true)), rw)
-	partial("#add-status", "innerMorph").Render(templ.WithChildren(ctx, addStatusRunning(a.Message())), rw)
-	partial("#live", "outerHTML").Render(templ.WithChildren(ctx, liveConnection(liveURLFor(ctx, "/library/add", q))), rw)
+	w.fragment(rw, r, http.StatusOK,
+		part{"#" + addSubmitID(key), "innerMorph", addSubmitButton(true)},
+		part{"#add-status", "innerMorph", addStatusRunning(a.Message())},
+		part{"#live", "outerHTML", liveConnection(liveURLFor(w.renderContext(r), "/library/add", q))})
 }
 
 // sameRange says whether the boxes checked are the user's saved defaults. The boxes can't
@@ -478,10 +448,7 @@ func (w *Web) handleSaveRangeDefaults(rw http.ResponseWriter, r *http.Request) {
 		actionError(rw, "Couldn't save the defaults", err)
 		return
 	}
-	ctx := withBase(r.Context(), w.base)
-	fragment(rw)
-	partial("#"+rangeDefaultsID, "outerHTML").Render(templ.WithChildren(ctx,
-		rangeDefaults(library.UserRange{Resolutions: rs, DynamicRange: ds}, true)), rw)
-	partial("#toast-sink", "beforeend").Render(templ.WithChildren(ctx,
-		toastMarker(events.Toast{Type: events.ToastSuccess, Title: "Defaults saved"})), rw)
+	w.fragment(rw, r, http.StatusOK,
+		part{"#" + rangeDefaultsID, "outerHTML", rangeDefaults(library.UserRange{Resolutions: rs, DynamicRange: ds}, true)},
+		part{"#toast-sink", "beforeend", toastMarker(events.Toast{Type: events.ToastSuccess, Title: "Defaults saved"})})
 }

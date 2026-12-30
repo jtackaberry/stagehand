@@ -169,6 +169,35 @@ func newView(m *manager.Manager, query url.Values) *view {
 	return &view{m: m, query: query}
 }
 
+// newView is a view with what this UI knows that regions may render from: its adds, its clock
+// and its build. A page and its stream both start from one, so the page renders as the
+// stream's pushes will.
+func (w *Web) newView(query url.Values) *view {
+	v := newView(w.manager, query)
+	v.adds, v.clock, v.build = w.adds, w.clock, w.build
+	return v
+}
+
+// renderRegions renders the regions a page shows as it loads, by element id, so the page is
+// complete before its stream connects (which sends them all again, changing nothing). A
+// region that fails is shown as failed, and the next push for it tries again. Regions made of
+// parts are left out, for the stream to send.
+func renderRegions(ctx context.Context, v *view, what string, regions []region) map[string]templ.Component {
+	content := map[string]templ.Component{}
+	for _, rg := range regions {
+		if rg.render == nil {
+			continue
+		}
+		c, err := rg.render(ctx, v)
+		if err != nil {
+			log.Info("couldn't render part of a page", "page", what, "region", rg.id, "error", err)
+			c = regionError()
+		}
+		content[rg.id] = c
+	}
+	return content
+}
+
 // Now is the time a region should render for, which is the same whichever region asks.
 func (v *view) Now() time.Time {
 	if v.clock != nil {
@@ -229,16 +258,10 @@ func (w *Web) handleEvents(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "web settings are disabled (web.settings.enabled)", http.StatusForbidden)
 		return
 	}
-	ctx := withSettingsEnabled(withBase(r.Context(), w.base), w.settings.Enabled)
+	ctx := w.renderContext(r)
 	s := &stream{w: w, rw: rw, rc: http.NewResponseController(rw), ctx: ctx, regions: regionsFor(page, query),
 		tab: events.AudienceFrom(r.Context()), last: map[string]string{}, shapes: map[string]string{}}
-	fresh := func() *view {
-		v := newView(w.manager, query)
-		v.adds = w.adds
-		v.clock = w.clock
-		v.build = w.build
-		return v
-	}
+	fresh := func() *view { return w.newView(query) }
 
 	topics := []events.Topic{events.TopicToast}
 	var resetMidnight func()

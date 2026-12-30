@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/a-h/templ"
-
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/settings"
@@ -55,10 +53,7 @@ func fromPage(r *http.Request) bool { return r.Header.Get("HX-Request") == "true
 // writeField answers with the field a setting is shown in, as it is in d, for the page to put
 // in place of the one it has.
 func (w *Web) writeField(rw http.ResponseWriter, r *http.Request, status int, key string, d *pageSettings) {
-	ctx := withBase(r.Context(), w.base)
-	fragment(rw)
-	rw.WriteHeader(status)
-	partial("#"+slotID(key), "innerMorph").Render(templ.WithChildren(ctx, settingContent(d, slotKey(key))), rw)
+	w.fragment(rw, r, status, part{"#" + slotID(key), "innerMorph", settingContent(d, slotKey(key))})
 }
 
 // answerPref answers a save or reset that ended in err (nil for success) for the setting
@@ -275,10 +270,7 @@ func (w *Web) handleNamingPreview(rw http.ResponseWriter, r *http.Request) {
 // isn't the one at fault is cleared, since its own template was found to work as far as the
 // preview got.
 func (w *Web) writePreviews(rw http.ResponseWriter, r *http.Request, status int, values map[string]string, n namingView, errKey string) {
-	ctx := withBase(r.Context(), w.base)
-	fragment(rw)
-	rw.WriteHeader(status)
-	partial("#"+namingExamplesID, "innerMorph").Render(templ.WithChildren(ctx, namingExamplesView(n)), rw)
+	parts := []part{{"#" + namingExamplesID, "innerMorph", namingExamplesView(n)}}
 	for key := range values {
 		if def, ok := settings.Lookup(key); !ok || def.Kind != settings.KindTemplate {
 			continue
@@ -287,8 +279,9 @@ func (w *Web) writePreviews(rw http.ResponseWriter, r *http.Request, status int,
 		if errKey != "" && strings.EqualFold(key, errKey) {
 			msg = n.Err
 		}
-		partial("#"+fieldID(key, "preview"), "innerMorph").Render(templ.WithChildren(ctx, templateError(msg)), rw)
+		parts = append(parts, part{"#" + fieldID(key, "preview"), "innerMorph", templateError(msg)})
 	}
+	w.fragment(rw, r, status, parts...)
 }
 
 // testResult is a test's answer when it went well.
@@ -338,10 +331,7 @@ func (w *Web) handleSettingsTest(rw http.ResponseWriter, r *http.Request) {
 // went wrong for a reason of its own (the login was refused, the host didn't answer) is shown
 // as an error toast instead, like any action that fails.
 func (w *Web) writeTestResult(rw http.ResponseWriter, r *http.Request, status int, name, text string, failed bool) {
-	ctx := withBase(r.Context(), w.base)
-	fragment(rw)
-	rw.WriteHeader(status)
-	partial("#test-"+name+"-result", "innerMorph").Render(templ.WithChildren(ctx, testResultView(text, failed)), rw)
+	w.fragment(rw, r, status, part{"#test-" + name + "-result", "innerMorph", testResultView(text, failed)})
 }
 
 // testFailure is a login or notification that failed when tested. That's the answer to the

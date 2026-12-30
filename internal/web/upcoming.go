@@ -11,7 +11,6 @@ import (
 	"github.com/a-h/templ"
 
 	"go.urandom.ca/stagehand/internal/events"
-	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
 )
 
@@ -30,20 +29,7 @@ func init() {
 }
 
 func (w *Web) handleUpcoming(rw http.ResponseWriter, r *http.Request) {
-	v := newView(w.manager, r.URL.Query())
-	v.clock = w.clock
-	content := map[string]templ.Component{}
-	for _, rg := range pageRegions["/upcoming"] {
-		if rg.render == nil {
-			continue
-		}
-		c, err := rg.render(r.Context(), v)
-		if err != nil {
-			log.Info("couldn't render the upcoming page", "region", rg.id, "error", err)
-			c = regionError()
-		}
-		content[rg.id] = c
-	}
+	content := renderRegions(r.Context(), w.newView(r.URL.Query()), "upcoming", pageRegions["/upcoming"])
 	w.render(rw, r, http.StatusOK, upcomingPage(page{Title: "Upcoming", Section: sectionUpcoming}, content))
 }
 

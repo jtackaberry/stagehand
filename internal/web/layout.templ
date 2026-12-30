@@ -253,6 +253,18 @@ templ notFoundPage(path string) {
 	}
 }
 
+// errorPage is a page that couldn't be shown, inside the layout, so the navigation is still
+// there to go somewhere else.
+templ errorPage(title, message string) {
+	@layout(page{Title: title}) {
+		<h1 class="text-2xl font-semibold tracking-tight">{ title }</h1>
+		<p class="mt-2 text-muted-foreground">{ message }</p>
+		<p class="mt-4">
+			<a href={ href(ctx, "/") } class="text-primary underline-offset-4 hover:underline">Go to Downloads</a>
+		</p>
+	}
+}
+
 templ settingsDisabledPage() {
 	@layout(page{Title: "Settings disabled"}) {
 		<h1 class="text-2xl font-semibold tracking-tight">Settings disabled</h1>

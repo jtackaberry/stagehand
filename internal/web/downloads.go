@@ -69,25 +69,12 @@ func rangeOf(q url.Values) completedRange {
 // handleDownloads renders the page. A request from the page's own range picker gets only the
 // completed list, and a stream connection for the new range, since nothing else depends on it.
 func (w *Web) handleDownloads(rw http.ResponseWriter, r *http.Request) {
-	v := newView(w.manager, r.URL.Query())
+	v := w.newView(r.URL.Query())
 	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Request-Type") == "partial" {
 		w.renderRangeChange(rw, r, v)
 		return
 	}
-	// Each region renders into the page as it loads, so it's complete before the stream
-	// connects. The stream sends them all again on connect, which changes nothing.
-	content := map[string]templ.Component{}
-	for _, rg := range pageRegions["/"] {
-		if rg.render == nil {
-			continue
-		}
-		c, err := rg.render(r.Context(), v)
-		if err != nil {
-			log.Info("couldn't render the downloads page", "region", rg.id, "error", err)
-			c = regionError()
-		}
-		content[rg.id] = c
-	}
+	content := renderRegions(r.Context(), v, "downloads", pageRegions["/"])
 	w.render(rw, r, http.StatusOK, downloadsPage(page{Title: "Downloads", Section: sectionDownloads}, content))
 }
 
@@ -96,17 +83,13 @@ func (w *Web) handleDownloads(rw http.ResponseWriter, r *http.Request) {
 func (w *Web) renderRangeChange(rw http.ResponseWriter, r *http.Request, v *view) {
 	c, err := renderCompleted(r.Context(), v)
 	if err != nil {
-		log.Info("couldn't render the completed downloads", "error", err)
-		http.Error(rw, "couldn't read the finished downloads", http.StatusInternalServerError)
+		actionError(rw, "Couldn't read the finished downloads", err)
 		return
 	}
-	ctx := withBase(r.Context(), w.base)
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Cache-Control", "no-store")
-	partial("#completed", "innerMorph").Render(templ.WithChildren(ctx, c), rw)
-	// Replaced rather than morphed: a morph would keep the element and its stream, still
-	// asking for the old range.
-	partial("#live", "outerHTML").Render(templ.WithChildren(ctx, liveConnection(liveURLFor(ctx, "/", r.URL.Query()))), rw)
+	w.fragment(rw, r, http.StatusOK, part{"#completed", "innerMorph", c},
+		// Replaced rather than morphed: a morph would keep the element and its stream, still
+		// asking for the old range.
+		part{"#live", "outerHTML", liveConnection(liveURLFor(w.renderContext(r), "/", r.URL.Query()))})
 }
 
 // queueRow is one row of the queue.
@@ -221,7 +204,7 @@ func (r completedRow) Deleted() bool { return r.Filename == "" }
 
 func renderCompleted(ctx context.Context, v *view) (templ.Component, error) {
 	rg := rangeOf(v.query)
-	now := time.Now()
+	now := v.Now()
 	got, err := v.m.History(ctx, rg.since(now))
 	if err != nil {
 		return nil, err
@@ -305,9 +288,7 @@ func (w *Web) handleCheck(rw http.ResponseWriter, r *http.Request) {
 	if !awaitCheck(r.Context(), w.manager.Check(manager.CheckRequest{})) {
 		return
 	}
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	ctx := withBase(r.Context(), w.base)
-	partial("#check-button", "innerMorph").Render(templ.WithChildren(ctx, checkButton(w.manager.Checking())), rw)
+	w.fragment(rw, r, http.StatusOK, part{"#check-button", "innerMorph", checkButton(w.manager.Checking())})
 }
 
 // displayCode is how a row names its episode.

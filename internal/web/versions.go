@@ -471,22 +471,17 @@ func (w *Web) handleVersions(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Debug("versions dialog opened", "episode_id", id, "versions", len(ev.Versions))
-	ctx := withBase(r.Context(), w.base)
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Cache-Control", "no-store")
-	// Replaced whole, not morphed, so nothing of the last episode shown (which of its rows
-	// were open, say) carries over.
-	partial("#versions-body", "innerHTML").Render(templ.WithChildren(ctx, versionsContent(newVersionsView(ev))), rw)
-	partial("#live", "outerHTML").Render(templ.WithChildren(ctx, liveConnection(w.streamURL(ctx, r, id))), rw)
+	w.fragment(rw, r, http.StatusOK,
+		// Replaced whole, not morphed, so nothing of the last episode shown (which of its
+		// rows were open, say) carries over.
+		part{"#versions-body", "innerHTML", versionsContent(newVersionsView(ev))},
+		part{"#live", "outerHTML", liveConnection(w.streamURL(w.renderContext(r), r, id))})
 }
 
 // handleVersionsClosed answers the dialog closing: the page's stream goes back to the
 // regions the page itself shows.
 func (w *Web) handleVersionsClosed(rw http.ResponseWriter, r *http.Request) {
-	ctx := withBase(r.Context(), w.base)
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Cache-Control", "no-store")
-	partial("#live", "outerHTML").Render(templ.WithChildren(ctx, liveConnection(w.streamURL(ctx, r, 0))), rw)
+	w.fragment(rw, r, http.StatusOK, part{"#live", "outerHTML", liveConnection(w.streamURL(w.renderContext(r), r, 0))})
 }
 
 // handleUseVersion makes a version the one its episode takes. The episode's confirmations
@@ -559,8 +554,5 @@ func (w *Web) handleSearchVersions(rw http.ResponseWriter, r *http.Request) {
 		actionError(rw, "Couldn't search again", err)
 		return
 	}
-	ctx := withBase(r.Context(), w.base)
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Cache-Control", "no-store")
-	partial("#versions-footer", "innerMorph").Render(templ.WithChildren(ctx, versionsFooter(newVersionsView(ev))), rw)
+	w.fragment(rw, r, http.StatusOK, part{"#versions-footer", "innerMorph", versionsFooter(newVersionsView(ev))})
 }

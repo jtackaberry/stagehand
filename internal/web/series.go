@@ -588,7 +588,7 @@ func (w *Web) handleSeries(rw http.ResponseWriter, r *http.Request) {
 		w.handleNotFound(rw, r)
 		return
 	}
-	v := newView(w.manager, r.URL.Query())
+	v := w.newView(r.URL.Query())
 	v.landing = true
 	d, err := v.Series(r.Context(), id)
 	if err == nil && d == nil {
@@ -596,23 +596,11 @@ func (w *Web) handleSeries(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Info("couldn't render the series page", "series", id, "error", err)
-		http.Error(rw, "couldn't read the series", http.StatusInternalServerError)
+		w.pageError(rw, r, "Couldn't read the series", err)
 		return
 	}
 	regions, _ := seriesPageRegions("/series/" + strconv.FormatInt(id, 10))
-	content := map[string]templ.Component{}
-	for _, rg := range regions {
-		if rg.render == nil {
-			continue
-		}
-		c, err := rg.render(r.Context(), v)
-		if err != nil {
-			log.Info("couldn't render the series page", "region", rg.id, "error", err)
-			c = regionError()
-		}
-		content[rg.id] = c
-	}
+	content := renderRegions(r.Context(), v, "series", regions)
 	w.render(rw, r, http.StatusOK, seriesPage(page{Title: d.Series.Name, Section: sectionLibrary, Expect: expectID(episodeTarget(d, r.URL.Query()))}, id, episodeTarget(d, r.URL.Query()), content))
 }
 
@@ -766,7 +754,7 @@ func (w *Web) handleSeriesSetting(rw http.ResponseWriter, r *http.Request) {
 		actionError(rw, "Couldn't save the setting", err)
 		return
 	}
-	v := newView(w.manager, nil)
+	v := w.newView(nil)
 	sv, err := seriesViewFor(r.Context(), v, id)
 	if err != nil || sv == nil {
 		actionError(rw, "Couldn't save the setting", cmp.Or(err, error(store.ErrNotFound)))
@@ -777,10 +765,7 @@ func (w *Web) handleSeriesSetting(rw http.ResponseWriter, r *http.Request) {
 		s.Values[field], s.Errors[field] = value, refused
 	}
 	shown := settingShownIn(field)
-	ctx := withBase(r.Context(), w.base)
-	fragment(rw)
-	rw.WriteHeader(status)
-	partial("#"+settingID(shown), "outerMorph").Render(templ.WithChildren(ctx, settingField(s, shown)), rw)
+	w.fragment(rw, r, status, part{"#" + settingID(shown), "outerMorph", settingField(s, shown)})
 }
 
 // settingFromForm reads the one setting a save names, and its value.
@@ -880,14 +865,12 @@ func (w *Web) handleSeriesProvider(rw http.ResponseWriter, r *http.Request) {
 
 // answerSetting answers with a setting's field as it is now.
 func (w *Web) answerSetting(rw http.ResponseWriter, r *http.Request, id int64, field string) {
-	sv, err := seriesViewFor(r.Context(), newView(w.manager, nil), id)
+	sv, err := seriesViewFor(r.Context(), w.newView(nil), id)
 	if err != nil || sv == nil {
 		actionError(rw, "Couldn't read the series", cmp.Or(err, error(store.ErrNotFound)))
 		return
 	}
-	ctx := withBase(r.Context(), w.base)
-	fragment(rw)
-	partial("#"+settingID(field), "outerMorph").Render(templ.WithChildren(ctx, settingField(newSettingsView(*sv), field)), rw)
+	w.fragment(rw, r, http.StatusOK, part{"#" + settingID(field), "outerMorph", settingField(newSettingsView(*sv), field)})
 }
 
 // handleSeriesRefresh refreshes the series from its providers, and answers with the series'
@@ -923,14 +906,12 @@ func (w *Web) handleSeriesCheck(rw http.ResponseWriter, r *http.Request) {
 
 // answerActions answers with the series' action buttons as they are now.
 func (w *Web) answerActions(rw http.ResponseWriter, r *http.Request, id int64) {
-	sv, err := seriesViewFor(r.Context(), newView(w.manager, nil), id)
+	sv, err := seriesViewFor(r.Context(), w.newView(nil), id)
 	if err != nil || sv == nil {
 		actionError(rw, "Couldn't read the series", cmp.Or(err, error(store.ErrNotFound)))
 		return
 	}
-	ctx := withBase(r.Context(), w.base)
-	fragment(rw)
-	partial("#series-actions", "innerMorph").Render(templ.WithChildren(ctx, seriesActions(*sv)), rw)
+	w.fragment(rw, r, http.StatusOK, part{"#series-actions", "innerMorph", seriesActions(*sv)})
 }
 
 // toastHeader carries a toast for the page a response sends the browser on to, which shows it

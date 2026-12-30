@@ -141,9 +141,8 @@ func (w *Web) handleNotFound(rw http.ResponseWriter, r *http.Request) {
 // fails partway produces a clean 500 instead of half a page under a 200.
 func (w *Web) render(rw http.ResponseWriter, r *http.Request, status int, c templ.Component) {
 	var buf bytes.Buffer
-	ctx := context.WithValue(withBase(r.Context(), w.base), pathKey{}, r.URL.Path)
+	ctx := context.WithValue(w.renderContext(r), pathKey{}, r.URL.Path)
 	ctx = context.WithValue(ctx, queryKey{}, r.URL.Query())
-	ctx = withSettingsEnabled(ctx, w.settings.Enabled)
 	if err := c.Render(ctx, &buf); err != nil {
 		log.Error("rendering page failed", "path", r.URL.Path, "error", err)
 		http.Error(rw, "internal error rendering the page", http.StatusInternalServerError)
@@ -151,6 +150,40 @@ func (w *Web) render(rw http.ResponseWriter, r *http.Request, status int, c temp
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// Pages show live state, so a cached copy would be wrong the moment it was stored.
+	rw.Header().Set("Cache-Control", "no-store")
+	rw.WriteHeader(status)
+	rw.Write(buf.Bytes())
+}
+
+// renderContext is what every render needs to know, whether of a page, a fragment or a push:
+// the base path, and whether the Settings page is enabled. A page adds its own path and
+// query. A fragment doesn't, since its request is the action's, not the page's.
+func (w *Web) renderContext(r *http.Request) context.Context {
+	return withSettingsEnabled(withBase(r.Context(), w.base), w.settings.Enabled)
+}
+
+// part is one partial of a fragment answer: content for the element target, swapped in with
+// swap.
+type part struct {
+	target, swap string
+	content      templ.Component
+}
+
+// fragment answers a request from the page with partials for it to put in place, with the
+// given status (422 carries a form's refusal, which is swapped in all the same). Like render,
+// it renders into a buffer first, so a template that fails partway is a clean failure, which
+// the page shows as an error toast, and not part of an answer under a 200.
+func (w *Web) fragment(rw http.ResponseWriter, r *http.Request, status int, parts ...part) {
+	ctx := w.renderContext(r)
+	var buf bytes.Buffer
+	for _, p := range parts {
+		if err := partial(p.target, p.swap).Render(templ.WithChildren(ctx, p.content), &buf); err != nil {
+			log.Error("rendering an answer failed", "path", r.URL.Path, "target", p.target, "error", err)
+			actionError(rw, "Couldn't show the result", err)
+			return
+		}
+	}
+	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
 	rw.WriteHeader(status)
 	rw.Write(buf.Bytes())
@@ -250,12 +283,10 @@ func asset(ctx context.Context, name string) string {
 }
 
 func (w *Web) handleSettings(rw http.ResponseWriter, r *http.Request) {
-	v := newView(w.manager, nil)
-	v.build = w.build
+	v := w.newView(nil)
 	d, err := v.Settings(r.Context())
 	if err != nil {
-		log.Info("couldn't read the settings for the page", "error", err)
-		actionError(rw, "Couldn't read the settings", err)
+		w.pageError(rw, r, "Couldn't read the settings", err)
 		return
 	}
 	w.render(rw, r, http.StatusOK, settingsPage(page{Title: "Settings", Section: sectionSettings}, d, w.settings.ExposeSecrets))

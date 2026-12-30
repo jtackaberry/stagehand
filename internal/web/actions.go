@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/a-h/templ"
-
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/store"
@@ -27,25 +25,38 @@ import (
 // errorTitleHeader carries the title of the error toast a failed action shows.
 const errorTitleHeader = "X-Stagehand-Error-Title"
 
-// actionError answers a failed action. The status follows from the error: ErrInvalid is the
-// request not making sense for the state things are in (the episode left the queue a moment
-// ago, say), ErrNotFound is something that doesn't exist, and anything else is ours.
+// actionError answers a failed action. The status follows from the error (see errorStatus).
 func actionError(rw http.ResponseWriter, title string, err error) {
-	status := http.StatusInternalServerError
-	switch {
-	case errors.Is(err, manager.ErrInvalid), errors.Is(err, manager.ErrConfig):
-		status = http.StatusConflict
-	case errors.Is(err, store.ErrNotFound):
-		status = http.StatusNotFound
-	case errors.Is(err, errBadRequest):
-		status = http.StatusBadRequest
-	}
+	status := errorStatus(err)
 	log.Info("action failed", "action", title, "status", status, "error", err)
 	rw.Header().Set(errorTitleHeader, title)
 	rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
 	rw.WriteHeader(status)
 	rw.Write([]byte(err.Error()))
+}
+
+// errorStatus is the status a failure answers with: ErrInvalid is the request not making
+// sense for the state things are in (the episode left the queue a moment ago, say),
+// ErrNotFound is something that doesn't exist, and anything else is ours.
+func errorStatus(err error) int {
+	switch {
+	case errors.Is(err, manager.ErrInvalid), errors.Is(err, manager.ErrConfig):
+		return http.StatusConflict
+	case errors.Is(err, store.ErrNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, errBadRequest):
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
+}
+
+// pageError answers a page that couldn't be read with the error page, in the layout like any
+// other, where actionError's plain text would leave the browser a bare line with no way on.
+func (w *Web) pageError(rw http.ResponseWriter, r *http.Request, title string, err error) {
+	status := errorStatus(err)
+	log.Info("page failed", "path", r.URL.Path, "status", status, "error", err)
+	w.render(rw, r, status, errorPage(title, err.Error()))
 }
 
 // errBadRequest is a request that's malformed, such as an episode id that isn't a number.
@@ -134,13 +145,10 @@ func (w *Web) handleDelete(ctx context.Context, r *http.Request, ids []int64) er
 // asks after a drag that moved nothing, since the stream's pushes of the queue were held off
 // while the drag lasted, and nothing else would bring it up to date.
 func (w *Web) handleQueue(rw http.ResponseWriter, r *http.Request) {
-	c, err := renderQueue(r.Context(), newView(w.manager, nil))
+	c, err := renderQueue(r.Context(), w.newView(nil))
 	if err != nil {
 		actionError(rw, "Couldn't read the queue", err)
 		return
 	}
-	ctx := withBase(r.Context(), w.base)
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Cache-Control", "no-store")
-	partial("#queue", "innerMorph").Render(templ.WithChildren(ctx, c), rw)
+	w.fragment(rw, r, http.StatusOK, part{"#queue", "innerMorph", c})
 }

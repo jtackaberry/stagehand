@@ -10,7 +10,6 @@ import (
 	"github.com/a-h/templ"
 
 	"go.urandom.ca/stagehand/internal/events"
-	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/manager"
 	"go.urandom.ca/stagehand/internal/tv"
 )
@@ -117,16 +116,7 @@ func (v *view) Library(ctx context.Context) ([]manager.LibraryEntry, error) {
 }
 
 func (w *Web) handleLibrary(rw http.ResponseWriter, r *http.Request) {
-	v := newView(w.manager, r.URL.Query())
-	content := map[string]templ.Component{}
-	for _, rg := range pageRegions["/library"] {
-		c, err := rg.render(r.Context(), v)
-		if err != nil {
-			log.Info("couldn't render the library page", "region", rg.id, "error", err)
-			c = regionError()
-		}
-		content[rg.id] = c
-	}
+	content := renderRegions(r.Context(), w.newView(r.URL.Query()), "library", pageRegions["/library"])
 	w.render(rw, r, http.StatusOK, libraryPage(page{Title: "Library", Section: sectionLibrary}, content))
 }
 
