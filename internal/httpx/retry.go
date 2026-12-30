@@ -2,7 +2,6 @@ package httpx
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -32,7 +31,7 @@ func (r *retrier) RoundTrip(req *http.Request) (*http.Response, error) {
 	var lastErr error
 	for attempt := 1; ; attempt++ {
 		resp, err := r.attempt(req)
-		if !worthRetrying(resp, err) || attempt >= r.attempts {
+		if !worthRetrying(req.Context(), resp, err) || attempt >= r.attempts {
 			return resp, err
 		}
 		lastErr = err
@@ -113,10 +112,16 @@ func (r *retrier) attempt(req *http.Request) (*http.Response, error) {
 //
 // A 429 or a 5xx is a statement about right now. Every other 4xx is a statement about the
 // request, and repeating it would only ask a question that has already been answered.
-func worthRetrying(resp *http.Response, err error) bool {
+//
+// A caller that has given up is final. That's judged from the caller's own context, not from
+// the error: an attempt that ran out of its own timeout also reports context.DeadlineExceeded,
+// and that one is a slow server, which is exactly what the next attempt is for.
+func worthRetrying(ctx context.Context, resp *http.Response, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	if err != nil {
-		// A cancelled or expired context is the caller's decision, not a transport failure.
-		return !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+		return true
 	}
 	return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 }

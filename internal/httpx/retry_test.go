@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -110,6 +111,63 @@ func TestRetriesAreBounded(t *testing.T) {
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("status = %d, want the server's 503 rather than a synthesised error", resp.StatusCode)
 	}
+}
+
+// An attempt that runs out of its own timeout is a slow server, which is what retrying is for.
+// Its error wraps context.DeadlineExceeded, the same as a caller's expired deadline, so this
+// pins down which of the two stops retrying.
+func TestRetriesAfterAttemptTimeout(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		t.Run(fmt.Sprintf("streaming=%v", streaming), func(t *testing.T) {
+			var calls atomic.Int64
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					select {
+					case <-time.After(time.Second):
+					case <-r.Context().Done():
+					}
+					return
+				}
+				fmt.Fprint(w, "ok")
+			}))
+			defer server.Close()
+
+			client, err := New(Options{Timeout: 100 * time.Millisecond, MaxAttempts: 3, Streaming: streaming})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := body(t, get(t, client, server.URL)); got != "ok" {
+				t.Errorf("body = %q, want ok", got)
+			}
+			if got := calls.Load(); got != 2 {
+				t.Errorf("the server saw %d requests, want 2: a timed-out attempt wasn't retried", got)
+			}
+		})
+	}
+
+	t.Run("caller deadline", func(t *testing.T) {
+		var calls atomic.Int64
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			<-r.Context().Done()
+		}))
+		defer server.Close()
+
+		client, err := New(Options{Timeout: time.Second, MaxAttempts: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+		if resp, err := client.Do(req); err == nil {
+			resp.Body.Close()
+			t.Fatal("request succeeded, want the caller's deadline")
+		}
+		if got := calls.Load(); got != 1 {
+			t.Errorf("the server saw %d requests, want 1: the caller's deadline was retried", got)
+		}
+	})
 }
 
 func TestParseRetryAfter(t *testing.T) {
