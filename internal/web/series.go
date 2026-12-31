@@ -898,7 +898,7 @@ func (w *Web) handleSeriesCheck(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Info("series check asked for from the web UI", "series", id)
-	if !awaitCheck(r.Context(), w.manager.Check(manager.CheckRequest{SeriesIDs: []int64{id}})) {
+	if !awaitCheck(r.Context(), w.manager.Check(manager.CheckRequest{SeriesIDs: []int64{id}, Tab: events.AudienceFrom(r.Context())})) {
 		return
 	}
 	w.answerActions(rw, r, id)

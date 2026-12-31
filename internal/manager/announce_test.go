@@ -3,11 +3,13 @@ package manager
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/task"
+	"go.urandom.ca/stagehand/internal/tv"
 )
 
 // toasts collects the toasts published on the manager's bus.
@@ -127,5 +129,32 @@ func TestRefreshJoinsOrderingSwitch(t *testing.T) {
 	}
 	if other.Handle == sw {
 		t.Error("another series' refresh joined the switch")
+	}
+}
+
+// A check that can't search tells the tab whose click asked for it, and nobody when nobody
+// asked, such as the startup check.
+func TestCheckFailureToast(t *testing.T) {
+	e := newEnv(t, 1)
+	ch := toasts(t, e.m)
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- e.m.Run(ctx) }()
+	defer func() { stop(); <-done }()
+	quiet(t, ch, "the startup check has nobody to tell")
+
+	// Marking an episode wanted is one of the clicks that starts a check, and there's no
+	// searcher enabled for it to use.
+	err := e.m.SetEpisodeStatus(events.WithAudience(ctx, "tab-a"), e.eps, tv.StatusNeedForced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-ch:
+		if got.Audience != "tab-a" || got.Type != events.ToastError || !strings.Contains(got.Description, "searchers.enabled") {
+			t.Errorf("toast = %+v, want an error for tab-a naming searchers.enabled", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no toast for the check that couldn't search")
 	}
 }

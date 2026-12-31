@@ -322,7 +322,8 @@ func (m *Manager) Promote(ctx context.Context) (int, error) {
 // (forced, or needed and aired) are checked for soon, while Run is running. A download of an
 // episode that stopped being wanted stops and its partial is deleted, as are any the episode's
 // candidates left from an earlier pause or failure: a download stops at once in this process,
-// and at its next heartbeat in another.
+// and at its next heartbeat in another. A browser tab that asked (events.AudienceFrom) is told
+// if that check can't search.
 func (m *Manager) SetEpisodeStatus(ctx context.Context, ids []int64, status tv.Status) error {
 	st, err := m.store()
 	if err != nil {
@@ -364,7 +365,7 @@ func (m *Manager) SetEpisodeStatus(ctx context.Context, ids []int64, status tv.S
 		}
 	}
 	if len(series) > 0 {
-		m.Check(CheckRequest{SeriesIDs: slices.Sorted(maps.Keys(series))})
+		m.Check(CheckRequest{SeriesIDs: slices.Sorted(maps.Keys(series)), Tab: events.AudienceFrom(ctx)})
 	}
 	return nil
 }

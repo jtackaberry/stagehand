@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"go.urandom.ca/stagehand/internal/events"
 	"go.urandom.ca/stagehand/internal/library"
 	"go.urandom.ca/stagehand/internal/log"
 	"go.urandom.ca/stagehand/internal/search"
@@ -23,6 +24,9 @@ type CheckRequest struct {
 	SeriesIDs []int64
 	// Force searches even for episodes searched within searchers.results_ttl.
 	Force bool
+	// Tab is the browser tab whose user asked, which is told with a toast if the check can't
+	// search. Empty when nobody is waiting to hear: the scheduler, say.
+	Tab string
 }
 
 // SeriesBusy says what's under way for one series, for the buttons that start each.
@@ -84,9 +88,14 @@ type scope struct {
 	forceAll bool
 	// series maps the series asked about to whether each is forced.
 	series map[int64]bool
+	// tabs are the browser tabs to tell if the check can't search.
+	tabs []string
 }
 
 func (s *scope) add(req CheckRequest) {
+	if req.Tab != "" && !slices.Contains(s.tabs, req.Tab) {
+		s.tabs = append(s.tabs, req.Tab)
+	}
 	if len(req.SeriesIDs) == 0 {
 		s.all = true
 		s.forceAll = s.forceAll || req.Force
@@ -138,6 +147,9 @@ type CycleResult struct {
 	// Retrieved counts what RunOnce's drain downloaded. A scheduled cycle leaves downloading
 	// to the queue processor, and this zero.
 	Retrieved int `json:"retrieved"`
+	// searchErr is why some or all of the searching didn't happen. It doesn't fail the cycle,
+	// but whoever asked for the check wants to know.
+	searchErr error
 }
 
 // cycle runs one cycle as an operation: sync if asked, promote, and search. Downloading what
@@ -174,6 +186,21 @@ func (m *Manager) cycle(opts cycleOptions) *task.Future[CycleResult] {
 			log.Info("check finished", "wanted", res.Wanted, "searched", res.Searched, "found", res.Found)
 		}
 		return res, ctx.Err()
+	})
+}
+
+// announceCheck toasts tab if the check h can't do the searching it was asked for. A check
+// that goes well says nothing: what it finds shows up in the queue.
+func (m *Manager) announceCheck(h *task.Handle, tab string) {
+	m.announce(h, tab, func() *events.Toast {
+		err := h.Wait(context.Background())
+		if res, ok := h.Result().(CycleResult); ok {
+			err = res.searchErr
+		}
+		if err == nil || errors.Is(err, context.Canceled) {
+			return nil
+		}
+		return &events.Toast{Type: events.ToastError, Title: "Couldn't search for episodes", Description: err.Error()}
 	})
 }
 
@@ -215,6 +242,8 @@ func (m *Manager) check(ctx context.Context, em task.Emitter, sc scope, res *Cyc
 		due    []*tv.Episode
 	}
 	var work []pending
+	// Series that failed on their own, as opposed to for a reason that stops the whole check.
+	var failures []error
 	for _, s := range all {
 		if !sc.includes(s.ID) || s.Paused {
 			continue
@@ -261,6 +290,7 @@ func (m *Manager) check(ctx context.Context, em task.Emitter, sc scope, res *Cyc
 		if errors.Is(err, ErrConfig) {
 			// Every series would fail the same way, and what's saved may still download.
 			log.Error("can't search", "error", err)
+			res.searchErr = err
 			return nil
 		}
 		if errors.Is(err, search.ErrAuth) {
@@ -268,6 +298,7 @@ func (m *Manager) check(ctx context.Context, em task.Emitter, sc scope, res *Cyc
 			// credentials over and over, which a service may take for an attack on the account.
 			log.Error("search credentials refused, skipping the rest of the check", "error", err)
 			em.Log(fmt.Sprintf("search credentials refused: %v", err))
+			res.searchErr = err
 			return nil
 		}
 		if err != nil {
@@ -276,6 +307,7 @@ func (m *Manager) check(ctx context.Context, em task.Emitter, sc scope, res *Cyc
 			}
 			log.Warn("search failed", "series", w.series.Name, "error", err)
 			em.Log(fmt.Sprintf("%s: %v", w.series.Name, err))
+			failures = append(failures, fmt.Errorf("%s: %w", w.series.Name, err))
 			continue
 		}
 		res.Searched += len(w.due)
@@ -286,6 +318,15 @@ func (m *Manager) check(ctx context.Context, em task.Emitter, sc scope, res *Cyc
 		}
 	}
 	em.Progress(int64(len(work)), int64(len(work)), "")
+	// One error stands for them all, since a toast has no room for a list and the log has
+	// every one.
+	switch len(failures) {
+	case 0:
+	case 1:
+		res.searchErr = failures[0]
+	default:
+		res.searchErr = fmt.Errorf("%d series failed, the first being %w", len(failures), failures[0])
+	}
 	return nil
 }
 

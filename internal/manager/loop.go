@@ -188,6 +188,12 @@ func (m *Manager) Run(ctx context.Context) error {
 					m.loop.started(opts)
 				}
 				running = m.cycle(opts)
+				// Only the cycle that takes a request answers for it, even when one already
+				// running covers the same series, since that one may have read the episodes
+				// before whatever prompted the request.
+				for _, tab := range sc.tabs {
+					m.announceCheck(running.Handle, tab)
+				}
 			}
 			// Closed once the cycle's task exists, so a page rendered then shows it running.
 			for _, ch := range waiting {

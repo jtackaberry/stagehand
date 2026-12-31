@@ -285,7 +285,7 @@ func awaitCheck(ctx context.Context, started <-chan struct{}) bool {
 // where the button looks idle.
 func (w *Web) handleCheck(rw http.ResponseWriter, r *http.Request) {
 	log.Info("episode check asked for from the web UI")
-	if !awaitCheck(r.Context(), w.manager.Check(manager.CheckRequest{})) {
+	if !awaitCheck(r.Context(), w.manager.Check(manager.CheckRequest{Tab: events.AudienceFrom(r.Context())})) {
 		return
 	}
 	w.fragment(rw, r, http.StatusOK, part{"#check-button", "innerMorph", checkButton(w.manager.Checking())})
