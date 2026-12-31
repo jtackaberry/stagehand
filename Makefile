@@ -46,7 +46,7 @@ clean:
 
 .PHONY: live
 live:
-	go tool air -c .air.toml -build.args_bin="run --port 8088"
+	go tool air -c .air.toml -build.args_bin="run,--port,8088"
 
 # Waits until the app make live runs is on a build at least as new as SOURCES. It builds
 # first, so a compile error stops it at once with the compiler's message, where waiting would

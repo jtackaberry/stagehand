@@ -20,7 +20,7 @@ tmp_dir = "tmp"
   rerun = true
   rerun_delay = 250
   # local/ holds throwaway prototypes with templates and stylesheets of their own.
-  exclude_dir = ["tmp", "local", "docs"]
+  exclude_dir = ["node_modules", "tmp", "local", "docs"]
   # What the build itself writes has to be ignored, or every build would trigger the next.
   exclude_file = ["assets/css/output.css", "internal/web/components/scripts_bundle.go"]
   exclude_regex = ["_templ\\.go$", "_test\\.go$", "assets/js/shadcn-templ-[0-9a-f]+\\.js$"]
