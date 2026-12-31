@@ -34,10 +34,20 @@ COPY --exclude=Dockerfile . .
 # Declared this late so that the layers above are shared between target platforms.
 ARG TARGETOS
 ARG TARGETARCH
+# Optional. When it's empty, make works the version out from the git tags.
+ARG VERSION
 # Build with Go module cache.  The target platform goes in BUILD_ENV, not the environment,
 # because `go tool` would otherwise build templ and friends for the target too.
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    make OUT=/stage/usr/bin/stagehand BUILD_ENV="GOOS=${TARGETOS} GOARCH=${TARGETARCH}"
+    make OUT=/stage/usr/bin/stagehand BUILD_ENV="GOOS=${TARGETOS} GOARCH=${TARGETARCH}" \
+    ${VERSION:+VERSION="${VERSION}"}
+
+
+# Only built by make binaries, which exports this stage's files to dist/.
+FROM scratch AS binary
+ARG TARGETOS
+ARG TARGETARCH
+COPY --from=builder /stage/usr/bin/stagehand /stagehand-${TARGETOS}-${TARGETARCH}
 
 
 FROM gcr.io/distroless/static-debian13:nonroot

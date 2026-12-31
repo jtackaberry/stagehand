@@ -57,15 +57,33 @@ LIVE_TIMEOUT ?= 45
 wait-live: $(OUT)
 	@LIVE_URL="$(LIVE_URL)" LIVE_TIMEOUT="$(LIVE_TIMEOUT)" scripts/wait-live.sh $(SOURCES)
 
+# The container builds all go through one builder, which lets them share cached layers (so the
+# released binaries are the very ones in the image). VERSION is passed in because deriving it
+# again inside the container could pick a different tag when a commit has more than one.
+PLATFORMS ?= linux/amd64,linux/arm64
+BUILDX = docker buildx build --builder $(REPO) --provenance=false --progress=plain \
+	--build-arg VERSION=$(VERSION)
+
+.PHONY: builder
+builder:
+	docker buildx inspect $(REPO) >/dev/null 2>&1 || docker buildx create --name $(REPO)
+
+# Tags to push along with the version, such as EXTRA_TAGS="latest".
+EXTRA_TAGS ?=
 .PHONY: image
-image:
+image: builder
 	$(eval image := $(or $(IMAGE), $(REGISTRY)/$(REPO):$(VERSION)))
 	# Docker tags not actually compatible with semver, so replace + which prefixes build
 	# metadata with - instead.
 	$(eval image := $(shell echo $(image) | tr + -))
 	echo "Building image: $(image)"
-	docker buildx inspect $(REPO) 2>/dev/null || docker buildx create --name $(REPO)
-	docker buildx build --builder $(REPO) --provenance=false --progress=plain --push -t $(image) --platform linux/amd64,linux/arm64 .
+	$(BUILDX) --push -t $(image) $(foreach t,$(EXTRA_TAGS),-t $(REGISTRY)/$(REPO):$(t)) --platform $(PLATFORMS) .
+
+# Builds the release binaries as dist/stagehand-<os>-<arch>, with the Dockerfile's toolchain.
+.PHONY: binaries
+binaries: builder
+	rm -rf dist
+	$(BUILDX) --target binary --output type=local,dest=dist,platform-split=false --platform $(PLATFORMS) .
 
 
 .PHONY: update-tools

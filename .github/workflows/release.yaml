@@ -1,0 +1,51 @@
+name: Release
+
+# This doesn't run the tests. Passing them is a precondition for tagging a release.
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+
+permissions:
+  contents: write # Creates the release.
+  packages: write # Pushes the image to ghcr.io.
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+      # The image is named after the repository, so a test repository or a fork pushes to its
+      # own package.
+      REGISTRY: ghcr.io/${{ github.repository_owner }}
+      REPO: ${{ github.event.repository.name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Everything passes the same VERSION, REGISTRY and REPO to make. They have to be
+      # arguments, since the Makefile's own values win over the environment's.
+      - name: Work out the version
+        run: |
+          version="${TAG#v}"
+          echo "MAKE_ARGS=VERSION=$version REGISTRY=$REGISTRY REPO=$REPO" >> "$GITHUB_ENV"
+          # A hyphen marks a semver prerelease, which mustn't move the latest tag.
+          case "$version" in
+            *-*) echo "FLOATING_TAG=beta"; echo "RELEASE_FLAGS=--prerelease" ;;
+            *) echo "FLOATING_TAG=latest"; echo "RELEASE_FLAGS=" ;;
+          esac >> "$GITHUB_ENV"
+
+      - name: Build binaries
+        run: make binaries $MAKE_ARGS
+
+      - name: Build and push image
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          make image $MAKE_ARGS EXTRA_TAGS="$FLOATING_TAG"
+
+      # This goes last so that a release never appears without its image.
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" dist/* --verify-tag --generate-notes $RELEASE_FLAGS
