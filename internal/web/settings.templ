@@ -95,6 +95,9 @@ templ settingsBlockView(b settingsBlock, d *pageSettings, rule bool) {
 		if b.Chooser != "" {
 			data-chooser-block
 		}
+		if b.Notifier != "" {
+			data-notifier={ b.Notifier }
+		}
 		if b.Examples {
 			x-data="namingExamples"
 			data-url={ string(href(ctx, "/settings/naming/preview")) }

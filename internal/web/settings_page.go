@@ -43,6 +43,9 @@ type settingsBlock struct {
 	// always shows.
 	Chooser  string
 	ShownFor map[string]string
+	// Notifier is the choice in notifiers.enabled whose settings these are. The block is
+	// hidden while that box is unchecked (see globals.css).
+	Notifier string
 }
 
 type settingsSection struct {
@@ -81,7 +84,7 @@ var settingsLayout = []settingsSection{
 		// The connection comes first, since it decides which port applies and whether there's a
 		// login. The host is next to the login, whose password has to be entered again when the
 		// host changes.
-		{Title: "Kodi", Keys: []string{
+		{Title: "Kodi", Notifier: "kodi", Keys: []string{
 			"notifiers.kodi.transport", "notifiers.kodi.tcp_port", "notifiers.kodi.http_port",
 			"notifiers.kodi.host", "notifiers.kodi.username", "notifiers.kodi.password",
 			"notifiers.kodi.notify", "notifiers.kodi.individual", "notifiers.kodi.tvdir"},
@@ -91,12 +94,12 @@ var settingsLayout = []settingsSection{
 				"notifiers.kodi.username": "http", "notifiers.kodi.password": "http",
 			},
 			Test: &settingsTest{Name: "kodi", Label: "Send a test to Kodi", Prefix: "notifiers.kodi."}},
-		{Title: "Jellyfin", Keys: []string{
+		{Title: "Jellyfin", Notifier: "jellyfin", Keys: []string{
 			"notifiers.jellyfin.url", "notifiers.jellyfin.api_key", "notifiers.jellyfin.tvdir"},
 			Test: &settingsTest{Name: "jellyfin", Label: "Test connection", Prefix: "notifiers.jellyfin."}},
 		// The port and its security come first, as mail clients have them, so the server is
 		// next to the login.
-		{Title: "Email", Keys: []string{
+		{Title: "Email", Notifier: "email", Keys: []string{
 			"notifiers.email.port", "notifiers.email.tls", "notifiers.email.tls_verify", "notifiers.email.host",
 			"notifiers.email.username", "notifiers.email.password", "notifiers.email.from", "notifiers.email.to"},
 			Test: &settingsTest{Name: "email", Label: "Send a test email", Prefix: "notifiers.email."}},

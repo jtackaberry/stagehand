@@ -419,6 +419,15 @@
   display: none;
 }
 
+/* A notifier's settings hide while it's unchecked in the list of enabled notifiers, so only the
+   ones in use take up room. As above, it goes by the box as checked, and a block with a secret
+   waiting to be entered again stays. A new notifier needs its value added here. */
+#notifications:has(#set-notifiers-enabled input[value="kodi"]:not(:checked)) [data-notifier="kodi"]:not(:has([data-reenter])),
+#notifications:has(#set-notifiers-enabled input[value="jellyfin"]:not(:checked)) [data-notifier="jellyfin"]:not(:has([data-reenter])),
+#notifications:has(#set-notifiers-enabled input[value="email"]:not(:checked)) [data-notifier="email"]:not(:has([data-reenter])) {
+  display: none;
+}
+
 /* The dark gradient over a banner on an Upcoming card, from the text side. It's solid where the
    text starts and eases out over the last 16rem of the block, which reaches under the end of
    the text column: a straight two-stop fade has a visible edge on bright art, and an eased one
