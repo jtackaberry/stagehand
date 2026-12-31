@@ -1,220 +1,110 @@
 # Stagehand
 
-Stagehand follows TV series, finds their episodes on Easynews, downloads them, checks that
-each file is what it claims to be, and files it in your library under a consistent name.
+Stagehand is a manager for your favourite TV series, geared toward self-hosters and
+homelabbers. It automatically downloads new episodes of the TV shows in your library from
+Easynews, and provides a convenient web interface to download previously aired episodes.
 
-The web interface is how it's meant to be used day to day. The CLI drives the same logic
-directly, which is handy for setting things up, poking at a problem, or downloading something
-right now. This README covers the CLI's common tasks. Every command has `--help` with the
-details.
+Some of the highlights:
+
+* Supports episode metadata from multiple providers (TheTVDB and TVmaze), allowing you to
+  pick the preferred provider per series in case their episode numbering disagrees
+* Per-series configuration for preferred episode quality (resolution/dynamic range) and
+  language.  Stagehand downloads the optimal file based on your preferences
+* Customizable filename templates to fit with your existing naming conventions
+* You can cherry-pick your own downloads per episode, in case you want a different
+  version than what Stagehand thinks is ideal
+* Automatically notifies other services like Kodi and Jellyfin to rescan their libraries
+  when new content is available
+* Modern web interface that works well on mobile
+
+Currently only [Easynews](https://www.easynews.com/) is supported as a provider.  Generic
+NNTP (with NZB) isn't currently supported.
+
+![](https://stagehand.ca/img/screenshot1.jpg)
+
+(This version of Stagehand is a Go-based rewrite of my original Python version, using a
+more modern web stack and adding significant new features. The Python version is still
+available in the [now-defunct master branch](https://github.com/jtackaberry/stagehand/tree/master).)
+
 
 ## Getting started
 
-Build with `make`, which leaves a `stagehand` binary at the project root.
+Binary releases are available for download, but the easiest way to run Stagehand is using
+an OCI container.  This assumes your TV directory is `/nas/tv` and you want to run
+Stagehand as the current user:
 
-Configuration lives in `~/.config/stagehand/*.yaml`. `example.yaml` lists every setting with
-its default. At minimum you'll want:
+```sh
+# Create a path on the host owned by yourself for Stagehand's database
+mkdir -p $HOME/.local/share/stagehand
 
-```yaml
-misc:
-  tvdir: /data/tv              # where the library lives
-providers:
-  enabled: [thetvdb, tvmaze]
-  thetvdb:
-    pin: "..."
-searchers:
-  enabled: [easynews]
-  easynews:
-    username: "..."
-    password: "..."
+# Run the container as the current user, with /nas/tv as the media directory
+docker run -t --name stagehand -u $UID:$UID -p 8088:8088 \
+  -v $HOME/.local/share/stagehand:/data -v /nas/tv:/tv \
+  ghcr.io/jtackaberry/stagehand:beta
 ```
 
-The database is `~/.local/share/stagehand/db.sqlite`. The CLI never migrates it on its own,
-so create it or bring it up to date first:
+You can now browse to http://localhost:8088 (or the Docker host's LAN IP) and head to the
+Settings page.  Minimally you will need to configure your Easynews credentials in the
+*Searching* section.
 
-- Create or upgrade the database: `stagehand db migrate`
-- Check what's in it: `stagehand db status`
-- Take a backup (a timestamped file beside the database, or `-o path`): `stagehand db backup`
+👉 You can daemonize the container by replacing `-t` in the command line above with `-d`.
 
-## Running Stagehand
+**The web interface has no login.** Anyone who can reach the Settings page can change
+Stagehand's settings, including passwords. It's left as an exercise for the user to put
+Stagehand behind an authenticating reverse proxy.
 
-`stagehand run` (or plain `stagehand`) is the long-running process. It checks for new episodes
-at startup and at each of `searchers.hours` (4, 11, 16 and 21 by default, at a random minute),
-syncs metadata from the providers once a day, downloads what the checks find, resumes downloads
-interrupted last time, and tells the notifiers what arrived. Only one can run per database.
+## Screenshots
 
-- Run it: `stagehand run`
-- Do one round and exit: `stagehand run --once` (`--force` also searches episodes searched in
-  the last `searchers.results_ttl`)
-- Check now, from another terminal: `kill -HUP <pid>`. Sync metadata now: `kill -USR1 <pid>`.
+![](https://stagehand.ca/img/screenshot2.jpg)
+![](https://stagehand.ca/img/screenshot3.jpg)
 
-Changes made with `config set` reach a running `stagehand run` within a minute or two. Changes
-to the configuration file need a restart.
+## Configuration
 
-## Notifications
+Most users will be fine with using the Settings page in the web console.
 
-When downloads finish, enabled notifiers (`notifiers.enabled`: `kodi`, `jellyfin`, `email`) hear about it
-once per batch. Kodi rescans the series' directories (or everything, without
-`notifiers.kodi.individual`) and shows a toast. Jellyfin is told which series directories
-changed, and gets to them once they've been quiet for a bit. Email sends a list of what arrived.
+Configuration values can be specified in a number of ways, in order of highest precedence
+to lowest:
 
-- Send a test notification: `stagehand notify test`, or `--notifier kodi` for one
-- Ask Kodi and Jellyfin to rescan a series, as a download would: `stagehand notify library-update --series 3`
+1. Command line flags, e.g. `--set misc.loglevel=debug` or aliases (`-v`)
+2. The Settings page in the web console, which stores values in the database
+3. Environment variables (e.g. `STAGEHAND_MISC_LOGLEVEL`)
+4. YAML config files whose paths are specified by the `-c` flag, e.g. `stagehand run -c /tmp/stagehand.yaml`
+5. Hardcoded defaults
 
-## Conventions
+Without passing the `-c` flag, Stagehand will look in `~/.config/stagehand/*.yaml` for
+config files.  If a glob is given as the `-c` argument, the glob is resolved on startup,
+and the matching files are deep-merged in lexical order.  You can also pass multiple `-c`
+flags, for example `stagehand run -c '/config/*.yaml' -c '/secrets/*.yaml'`.
 
-- **Series** are named by their number from `series list`, or by provider id, such as
-  `thetvdb:424536` or `tvmaze:82`.
-- **Episode codes** select one or more episodes:
-  - one episode: `s01e05`, `1x05`
-  - a whole season: `s02`
-  - a range: `s01e05-08`, `s01e05-s02e03`
-  - episodes that aired on a date: `2026-09-05`
-  - a range of air dates: `2026-09-01..2026-09-30`
-  - several at once, comma-separated: `s01e01,s01e03`
-- **Output:** add `--json` to most commands for machine-readable output.
-- **Logging:** `-v` shows debug logs, and `-vv` shows trace logs.
-- **Overriding settings:** `--set key=value` overrides a setting for one command, and
-  `STAGEHAND_MISC_TVDIR=/tmp/tv`-style environment variables do the same for a shell session.
-  For example, to download somewhere other than your real library while testing:
-  `STAGEHAND_MISC_TVDIR=/data/tmp/tv stagehand download 3 s02e05`
+If you want to disable web-based configuration and use file-based configuration
+exclusively, you can set the environment variable `STAGEHAND_WEB_SETTINGS_ENABLED` to
+`false` (e.g. by passing `-e STAGEHAND_WEB_SETTINGS_ENABLED=false` to docker).
 
-## Series
+See [example.yaml](./example.yaml) for a fully commented version of all of Stagehand's
+settings and their defaults. At minimum you'll want:
 
-- Find a series on the providers: `stagehand provider search "Frieren"`
-- Add by name, wanting only new episodes: `stagehand series add "Frieren: Beyond Journey's End"`
-- Add by provider id: `stagehand series add thetvdb:424536`
-- Add and want the whole back catalogue: `stagehand series add thetvdb:424536 --catalogue aired`
-- Add a daily show whose releases are named by date: `stagehand series add tvmaze:<id> --identifier date`
-- List subscriptions: `stagehand series list`
-- Show a series' settings, including its resolved audio preference: `stagehand series show 3`
-- Change the resolutions it accepts, most preferred first: `stagehand series set 3 resolutions=UHD,HD`
-- Accept only standard dynamic range: `stagehand series set 3 dynamic_range=SDR` (from `DV`, `HDR10+`,
-  `HDR` and `SDR`). A new series starts from your `defaults.resolutions` and
-  `defaults.dynamic_range` (`config set defaults.dynamic_range HDR,SDR`), unless `series add` is
-  given `--resolutions` or `--dynamic-range`. Two things adjust the resolutions for the series
-  at hand: SD is added for one that premiered before 2000, and UHD is excluded for talk, news,
-  reality and game shows.
-- Prefer an English dub, falling back to the original audio: `stagehand series set 3 audio=en,original`
-- Search under other spellings: `stagehand series set 3 "search_string=Sousou no Frieren,Frieren"`
-- Pause, so nothing is searched or downloaded: `stagehand series set 3 paused=true`
-- Re-fetch metadata from the providers: `stagehand series refresh 3`, or `--all` for every series
-- Refresh only what the providers report as changed, as the daily sync does: `stagehand series sync`
-- Unsubscribe (files on disk are left alone): `stagehand series rm 3`
+```yaml
+searchers:
+  easynews:
+    username: ...
+    password: ...
 
-## Episodes
+# If you're not using the docker container, specify your media directory here. (With the
+# container, you bind-mount the media directory at /tv instead.)
+misc:
+  tvdir: /nas/tv
+```
 
-A wanted episode has status `need`. It's searched for once it has aired. `forced` wants it
-regardless of air date. `ignore` means never, and `none` is undecided: it becomes `need` when it
-airs.
+## AI Disclosure
 
-- List a series' episodes: `stagehand episodes list 3`
-- List everything wanted, across all series: `stagehand episodes list --needed`
-- Show one in detail: `stagehand episodes show 3 s02e05`
-- Want a season: `stagehand episodes status 3 s02 need`
-- Want one now, aired or not: `stagehand episodes force 3 s02e10`
-- Stop wanting some: `stagehand episodes status 3 s01e01-04 ignore`
-- Mark one as already had: `stagehand episodes status 3 s01e05 have`
-- Delete downloaded files and stop wanting the episodes: `stagehand episodes delete 3 s01e01-04`.
-  A file holding several episodes goes for all of them. `--dry-run` lists what would go.
+Stagehand was [originally written in
+Python](https://github.com/jtackaberry/stagehand/tree/master) back in 2012, with a bit of
+a modernization effort in 2017. The sticky parts around episode metadata reconciliation
+were slogged out the old fashioned way.
 
-## Searching
-
-Searching finds releases and ranks them. `download` searches by itself when it needs to, so
-running a search separately is mostly for seeing what's out there.
-
-- See what's available for a series' wanted episodes: `stagehand search 3`
-- See for particular episodes: `stagehand search 3 s02e05`
-- See why each result scored as it did: `stagehand search 3 s02e05 --explain`
-- Search and save the results for downloading: `stagehand search 3 s02e05 --save`
-
-## Choosing a release
-
-Saved results are the episode's candidates. Downloading takes them best first, and a
-pinned candidate always comes first. Candidates are numbered as `candidates list` shows them.
-
-- List an episode's candidates (`*` marks the next one to be taken): `stagehand candidates list 3 s02e05`
-- Include unavailable and disqualified ones: `stagehand candidates list 3 s02e05 --all`
-- Choose the third one: `stagehand candidates pin 3 s02e05 3`. Whatever became of it before,
-  it's tried again. If the episode is already downloaded, the chosen one replaces its file
-  once it has verified, and if a different one is downloading, that stops and the chosen one
-  takes its place in the queue.
-- Go back to choosing by score: `stagehand candidates unpin 3 s02e05`
-- Never take the first one: `stagehand candidates exclude 3 s02e05 1 --reason "bad encode"`
-- Give up on the one downloading, or next to download, and take the next best:
-  `stagehand candidates skip 3 s02e05`
-
-## Downloading
-
-A download goes into a hidden `.stagehand-<id>.part` file beside its destination. It's checked
-for resolution and audio language from the first 512 KiB, and moved into place under its final
-name only once it's complete and verified. A file already at the destination that isn't one of
-Stagehand's is never overwritten.
-
-- Download an episode now, searching first if nothing is saved: `stagehand download 3 s02e05`
-- Download several: `stagehand download 3 s02e05-08`
-- See which release would be taken and where it would go, without downloading:
-  `stagehand download 3 s02e05 --dry-run`
-- Download a particular candidate, numbered as `candidates list` shows them: `stagehand download 3 s02e05 --candidate 2`
-- Use only what's already saved: `stagehand download 3 s02e05 --no-search`
-- Search again even though it was searched in the last `searchers.results_ttl` (4 hours by
-  default), which a download otherwise skips: `stagehand download 3 s02e05 --force-search`
-- Download without checking the file's contents: `stagehand download 3 s02e05 --no-verify`
-- Pause: press Ctrl-C. Running the same command again resumes from the partial file.
-- Try again after failures: `stagehand queue retry 3 s02e05`. This gives failed versions another
-  go and downloads them now. Inside `run`, the queue picks them up. It searches again if that
-  leaves nothing and the last search wasn't recent. Add `--force-search` to search regardless.
-
-## The queue
-
-The queue is every wanted episode that has a candidate to download, whether it's downloading
-now or waiting its turn. Episodes you've moved come first, and the rest follow by air date,
-oldest first. `stagehand run` keeps the first `retrievers.parallel` of them downloading, and
-announces what arrived once the queue goes idle. An episode whose download fails waits for the
-next check, or a `queue retry`, before it's tried again.
-
-- See what's queued, with what each is downloading or would download: `stagehand queue list`
-- Move an episode to the front: `stagehand queue move 3 s02e05 1`. If that puts it in a
-  download slot, the download it displaces pauses and resumes later from where it stopped. A
-  running `stagehand run` notices within a minute.
-- See what finished in the last week: `stagehand queue history`, or `--days 30`
-- Stop wanting an episode that's queued: `stagehand queue cancel 3 s02e05`. A replacement for
-  a file you have is withdrawn, keeping the file.
-- Download everything queued, without `run`: `stagehand queue run`
-- Download just the next few: `stagehand queue run --limit 3`
-
-## Naming
-
-Files are named from the `naming` templates in the configuration. By default an episode
-becomes `<Show>/s<season>/<Show>-s01e05.<Title>.mkv`, using only characters that never need
-quoting in a shell. A multi-episode file is one file named for its range, such as
-`Show-s01e01-e02.Pilot.mkv`.
-
-- Preview an episode's path: `stagehand naming preview 3 s02e05`
-- Preview a multi-episode file's name: `stagehand naming preview 3 s01e01-02 --together`
-
-## Settings
-
-The Settings page in the web interface edits most settings: the download defaults, the search
-hours, credentials, notifiers, naming and the log level. Each field says where its value comes
-from (the default, the config file, the environment, or set there), when a change applies, and
-how to put back the file's value. Changes take effect without a restart. *Copy as YAML* turns
-what you've set there into a fragment to paste into the config file.
-
-**The web interface has no login.** Anyone who can reach the Settings page can change these
-settings, passwords included, and everything else in the interface besides. If Stagehand is
-reachable beyond your own machine, put it behind an authenticating proxy.
-
-Settings stored in the database win over the configuration file. That's for tweaks you want to
-keep without editing the file, and it's what the Settings page does.
-
-- Show the resolved configuration: `stagehand config dump`
-- Read one value: `stagehand config get retrievers.max_attempts`
-- Store an override: `stagehand config set retrievers.parallel 2`
-- Remove an override: `stagehand config unset retrievers.parallel`
-
-## Looking inside a file
-
-- Show a file's container, tracks, languages and dynamic range: `stagehand probe file.mkv`
-- Check it the way a download is checked: `stagehand probe file.mkv --verify --resolutions HD --dynamic-range HDR,SDR --lang en,ja --original jpn`
-- See only what a download would have when it's checked: `stagehand probe file.mkv --bytes 524288`
+The Go version of Stagehand however was mostly written using LLMs (Opus 5.5 in particular,
+with a bit of Sonnet 5.5 for cosmetic work).  I chose the tech stack based on my own
+personal development preferences (Go, shadcn-templ, HTMX 4.0 with SSE, Tailwind), started
+from my standard Go project template, went through a substantial AI-assisted design round
+using the original Python as reference, then had AI write the majority of new code over
+the course of a couple months.
