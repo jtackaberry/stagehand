@@ -16,7 +16,11 @@ CREATE TABLE series (
     -- Subscription settings. Local state, and survives a refresh.
     preferred       TEXT    NOT NULL,           -- provider name, e.g. 'thetvdb'
     ordering        TEXT,                       -- provider ordering slug, NULL means default
-    quality         TEXT    NOT NULL DEFAULT 'HD',
+    -- What the series accepts, each a JSON array of names, most preferred first, never empty.
+    -- resolutions is drawn from "UHD", "HD", "SD", and dynamic_range from "DV", "HDR10+",
+    -- "HDR", "SDR".
+    resolutions     TEXT    NOT NULL DEFAULT '["HD"]',
+    dynamic_range   TEXT    NOT NULL DEFAULT '["DV","HDR10+","HDR","SDR"]',
     -- Always materialized, never derived at read time. episodes.filename is relative to
     -- this, so deriving it from name would silently relocate a whole series the first time
     -- a provider renamed it, leaving existing files unreachable and reporting no error.
@@ -43,6 +47,13 @@ CREATE TABLE series (
     -- The language the series was made in, as an ISO 639-2/T code, from the providers. NULL
     -- until a refresh learns it.
     original_language TEXT,
+    -- The other titles providers list the series under (aliases and name translations), which
+    -- matching accepts as it does the user's spellings. A JSON array.
+    alt_titles      TEXT,
+    -- The episode orderings the preferred provider publishes the series in, so its page can
+    -- offer them without asking the provider. A JSON array, kept by a refresh that doesn't
+    -- bring any. NULL means not known.
+    orderings       TEXT,
     poster_url      TEXT,
     banner_url      TEXT,
 
@@ -66,6 +77,9 @@ CREATE TABLE series_images (
     kind            TEXT    NOT NULL,           -- 'poster' or 'banner'
     url             TEXT    NOT NULL,
     data            BLOB    NOT NULL,
+    -- A digest of data, which pages put in the image's URL. The URL then changes exactly when
+    -- the image does, and browsers may keep an image for as long as they like.
+    hash            TEXT    NOT NULL DEFAULT '',
     fetched_at      TEXT    NOT NULL,
     PRIMARY KEY (series_id, kind)
 );
@@ -130,6 +144,12 @@ CREATE TABLE episodes (
     -- rather than one candidate's: a file already in the way, every candidate exhausted.
     retrieval_error    TEXT,
     retrieval_error_at TEXT,
+
+    -- Where the user has put the episode in the download queue. Episodes with a position come
+    -- first, in position order, and the rest follow in air-date order. NULL is the usual case:
+    -- only episodes moved by hand get one, and it's cleared once the episode is retrieved, so
+    -- a later download of it (a replacement, say) doesn't jump the queue on an old arrangement.
+    queue_position  INTEGER,
 
     -- Set when a refresh no longer sees this episode but local state exists.
     orphaned        INTEGER NOT NULL DEFAULT 0
@@ -196,6 +216,13 @@ CREATE TABLE episode_candidates (
     score           INTEGER NOT NULL,           -- scalar rank, higher is better
     score_detail    TEXT,                       -- JSON score vector, for explain and UI
     disqualified    INTEGER NOT NULL DEFAULT 0,
+    -- A possible match is a release that failed the title rule only on the title. It's kept so
+    -- the user can choose it, and is never taken automatically unless pinned.
+    possible        INTEGER NOT NULL DEFAULT 0,
+    -- Why the series doesn't accept this candidate (its resolution or dynamic range), NULL
+    -- when it does. A refused candidate is only downloaded once the user pins it, as a possible
+    -- match is, where a disqualified one can never be.
+    refused         TEXT,
 
     disposition     TEXT    NOT NULL DEFAULT 'pending',
     reason          TEXT,                       -- why it failed or was rejected
@@ -217,6 +244,9 @@ CREATE TABLE episode_candidates (
     claim_owner     TEXT,
     heartbeat_at    TEXT,
 
+    -- When the candidate was retrieved, for the history of finished downloads.
+    retrieved_at    TEXT,
+
     available       INTEGER NOT NULL DEFAULT 1,
     first_seen      TEXT    NOT NULL,
     last_seen       TEXT    NOT NULL,
@@ -235,6 +265,8 @@ CREATE UNIQUE INDEX candidates_one_active
 
 -- Claims are grouped by temp path, so finding a claim's other candidates is a lookup.
 CREATE INDEX candidates_temp_path ON episode_candidates(temp_path) WHERE temp_path IS NOT NULL;
+
+CREATE INDEX candidates_retrieved ON episode_candidates(retrieved_at) WHERE retrieved_at IS NOT NULL;
 
 -- When each searcher last answered about each episode, which is how long its saved
 -- candidates can be trusted. Only an answer counts, including one that found nothing: a

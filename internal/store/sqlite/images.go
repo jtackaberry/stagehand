@@ -4,13 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
-
-	"modernc.org/sqlite"
 
 	"go.urandom.ca/stagehand/internal/store"
 )
@@ -20,20 +17,6 @@ import (
 func imageHash(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:8])
-}
-
-// The migration that added the hash column fills it in for images already cached, and SQLite
-// has no hash function to do it with, so the store gives it ours. Registering is global to
-// the driver, and every connection opened afterwards has it.
-func init() {
-	sqlite.MustRegisterDeterministicScalarFunction("stagehand_image_hash", 1,
-		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
-			data, ok := args[0].([]byte)
-			if !ok {
-				return nil, fmt.Errorf("stagehand_image_hash takes a blob, not %T", args[0])
-			}
-			return imageHash(data), nil
-		})
 }
 
 // SeriesImageURLs implements store.Store.
